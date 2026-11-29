@@ -61,7 +61,6 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                       let object = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
                       let tool = object["tool"] as? String, ["pen", "highlighter"].contains(tool),
                       let config = object["config"] as? [String: Any],
-                      let samples = object["samples"] as? [[NSNumber]],
                       let rgba = config["rgba"] as? [NSNumber], rgba.count == 4,
                       (config["neon"] as? Bool) != true,
                       (config["taper_enabled"] as? Bool) != true,
@@ -69,12 +68,7 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                       (object["cuts"] as? [Any])?.isEmpty ?? true else { unsupported += 1; continue }
                 let highlighter = tool == "highlighter"
                 let width = (config["base_width"] as? NSNumber)?.doubleValue ?? (highlighter ? 16 : 3)
-                var packed = [Double]()
-                for sample in samples {
-                    guard sample.count >= 3 else { throw InkRenderError.invalidGeometry }
-                    packed += [sample[0].doubleValue, sample[1].doubleValue, sample[2].doubleValue, sample.count > 3 ? sample[3].doubleValue : 0]
-                }
-                let batch = try bridge.samples(data: packed.withUnsafeBytes { Data($0) })
+                let batch = try bridge.documentSamples(item: item)
                 let bytes = try bridge.configuredGeometry(samples: batch, width: width,
                     pressureEnabled: (config["pressure_enabled"] as? Bool) ?? !highlighter,
                     minimumFactor: (config["pressure_min_factor"] as? NSNumber)?.doubleValue ?? (highlighter ? 1 : 0.35),

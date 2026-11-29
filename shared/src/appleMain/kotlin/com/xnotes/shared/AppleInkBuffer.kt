@@ -2,6 +2,9 @@ package com.xnotes.shared
 
 import com.xnotes.shared.stroke.StrokeEngine
 import com.xnotes.shared.stroke.WetRibbon
+import com.xnotes.shared.format.NoteItem
+import com.xnotes.shared.format.NoteFormatException
+import com.xnotes.shared.format.boundary
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -16,6 +19,23 @@ import platform.posix.memcpy
  */
 @OptIn(ExperimentalForeignApi::class)
 class AppleInkBuffer {
+    /** 档案读取不受实时输入批次大小限制；从核心 JSON 顺序读取，避免 Swift 逐点桥接。 */
+    @Throws(NoteFormatException::class)
+    fun documentSamples(item: NoteItem): SampleBatch = boundary {
+        require(item.kind == "stroke")
+        val values = item.payload.fields().getValue("samples")
+        var count = 0
+        values.visitArray { require(count < Int.MAX_VALUE / 4); count += 1 }
+        val packed = DoubleArray(count * 4)
+        var index = 0
+        values.visitArray { sample ->
+            val fields = sample.elements()
+            require(fields.size in 3..4) { "Unsupported sample layout" }
+            packed[index++] = fields[0].number(); packed[index++] = fields[1].number()
+            packed[index++] = fields[2].number(); packed[index++] = if (fields.size == 4) fields[3].number() else 0.0
+        }
+        SampleBatch(packed)
+    }
     @Throws(IllegalArgumentException::class)
     fun samples(data: NSData): SampleBatch {
         require(data.length % 32uL == 0uL && data.length <= 65_536uL * 32uL) { "Invalid input batch length" }

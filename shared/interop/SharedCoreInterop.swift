@@ -43,6 +43,10 @@ struct SharedCoreInterop {
         let scaledNote = try note.appendItem(pageIndex: 0, itemJSON: scaled)
         let scaleValue = try scaledNote.page(index: 0).item(index: 0).propertyJSON(name: "smooth_scale")
         precondition(scaleValue == "0.5")
+        let longStroke = "{\"kind\":\"stroke\",\"samples\":[" + Array(repeating: "[1,2,0.5]", count: 65_537).joined(separator: ",") + "]}"
+        let longPage = try note.appendItem(pageIndex: 0, itemJSON: longStroke).page(index: 0)
+        let longSamples = try bridge.documentSamples(item: longPage.item(index: 0))
+        precondition(longSamples.count == 65_537)
         let edited = try note.appendItem(pageIndex: 0, itemJSON: ink)
         let before = try note.page(index: 0)
         let after = try edited.page(index: 0)
