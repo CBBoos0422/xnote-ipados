@@ -21,6 +21,45 @@ final class DocumentRepositoryTests: XCTestCase, @unchecked Sendable {
     }
     private func store(_ root: URL) throws -> DocumentRepository { try DocumentRepository(directory: root, validator: Self.validator) }
 
+    func testImportPreservesResourcesAcrossSaveAndRejectsIdentityCollision() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source.xnote")
+        let future = Data("unchanged extension object".utf8)
+        let pdf = Data(repeating: 0x50, count: 130_001)
+        try NoteArchive.create(at: source, entries: ["manifest.json": manifest(0), "xnotes-identity.json": identity,
+            "future/object.bin": future, "assets/source.pdf": pdf])
+        let original = try Data(contentsOf: source)
+        let destination = root.appendingPathComponent("library")
+        let repository = try store(destination)
+        let opened = try await repository.importArchive(source: source, title: "Imported")
+        let saved = try await repository.save(sessionID: opened.sessionID, revision: 1, manifest: manifest(1), identity: identity)
+        let archive = try NoteArchive(source: saved.archiveURL)
+        XCTAssertEqual(try archive.data(named: "future/object.bin"), future)
+        XCTAssertEqual(try archive.data(named: "assets/source.pdf"), pdf)
+        do { _ = try await repository.importArchive(source: source, title: "Collision"); XCTFail("identity conflict accepted") }
+        catch { XCTAssertEqual(error as? DocumentStoreError, .duplicateDocument) }
+        let reopened = try await store(destination).open(id)
+        XCTAssertEqual(reopened.record.generation, saved.record.generation)
+        XCTAssertEqual(try NoteArchive(source: reopened.archiveURL).data(named: "manifest.json"), manifest(1))
+        XCTAssertEqual(try Data(contentsOf: source), original)
+    }
+
+    func testCorruptImportDoesNotPublishLibraryEntry() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source.xnote")
+        try NoteArchive.create(at: source, entries: ["manifest.json": manifest(0), "xnotes-identity.json": identity,
+            "future/object.bin": Data("corruption-target".utf8)])
+        var bytes = try Data(contentsOf: source)
+        let range = try XCTUnwrap(bytes.range(of: Data("corruption-target".utf8)))
+        bytes[range.lowerBound] ^= 1; try bytes.write(to: source)
+        let repository = try store(root.appendingPathComponent("library"))
+        do { _ = try await repository.importArchive(source: source, title: "Invalid"); XCTFail("corrupt archive accepted") }
+        catch { XCTAssertEqual(error as? ArchiveError, .checksum) }
+        let records = try await repository.list()
+        XCTAssertTrue(records.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
     func testSaveReopenAndSharedSessionRetainLeasedSnapshots() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let repository = try store(root)
