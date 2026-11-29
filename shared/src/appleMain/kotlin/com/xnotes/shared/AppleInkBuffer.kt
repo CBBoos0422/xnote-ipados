@@ -1,6 +1,7 @@
 package com.xnotes.shared
 
 import com.xnotes.shared.stroke.StrokeEngine
+import com.xnotes.shared.stroke.WetRibbon
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -38,6 +39,36 @@ class AppleInkBuffer {
             output[i * 3] = geometry.cx(i).toFloat()
             output[i * 3 + 1] = geometry.cy(i).toFloat()
             output[i * 3 + 2] = geometry.hw(i).toFloat()
+        }
+        return if (output.isEmpty()) NSData() else output.usePinned {
+            NSData.create(bytes = it.addressOf(0), length = (output.size * 4).toULong())
+        }
+    }
+}
+
+/** 一个串行绘制工作队列拥有一条实时笔画；不与 UI 主线程共享此可变实例。 */
+@OptIn(ExperimentalForeignApi::class)
+class AppleLiveInk @Throws(IllegalArgumentException::class) constructor(width: Double, highlighter: Boolean, smoothScale: Double) {
+    private val ribbon: WetRibbon
+    private var elapsed = 0.0
+    init {
+        require(width.isFinite() && width > 0 && smoothScale.isFinite() && smoothScale > 0)
+        ribbon = WetRibbon(width, !highlighter, if (highlighter) 1.0 else 0.35, 0.0, 0.0, 1.0, true, true, smoothScale)
+    }
+    @Throws(IllegalArgumentException::class)
+    fun append(data: NSData) {
+        val batch = AppleInkBuffer().samples(data)
+        var last = elapsed
+        for (i in 0 until batch.count) { require(batch.time(i) >= last); last = batch.time(i) }
+        for (i in 0 until batch.count) ribbon.append(batch.x(i), batch.y(i), batch.pressure(i), batch.time(i))
+        elapsed = last
+    }
+    /** 每帧至多调用一次；一次复制整条显示快照，不逐点跨语言。后续优化可只上传未稳定尾部。 */
+    fun geometry(): NSData {
+        val output = FloatArray(ribbon.pointCount * 3)
+        for (i in 0 until ribbon.pointCount) {
+            output[i * 3] = ribbon.cx(i).toFloat(); output[i * 3 + 1] = ribbon.cy(i).toFloat()
+            output[i * 3 + 2] = ribbon.hw(i).toFloat()
         }
         return if (output.isEmpty()) NSData() else output.usePinned {
             NSData.create(bytes = it.addressOf(0), length = (output.size * 4).toULong())

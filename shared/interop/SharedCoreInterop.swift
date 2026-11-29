@@ -23,7 +23,7 @@ struct SharedCoreInterop {
         let geometry = try bridge.finishedGeometry(samples: bridged, width: 3, highlighter: false, smoothScale: 1)
         precondition(geometry.count == 2 * 3 * MemoryLayout<Float>.size)
         var coordinates = [Float](repeating: 0, count: 6)
-        coordinates.withUnsafeMutableBytes { target in geometry.copyBytes(to: target) }
+        _ = coordinates.withUnsafeMutableBytes { target in geometry.copyBytes(to: target) }
         precondition(abs(coordinates[0] - 12.345) < 0.0001 && coordinates[2] > 0)
         var malformedRejected = false
         do { _ = try bridge.samples(data: Data([0])) } catch { malformedRejected = true }
@@ -31,6 +31,10 @@ struct SharedCoreInterop {
         let empty = try bridge.samples(data: Data())
         let emptyGeometry = try bridge.finishedGeometry(samples: empty, width: 3, highlighter: false, smoothScale: 1)
         precondition(emptyGeometry.isEmpty)
+        let live = try AppleLiveInk(width: 3, highlighter: false, smoothScale: 1)
+        try live.append(data: packedData)
+        precondition(live.geometry() == geometry)
+        print("PASS: copied Apple sample buffers, invalid batch errors and incremental pen geometry")
         let ink = try codec.strokeJSON(samples: samples, width: 3, highlighter: false, layerId: "default", argb: -16718218)
         let edited = try note.appendItem(pageIndex: 0, itemJSON: ink)
         let before = try note.page(index: 0)
