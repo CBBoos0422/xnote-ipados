@@ -38,6 +38,7 @@ jobs:
         with:
           fetch-depth: 0
       - run: node --test scripts/ci/*.test.mjs
+      - run: node scripts/ci/index-baseline.mjs
       - run: |
           node scripts/ipados/generate-project.mjs
           git diff --exit-code -- ios/XNotes.xcodeproj
@@ -74,7 +75,7 @@ jobs:
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: android-reports
-          retention-days: 7
+          retention-days: ${{ needs.plan.outputs.retention }}
           path: |
             tmp/ci/
             tmp/golden-corpus/
@@ -111,6 +112,7 @@ jobs:
           path: tmp/kmp-transfer
       - name: Restore KMP framework
         run: |
+          test "$(cat tmp/kmp-transfer/kmp-source-sha.txt)" = "$(git rev-parse HEAD)"
           mkdir -p tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
           tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
       - name: Compile unsigned device target
@@ -186,20 +188,24 @@ jobs:
       - name: Compile device framework
         run: ./gradlew -p probes/kmp --project-cache-dir ../../tmp/kmp-probe-cache linkDebugFrameworkIosArm64 --no-daemon --stacktrace 2>&1 | tee tmp/ci/kmp-device.log
       - name: Package simulator framework
-        run: tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
+        run: |
+          git rev-parse HEAD > tmp/ci/kmp-source-sha.txt
+          tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
       - name: Share framework with iOS probes
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: kmp-simulator-framework
-          retention-days: 7
+          retention-days: ${{ needs.plan.outputs.retention }}
           if-no-files-found: error
-          path: tmp/ci/kmp-ios-simulator-framework.tar.gz
+          path: |
+            tmp/ci/kmp-ios-simulator-framework.tar.gz
+            tmp/ci/kmp-source-sha.txt
       - name: Retain KMP reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: kmp-reports
-          retention-days: 7
+          retention-days: ${{ needs.plan.outputs.retention }}
           path: |
             tmp/ci/
             tmp/kmp-probe-build/reports/tests/

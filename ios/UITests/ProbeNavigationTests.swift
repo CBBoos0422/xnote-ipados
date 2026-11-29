@@ -6,12 +6,14 @@ final class ProbeNavigationTests: XCTestCase {
     func testSwitchTabsAndRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        if let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] {
-            app.launchArguments += ["-AppleLanguages", "(\(language))"]
-        }
-        XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        let landscape = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape"
+        app.launchArguments += ["-AppleLanguages", "(\(language))"]
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         app.launch()
         XCTAssertTrue(app.staticTexts["probe.input.title"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.staticTexts["probe.input.title"].label, language == "zh-Hans" ? "XNotes · 输入探针" : "XNotes · Input probe")
+        XCTAssertEqual(app.frame.width > app.frame.height, landscape)
         capture("01-input")
         app.buttons["probe.tab.pdf"].tap()
         XCTAssertTrue(app.staticTexts["probe.pdf.title"].waitForExistence(timeout: 10))

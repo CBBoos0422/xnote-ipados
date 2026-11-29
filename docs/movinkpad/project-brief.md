@@ -1,6 +1,6 @@
 # 项目说明
 
-状态：已建立 Pen Input Lab；2026-10-30 按用户要求转为基于 XNotes 开发第一版，已实现三键映射与黑白调色板，目标真机验收待执行。2026-11-05 新增 iPadOS 等价移植目标，现处于已制定计划、尚未建立 iOS 工程阶段，见 [iPadOS 第一版移植计划](ipados-port-plan-2026-11-05.md)。完整笔记功能对齐尚未完成，见 [第一版记录](xnotes-first-version.md)。
+状态：Android 已建立基于 XNotes 的笔记应用，目标真机验收单独记录。iPadOS 已有最低支持 15.6 的 Xcode 工程、输入/PDF 探针及通过的 GitHub runner 编译测试；2026-11-29 开始完整分阶段实施，优先分页手写闭环，见 [当前实施记录](ipados-development-2026-11-29.md)。完整 iPad 编辑器和硬件验收尚未完成；原范围与架构见 [iPadOS 第一版移植计划](ipados-port-plan-2026-11-05.md)。
 
 ## 已确认的目标
 
