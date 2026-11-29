@@ -40,6 +40,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private var inputEpoch = -1
     private var wet: InkMesh?
     private var erased = Set<String>()
+    private var inFlight = 0
+    private var drawDeferred = false
     #if XNOTES_UI_TESTING
     private var replaySerial = 0
     private var cancelSerial = 0
@@ -145,6 +147,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     func showFailure() { failure.isHidden = false; accessibilityValue = "error" }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { }
     func draw(in view: MTKView) {
+        if inFlight >= 3 { drawDeferred = true; return }
         guard let frameData, let renderer, let commands, let viewport, bounds.width > 0, bounds.height > 0,
               let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = commands.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -165,14 +168,19 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             }
             encoder.endEncoding()
             let ticket = serial
+            inFlight += 1
             command.addCompletedHandler { [weak self] completed in
                 let failed = completed.status == .error
                 Task { @MainActor in
-                    guard let self, ticket == self.serial else { return }
+                    guard let self else { return }
+                    self.inFlight -= 1
+                    if self.drawDeferred { self.drawDeferred = false; self.metal.setNeedsDisplay() }
+                    guard ticket == self.serial else { return }
                     if failed { self.showFailure() }
                     else {
                         self.accessibilityValue = "\(frameData.totalItems)"
                         #if XNOTES_UI_TESTING
+                        self.accessibilityLabel = "Page;zoom:\(Int(viewport.scale / viewport.fitScale * 100));x:\(Int(viewport.offset.x));y:\(Int(viewport.offset.y))"
                         self.accessibilityHint = "rendered:\(frameData.strokes.count);unsupported:\(frameData.unsupported);zoom:\(Int(viewport.scale / viewport.fitScale * 100))"
                         #else
                         self.accessibilityHint = NSLocalizedString("document.canvasHint", comment: "")

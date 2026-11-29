@@ -40,6 +40,15 @@ final class PagedInkTests: XCTestCase {
         count("0")
         app.buttons["document.undo"].tap()
         count("2") // 一次撤销恢复整个擦除手势命中的两笔。
+        page.pinch(withScale: 1.5, velocity: 1)
+        expectation(for: NSPredicate(format: "NOT label CONTAINS %@", "zoom:100;"), evaluatedWith: page)
+        waitForExpectations(timeout: 10)
+        XCTAssertTrue(page.label.hasPrefix("Page;zoom:"))
+        let beforePan = page.label
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05,
+            thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)))
+        expectation(for: NSPredicate(format: "label != %@", beforePan), evaluatedWith: page)
+        waitForExpectations(timeout: 10)
         app.buttons["document.save"].tap()
         expectation(for: NSPredicate(format: "label == %@", language == "zh-Hans" ? "已保存" : "Saved"), evaluatedWith: app.staticTexts["document.saveStatus"])
         waitForExpectations(timeout: 15)
