@@ -96,7 +96,10 @@ def run_bounded!(*command, timeout:, device:, terminal: false)
   end
   elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
   warn "Command exited #{waiter.value.exitstatus} after #{elapsed.round(1)}s"
-  abort "Command failed: #{command.join(' ')}" unless waiter.value.success?
+  unless waiter.value.success?
+    boot_diagnostics(device)
+    abort "Command failed: #{command.join(' ')}"
+  end
 ensure
   reader.close if reader && !reader.closed?
   pump.join(2) if pump
@@ -128,13 +131,9 @@ end
 udid = device.fetch('udid')
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |file| file.puts "udid=#{udid}" } if ENV['GITHUB_OUTPUT']
-# 失败栈停在 backboardd 打开 HID 服务。显式连接本次 Xcode 的 Simulator 前端，
-# 检验纯 headless 启动这一变量；仍由 bootstatus 和真实 UI 测试判断是否就绪。
-if ENV['GITHUB_ACTIONS'] == 'true'
-  simulator = File.join(ENV.fetch('DEVELOPER_DIR'), 'Applications/Simulator.app')
-  run_bounded!('open', '-g', '-a', simulator, '--args', '-CurrentDeviceUDID', udid,
-    timeout: 30, device: udid)
-end
+# 只让 bootstatus -b 启动设备。Simulator -CurrentDeviceUDID 也会自动启动，
+# 两个入口并发时曾出现 code 405 / current state: Booted，不能视为测试通过。
+# 显式打开前端未消除 BackBoard 超时，因此移除这项诊断变量，不宣称修复 HID 根因。
 # iOS 26 冷启动中，bootstatus 客户端本身曾耗时 32–50 秒才开始监视。
 # 给环境初始化一个有界的 300 秒预算；成功仍必须由 bootstatus 与后续真实 UI 操作确认。
 # 这是 runner 启动预算，不是应用性能或真机验收阈值。
