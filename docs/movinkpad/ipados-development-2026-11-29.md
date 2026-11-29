@@ -44,3 +44,5 @@
 - 工程生成器改用无第三方依赖的 Node，保留 Ruby 兼容入口；CI 检查提交的工程与生成器一致。
 - 新增黄金包生成/对照测试，直接调用 Android 编解码器，固定 UUID、时间戳与 ZIP 容器；首轮导出后将实际文件及 SHA-256 提交，之后每轮对照。
 - 首轮运行 `46258253113`：Android/KMP、Swift 单元测试、双目标构建、三个探针和应用启动通过。新 UI target 的构建失败，日志显示应用同时编译 x86_64，而 Swift 包只生成 ARM64；UI 脚本明确 `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES` 后重新提交验证，不将首轮计为验收通过。
+- PR [#1](https://github.com/CBBoos0422/xnote-ipados/pull/1) 跟踪阶段 0。master 原无分支保护，现已要求 GitHub Actions 的 `ci-gate` 成功且分支与基线保持最新；未修改 Actions 允许范围。管理员绕过未开启强制限制，本任务仍必须核对最新提交的实际结果再合并。
+- 黄金 PNG 的 IDAT CRC 在本地审查发现不一致，已修正源夹具；后续冻结包必须再次由 Android 测试逐字节对照，不能仅信任假图片解码器。

@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: source-checks-${{ github.ref }}
+  group: source-checks-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 defaults:
@@ -39,6 +39,7 @@ jobs:
           fetch-depth: 0
       - run: node --test scripts/ci/*.test.mjs
       - run: node scripts/ci/index-baseline.mjs
+      - run: node scripts/ci/check-golden.mjs
       - run: |
           node scripts/ipados/generate-project.mjs
           git diff --exit-code -- ios/XNotes.xcodeproj

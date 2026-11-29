@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "androidBaseline": "ec05b26aca8be69fa0864651a844507685d69361",
+  "generator": "GoldenCorpusTest.generateAndVerifyAndroidCorpus",
+  "fixtures": [
+    {
+      "note": "Android DocumentCodec; synthetic model, not real-device input",
+      "file": "blank.xnote",
+      "sha256": "7aba0d1c938111546ecdc3e9014af4f62cbf3d0ad6cc44e20450c05ac65fd8b4",
+      "items": 0
+    },
+    {
+      "note": "Android DocumentCodec; synthetic model, not real-device input",
+      "file": "strokes-layers.xnote",
+      "sha256": "bc15a33d6c7f931f09e0fd563ce5cb141f61db0255dd345db74106da6ebd6069",
+      "items": 6
+    },
+    {
+      "note": "Android DocumentCodec; synthetic model, not real-device input",
+      "file": "text-unicode.xnote",
+      "sha256": "abac44e93fb7c3863c4317b8fb6688899cd6092f6469e53a9f716a41f9dad6a4",
+      "items": 1
+    },
+    {
+      "note": "Android DocumentCodec; synthetic model, not real-device input; PNG CRC repaired before freeze, exact Android regeneration required",
+      "file": "mixed-image-shape.xnote",
+      "sha256": "2c6ef9b3e0087320275fb42d12953a5267d8bb1671014859436323fbabefbce4",
+      "items": 2
+    },
+    {
+      "note": "Android DocumentCodec; synthetic model, not real-device input",
+      "file": "portable-pdf.xnote",
+      "sha256": "50ed785bbee1ecf50ffd9eee41d5d0b6b7ab38a82d69e8d4a750c8ade0c6c4c8",
+      "items": 1
+    },
+    {
+      "note": "Legacy package without identity metadata",
+      "file": "legacy-no-identity.xnote",
+      "sha256": "2e120b22d9ddd352d0d782d17db449253266433685bbaa2493f7f4d5fd8e5656",
+      "items": 6
+    },
+    {
+      "note": "Unknown ZIP payload preservation sentinel; current Android model writer does not preserve it",
+      "file": "unknown-entry.xnote",
+      "sha256": "7ddfcd2254307945ea04485f2c43c9db3f652dc419b017c4e173ddaa1f146bc7",
+      "items": 6
+    },
+    {
+      "note": "Large origin with small relative stroke coordinates",
+      "file": "large-coordinate.xcanvas",
+      "sha256": "bcc186e5a59a0b9ba0cde0d7263f07cb596457930667d601053230571be3dd8c",
+      "items": 1
+    }
+  ],
+  "sourceRun": "https://github.com/CBBoos0422/xnote-ipados/actions/runs/46259095680",
+  "generatorCommit": "8c7cffad9da1fa45bdc61ea7f2de2d4d9c724d98"
+}

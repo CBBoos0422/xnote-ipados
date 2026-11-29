@@ -82,7 +82,8 @@ class GoldenCorpusTest {
         val bytes = archive(entries)
         File(output, name).writeBytes(bytes)
         val expected = File(committed, name)
-        if (expected.isFile) assertArrayEquals("Golden fixture changed: $name", expected.readBytes(), bytes)
+        assertTrue("Missing committed golden fixture: $name", expected.isFile)
+        assertArrayEquals("Golden fixture changed: $name", expected.readBytes(), bytes)
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         records.put(JSONObject().put("file", name).put("sha256", hash).put("items", itemCount).put("note", note))
     }
@@ -102,7 +103,7 @@ class GoldenCorpusTest {
         text.flow.paragraphs.add(Paragraph(mutableListOf(Run("\\frac{1}{2}+\\sqrt{x}", CharStyle(math = true, mathDisplay = true))), breakBefore = true, breakToPage = 1))
         val mixed = document("mixed")
         mixed.pages[0].items.add(ShapeItem(ShapeKind.RECTANGLE, Pt(15.0, 15.0), Pt(95.0, 70.0), Rgba(0,0,0,255)))
-        val image = File(output, "source-image.png").apply { writeBytes(java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH2kAAAAASUVORK5CYII=")) }
+        val image = File(output, "source-image.png").apply { writeBytes(java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=")) }
         mixed.pages[0].items.add(ImageItem(ImageData(image, 1, 1), Rect(100.0, 20.0, 40.0, 40.0)))
         val pdf = document("pdf").apply {
             pdfFile = File(output, "source.pdf").apply { writeBytes(pdfBytes()) }
