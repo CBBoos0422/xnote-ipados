@@ -110,6 +110,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         if editor.testInkReplay != replaySerial {
             replaySerial = editor.testInkReplay
             replayInput()
+            if ProcessInfo.processInfo.arguments.contains("--rapid-ink-ui-testing") { replayInput() }
         }
         if editor.testInkCancel != cancelSerial {
             cancelSerial = editor.testInkCancel
@@ -119,7 +120,10 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     private func receive(_ event: PencilCaptureView.Event) {
         guard let viewport, let frameData else { return }
-        if case .began = event, frameData.revision != input.editor?.revision { return }
+        // 书写提交不依赖旧帧的几何；后台重建期间也必须接收下一笔。
+        // 橡皮命中依赖帧中的对象/位置，仍需等待当前 revision 的几何。
+        if case .began = event, input.editor?.tool == .eraser,
+           frameData.revision != input.editor?.revision { return }
         input.receive(event, viewport: viewport, frame: frameData)
     }
     @objc private func deactivate() { capture.invalidate(); input.invalidate() }

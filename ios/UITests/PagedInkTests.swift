@@ -3,6 +3,32 @@ import XCTest
 /// 确定性输入回放经过正式处理器；这些断言不替代真实 Pencil、防误触或延迟验收。
 final class PagedInkTests: XCTestCase {
     @MainActor
+    func testRapidStrokesWhilePreviousFrameIsBuilding() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        app.launchArguments += ["--ink-ui-testing", "--rapid-ink-ui-testing", "-AppleLanguages", "(\(language))"]
+        XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
+        app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20))
+        app.buttons["library.create"].tap()
+        let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
+        expectation(for: NSPredicate(format: "value == %@", "0"), evaluatedWith: page)
+        waitForExpectations(timeout: 15)
+        // 同一主线程回调内连续提交两笔，后台帧没有机会在两笔之间发布。
+        app.buttons["test.inkReplay"].tap()
+        expectation(for: NSPredicate(format: "value == %@", "2"), evaluatedWith: page)
+        waitForExpectations(timeout: 15)
+        XCTAssertEqual(app.staticTexts["test.inkEvidence"].label, "2:8:0:2")
+        app.buttons["document.undo"].tap()
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: page)
+        waitForExpectations(timeout: 15)
+        app.buttons["document.redo"].tap()
+        expectation(for: NSPredicate(format: "value == %@", "2"), evaluatedWith: page)
+        waitForExpectations(timeout: 15)
+    }
+
+    @MainActor
     func testInkEraseUndoSaveAndReopen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
