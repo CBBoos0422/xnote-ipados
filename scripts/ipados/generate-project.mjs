@@ -23,7 +23,7 @@ const phase = (kind, refs) => add(`isa = PBX${kind}BuildPhase; buildActionMask =
 const sourcePhase = phase('Sources',sources.map(s=>s[1]));
 const resourcePhase = phase('Resources',[resource]);
 const localPackage = add('isa = XCLocalSwiftPackageReference; relativePath = ".";');
-const products = ['LocalStorage','PDFPlatform','NoteArchive','DocumentStore'].map(name=>add(`isa = XCSwiftPackageProductDependency; package = ${localPackage}; productName = ${name};`));
+const products = ['LocalStorage','PDFPlatform','NoteArchive','DocumentStore','InkRenderer'].map(name=>add(`isa = XCSwiftPackageProductDependency; package = ${localPackage}; productName = ${name};`));
 const frameworkPhase = phase('Frameworks',products.map(id=>add(`isa = PBXBuildFile; productRef = ${id};`)));
 const common = 'ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 15.6; TARGETED_DEVICE_FAMILY = 2; SWIFT_VERSION = 5.0; GENERATE_INFOPLIST_FILE = YES; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 0.1.0;';
 const configs = extra => {

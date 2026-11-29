@@ -19,6 +19,20 @@ final class MetalInkRendererTests: XCTestCase {
         XCTAssertEqual(once[0], 255)
     }
 
+    func testHighlighterMultiplyAndInverseScreenMatchColorEquations() throws {
+        let background = try InkMesh(ribbon: [0, 32, 32, 64, 32, 32], color: SIMD4(0.5, 0.5, 0.5, 1))
+        let yellow = try InkMesh(ribbon: [16, 32, 8, 48, 32, 8], color: SIMD4(1, 1, 0, 0.5), blend: .multiply)
+        let blue = try InkMesh(ribbon: [16, 32, 8, 48, 32, 8], color: SIMD4(0, 0, 1, 0.5), blend: .screen)
+        let multiplied = try render([background, yellow]), screened = try render([background, blue])
+        let pixel = 32 * 64 * 4 + 32 * 4
+        XCTAssertEqual(Int(multiplied[pixel]), 64, accuracy: 1) // BGRA
+        XCTAssertEqual(Int(multiplied[pixel + 1]), 128, accuracy: 1)
+        XCTAssertEqual(Int(multiplied[pixel + 2]), 128, accuracy: 1)
+        XCTAssertEqual(Int(screened[pixel]), 192, accuracy: 1)
+        XCTAssertEqual(Int(screened[pixel + 1]), 128, accuracy: 1)
+        XCTAssertEqual(Int(screened[pixel + 2]), 128, accuracy: 1)
+    }
+
     private func render(_ meshes: [InkMesh]) throws -> [UInt8] {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Runner must provide Metal for rendering evidence")
         let queue = try XCTUnwrap(device.makeCommandQueue())

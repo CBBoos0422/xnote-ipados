@@ -4,7 +4,7 @@ import simd
 /// 调用方在串行绘制队列创建/编码，GPU 异步执行。此类不等待 GPU，也不访问 UIKit。
 public final class MetalInkRenderer {
     private let device: MTLDevice
-    private let ink: MTLRenderPipelineState
+    private let ink: [MTLRenderPipelineState]
     private let reset: MTLRenderPipelineState
     private let markStencil: MTLDepthStencilState
     private let resetStencil: MTLDepthStencilState
@@ -17,7 +17,7 @@ public final class MetalInkRenderer {
         vertex float4 inkVertex(uint id [[vertex_id]], device const float2 *positions [[buffer(0)]], constant float4 &view [[buffer(1)]]) {
             return float4(positions[id] * view.xy + view.zw, 0, 1);
         }
-        fragment float4 inkFragment(constant float4 &color [[buffer(0)]]) { return color; }
+        fragment float4 inkFragment(constant float4 &color [[buffer(0)]]) { return float4(color.rgb * color.a, color.a); }
         """
         let library = try device.makeLibrary(source: source, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -29,11 +29,14 @@ public final class MetalInkRenderer {
         let color = descriptor.colorAttachments[0]!
         color.pixelFormat = .bgra8Unorm
         color.isBlendingEnabled = true
-        color.sourceRGBBlendFactor = .sourceAlpha
-        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
         color.sourceAlphaBlendFactor = .one
         color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        ink = try device.makeRenderPipelineState(descriptor: descriptor)
+        ink = try InkBlend.allCases.map { blend in
+            // 输入预乘 alpha；MULTIPLY/SCREEN 与冻结 Android Stroke.blendMode 保持一致。
+            color.sourceRGBBlendFactor = blend == .multiply ? .destinationColor : .one
+            color.destinationRGBBlendFactor = blend == .screen ? .oneMinusSourceColor : .oneMinusSourceAlpha
+            return try device.makeRenderPipelineState(descriptor: descriptor)
+        }
         color.writeMask = []
         reset = try device.makeRenderPipelineState(descriptor: descriptor)
         func stencil(compare: MTLCompareFunction, pass: MTLStencilOperation) throws -> MTLDepthStencilState {
@@ -66,7 +69,7 @@ public final class MetalInkRenderer {
             encoder.setVertexBuffer(buffer, offset: 0, index: 0)
             encoder.setFragmentBytes(&color, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
             // 一笔中的圆盘和条带只混色一次，避免荧光笔转弯或自交处变黑。
-            encoder.setRenderPipelineState(ink); encoder.setDepthStencilState(markStencil)
+            encoder.setRenderPipelineState(ink[mesh.blend.rawValue]); encoder.setDepthStencilState(markStencil)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.vertices.count)
             encoder.setRenderPipelineState(reset); encoder.setDepthStencilState(resetStencil)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.vertices.count)

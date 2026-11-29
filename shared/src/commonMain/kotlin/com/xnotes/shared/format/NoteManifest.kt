@@ -150,6 +150,12 @@ class NoteManifest private constructor(private val data: ManifestData, private v
 /** 所有可能失败的跨 Swift 边界调用都声明同一种可捕获的格式错误。 */
 class NoteCodec {
     @Throws(NoteFormatException::class)
+    fun strokeJSONAtScale(samples: SampleBatch, width: Double, highlighter: Boolean, layerId: String, argb: Int, smoothScale: Double): String = boundary {
+        require(smoothScale.isFinite() && smoothScale > 0)
+        val plain = strokeJSON(samples, width, highlighter, layerId, argb)
+        if (smoothScale == 1.0) plain else JsonSlice.parse(plain).with("smooth_scale", JsonSlice.number(smoothScale)).raw
+    }
+    @Throws(NoteFormatException::class)
     fun open(manifestJSON: String, identityJSON: String?): NoteManifest = boundary {
         NoteManifest(JsonSlice.parse(manifestJSON), identityJSON?.let { JsonSlice.parse(it) })
     }

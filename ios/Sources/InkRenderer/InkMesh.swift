@@ -2,13 +2,15 @@ import Foundation
 import simd
 
 public enum InkRenderError: Error { case invalidGeometry, unavailable, compilation }
+public enum InkBlend: Int, Sendable, CaseIterable { case sourceOver, multiply, screen }
 
 /// 不可变渲染快照，后台根据 KMP 的 x/y/radius 批量输出生成；不引用可变编辑会话。
 public struct InkMesh: Sendable {
     public let vertices: [SIMD2<Float>]
     public let color: SIMD4<Float>
+    public let blend: InkBlend
 
-    public init(ribbon: [Float], color: SIMD4<Float>) throws {
+    public init(ribbon: [Float], color: SIMD4<Float>, blend: InkBlend = .sourceOver) throws {
         guard ribbon.count % 3 == 0, ribbon.allSatisfy(\.isFinite),
               (0..<4).allSatisfy({ color[$0].isFinite && (0...1).contains(color[$0]) }),
               stride(from: 2, to: ribbon.count, by: 3).allSatisfy({ ribbon[$0] >= 0 }) else { throw InkRenderError.invalidGeometry }
@@ -38,6 +40,6 @@ public struct InkMesh: Sendable {
             }
         }
         guard vertices.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { throw InkRenderError.invalidGeometry }
-        self.vertices = vertices; self.color = color
+        self.vertices = vertices; self.color = color; self.blend = blend
     }
 }

@@ -26,13 +26,19 @@ class AppleInkBuffer {
 
     /** 仅用于不可变、已完成笔画的后台重建；实时输入采用 WetRibbon 增量路径。 */
     @Throws(IllegalArgumentException::class)
-    fun finishedGeometry(samples: SampleBatch, width: Double, highlighter: Boolean, smoothScale: Double): NSData {
+    fun finishedGeometry(samples: SampleBatch, width: Double, highlighter: Boolean, smoothScale: Double): NSData =
+        configuredGeometry(samples, width, !highlighter, if (highlighter) 1.0 else 0.35, 0.0, false, smoothScale)
+
+    @Throws(IllegalArgumentException::class)
+    fun configuredGeometry(samples: SampleBatch, width: Double, pressureEnabled: Boolean, minimumFactor: Double,
+                           directionStrength: Double, straight: Boolean, smoothScale: Double): NSData {
         require(width.isFinite() && width > 0 && smoothScale.isFinite() && smoothScale > 0)
+        require(minimumFactor.isFinite() && minimumFactor in 0.0..1.0 && directionStrength.isFinite() && directionStrength >= 0)
         val n = samples.count
         val geometry = StrokeEngine.build(
             DoubleArray(n) { samples.x(it) }, DoubleArray(n) { samples.y(it) },
-            DoubleArray(n) { samples.pressure(it) }, null, width, !highlighter,
-            if (highlighter) 1.0 else 0.35, 0.0, holdEnds = true, smoothScale = smoothScale,
+            DoubleArray(n) { samples.pressure(it) }, null, width, pressureEnabled,
+            minimumFactor, directionStrength, smooth = !straight, holdEnds = true, smoothScale = smoothScale,
         )
         val output = FloatArray(n * 3)
         for (i in 0 until n) {

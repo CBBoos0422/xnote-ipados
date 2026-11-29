@@ -44,6 +44,10 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var saveKey = "document.saved"
     @Published private(set) var itemCount: Int32 = 0
     @Published private(set) var pageCount: Int32 = 0
+    @Published private(set) var pageIndex: Int32 = 0
+    @Published private(set) var revision: Int64 = 0
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
     @Published private(set) var failed = false
     private let session: DocumentSession
     private let repository: DocumentRepository
@@ -98,8 +102,37 @@ final class EditingDocument: ObservableObject {
     }
     private func refresh() throws {
         pageCount = session.snapshot.document.pageCount
-        itemCount = try session.snapshot.document.page(index: 0).itemCount
+        pageIndex = min(pageIndex, pageCount - 1)
+        itemCount = try session.snapshot.document.page(index: pageIndex).itemCount
+        revision = session.revision; canUndo = session.canUndo; canRedo = session.canRedo
     }
+    func canvasSnapshot() throws -> DocumentCanvasSnapshot {
+        let page = try session.snapshot.document.page(index: pageIndex)
+        let tokens = try (0..<page.itemCount).map { try session.itemToken(page: pageIndex, item: $0) }
+        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: pageIndex)
+    }
+    func navigate(by offset: Int32) throws {
+        pageIndex = max(0, min(pageCount - 1, pageIndex + offset)); try refresh()
+    }
+    func appendPage() throws {
+        let page = try session.snapshot.document.page(index: pageIndex)
+        pageIndex = try session.appendBlankPage(width: page.width, height: page.height)
+        try changed()
+    }
+    func undo() throws { if try session.undo() { try changed() } }
+    func redo() throws { if try session.redo() { try changed() } }
+    func erase(token: String) throws { if try session.erase(token: token) { try changed() } }
+    func appendInk(samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, page: Int32) throws -> String {
+        let layer = try session.snapshot.document.page(index: page).activeLayerId
+        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: -16777216, smoothScale: smoothScale)
+        let token = try session.append(page: page, itemJSON: json, acceptsCorrections: true)
+        try changed(); return token
+    }
+    func correctInk(token: String, samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, layer: String) throws {
+        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: -16777216, smoothScale: smoothScale)
+        if try session.correct(token: token, itemJSON: json) { try changed() }
+    }
+    func finishCorrections(token: String) { session.finishCorrections(token: token) }
     private func changed() throws {
         try refresh(); failed = false; saveKey = "document.modified"
         autosave?.cancel()
