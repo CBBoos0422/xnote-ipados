@@ -61,10 +61,18 @@ public actor DocumentRepository {
 
     /// 源包先暂存到应用拥有的位置；未知条目与资源保留，身份冲突明确拒绝，不覆盖现有笔记。
     public func importArchive(source: URL, title: String) throws -> OpenedDocument {
+        let metadata = try validatedImportMetadata(source: source)
+        return try create(title: title, manifest: metadata.manifest, identity: metadata.identity, importedArchive: source)
+    }
+
+    func validatedImportMetadata(source: URL) throws -> (id: String, manifest: Data, identity: Data) {
         let archive = try NoteArchive(source: source)
         try archive.validate()
-        return try create(title: title, manifest: archive.data(named: "manifest.json"),
-            identity: archive.data(named: "xnotes-identity.json", maximum: 4096), importedArchive: source)
+        let manifest = try archive.data(named: "manifest.json")
+        let identity = try archive.data(named: "xnotes-identity.json", maximum: 4096)
+        let id = try validateManifest(manifest, identity)
+        guard Self.validID(id) else { throw DocumentStoreError.invalidIdentity }
+        return (id, manifest, identity)
     }
 
     private func create(title: String, manifest: Data, identity: Data, importedArchive: URL?) throws -> OpenedDocument {
@@ -243,7 +251,7 @@ public actor DocumentRepository {
         }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
-    private static func atomicWrite(_ data: Data, to destination: URL) throws {
+    static func atomicWrite(_ data: Data, to destination: URL) throws {
         let temporary = destination.deletingLastPathComponent().appendingPathComponent(".write-" + UUID().uuidString)
         let fd = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
