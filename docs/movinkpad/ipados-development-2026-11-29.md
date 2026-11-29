@@ -1,7 +1,7 @@
 # iPadOS 分阶段实施（2026-11-29）
 
 用户要求：实施完整 iPadOS 移植计划，首个可用里程碑为分页手写；使用 GitHub runner 分层验证，每个功能独立 PR，通过后自动合并推进，每阶段提供截图和录像。
-状态：阶段 0 最新提交全量通过，扩展验收运行中；阶段 1 正式核心与容器在独立分支开发，完整移植未完成。
+状态：阶段 0 全量及四组扩展验收通过，PR #1 已合并；阶段 1 正式核心与容器、阶段 2 会话与保存分别在草稿 PR 验证，完整移植未完成。
 本轮边界：允许开发分支、推送、PR、测试通过后的合并和后续阶段推进；不签名、不 Archive、不真机安装、不发布。
 
 后续范围调整：用户明确取消 Android 同步开发。阶段 1 起 Android 生产实现保持冻结，只运行必要格式对照；新 KMP 模块服务 iPadOS，不反向接入 Android。历史 Android 2706 项基线仍作为已获得证据保留，不再要求每个 iPad PR 重跑完整 Android 产品检查。
@@ -17,9 +17,9 @@
 
 | 阶段 | 产物与出口 | 状态 |
 | --- | --- | --- |
-| 0 | 功能台账、固定黄金包、XCUITest、录像、分层 CI、合并门槛 | 实施中 |
+| 0 | 功能台账、固定黄金包、XCUITest、录像、分层 CI、合并门槛 | runner 验收通过，PR #1 已合并 |
 | 1 | 正式共享模块、完整分页/PDF/画布格式、独立 Android 对照及两轮往返 | 开发中，尚未完整验收 |
-| 2 | DocumentSession/DocumentRepository、不可变 revision、原子保存与恢复 | 待实现 |
+| 2 | DocumentSession/DocumentRepository、不可变 revision、原子保存与恢复 | PR #3 开发验证中 |
 | 3 | 分页手写、Metal、基础工具、撤销重做、保存重开 | 待实现 |
 | 4 | PDF 阅读批注、便携包、去重与重新关联 | 待实现 |
 | 5 | 无限画布、完整图层与缩略图 | 待实现 |
@@ -32,7 +32,7 @@
 
 ## CI 与证据
 
-- 开发分支和草稿 PR：按源码依赖运行；待合并的代码 PR：全平台回归；手动 `suite=milestone`：四组运行时/语言/主题/方向组合。
+- 开发分支和草稿 PR：按源码依赖运行；待合并代码 PR：完整 iPad/KMP 回归，格式改动增加冻结 Android 对照；手动 `suite=milestone`：四组运行时/语言/主题/方向组合。不继续 Android 产品开发。
 - 阶段组合为 26.0/en/light/portrait、26.0/zh-Hans/dark/landscape、18.5/en/dark/landscape、18.5/zh-Hans/light/portrait；这是覆盖各变量的四组合，不是全部笛卡尔积。
 - `ci-gate` 始终运行并核对必需任务结果；未执行不能记为成功，文档-only 无需启动模拟器。
 - 截图、录像和 xcresult 来自 XCUITest 的真实导航操作。尚未操作系统文件选择器、输入 Pencil 或验证完整笔记编辑。
@@ -59,3 +59,5 @@
 - 对照中的两个失败来自测试把新建工具默认配置与持久化配置直接比较。Android writer 对关闭的 taper 不写 taper_min_factor，reader 会补历史值 0.30；现由独立 Android 写入/读取生成对照配置，保留此旧行为，不修改 Android 生产实现。
 - 后续 runner 冷启动预算调整为 300 秒，外层步骤上限 10 分钟。失败日志中 bootstatus 自身等待 32–50 秒才报告 Monitoring，初始化时间存在明显波动；新预算仍须由 bootstatus 成功、探针和 UI 操作确认，不把 Booted 状态或进程存在视为就绪，也不是应用或真机性能门槛。
 - 修正新分支首次 push 和手动 full 的范围选择：没有可信 diff 时强制包含格式对照，避免基础设施路径分类导致漏测；加入实际事件入口测试。
+- 阶段 0 的 [46263957670](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46263957670) 四组合最终全部通过。iOS 26 英文浅色竖屏首次 bootstatus 超时，保留失败日志后仅重跑该任务一次并通过；其余三组合首次通过。四组各 3 张截图、MP4、xcresult 均已下载，截图已抽查。PR #1 按已验证 head `a657f5be` 合并为 `90af5390`，开发分支保留。
+- 正式核心 `3eb0df9c` 的 [46268293855](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46268293855) 已完成实际 iOS 八包重写，二轮 Android CLI 在首个包压力断言失败：`Stroke` 内部 FloatArray 转回 Double，不能直接等于 Double 常量 0.556。对照修正为 `0.556.toFloat().toDouble()` 的精确表示，新增 CLI 正例及坐标篡改反例；等待新提交验证，不重跑掩盖断言失败。
