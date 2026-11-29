@@ -15,8 +15,8 @@
 ## 自动检查
 
 1. Android：`testDebugUnitTest`、`compileDebugAndroidTestKotlin`、`externalNativeBuildDebug`。Android 事件测试仅编译，本轮不运行 Android 模拟器或打包交付 APK。
-2. Swift 和应用：已有 Swift 测试、无签名 iPad 模拟器构建与设备目标构建；在匹配 SDK 的已安装 iPad 模拟器运行存储和 PDFKit 探针；安装开发应用、启动并截图。
-3. KMP：JVM/Native 测试、macOS/iOS 模拟器/设备框架编译、macOS Swift 调用、模拟器 Swift 类型检查及 iOS 内实际互操作。
+2. KMP：JVM/Native 测试、macOS/iOS 模拟器/设备框架编译、macOS Swift 调用及模拟器 Swift 类型检查；将模拟器框架打包为 `kmp-simulator-framework` 产物交给应用任务。
+3. Swift 和应用：依赖 KMP 任务，运行已有 Swift 测试、无签名 iPad 模拟器构建与设备目标构建；在同一台 iPad 模拟器运行存储、PDFKit 和 Swift/Kotlin 互操作探针；安装开发应用、启动并截图。所有运行使用同一提交的代码与框架。
 
 push 到 `master` 的相关源码、PR 和手动运行均触发。第三方 Actions 固定到完整提交 SHA，工作流仅申请 `contents: read`，不使用 Apple 账号或签名密钥。相同分支的新运行取消旧运行。
 
@@ -24,8 +24,12 @@ push 到 `master` 的相关源码、PR 和手动运行均触发。第三方 Acti
 
 ## 验收记录
 
-- 首轮 `40791cd3`：Android 环境步骤发现 `sdkmanager` 不在 PATH；调整为从 `ANDROID_HOME/cmdline-tools` 定位工具。
-- 最终运行链接、测试数量和结果将在本轮完成后补充。
+- 首轮 `40791cd3`：Android 环境步骤发现 `sdkmanager` 不在 PATH；调整为从 `ANDROID_HOME/cmdline-tools` 定位工具。Swift/iPad 组通过；KMP 的 10 项 JVM、7 项 Native 测试和框架编译通过，等待模拟器时被下一次提交取消。
+- 第二轮源码 `403f1a9e0529e50cf1749f403ded4f646fbbc717`：[运行记录](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46252903778)。Android 编译通过，XML 报告为 238 个测试套件、2706 项测试，失败/错误/跳过均为 0。Swift 14 项测试通过，模拟器及无签名设备目标均构建成功，存储/PDFKit 探针、应用安装启动与截图通过。
+- 第二轮 KMP 任务在模拟器准备阶段达到 8 分钟超时，尚未开始该轮 KMP 测试；单任务重跑后仍长时间停留在准备阶段。最终将 KMP 框架生成和模拟器运行分离，三个 iOS 探针共用应用任务的模拟器，避免重复启动。没有删除或跳过互操作测试，最终完整运行结果待补充。
+- 实测 Apple 环境：macOS 15.8.2 ARM64，镜像 `20261123.0558.1`，Xcode 26.0.1 / Swift 6.2，iOS 26.0.1 的 iPad Pro 13-inch (M5) 模拟器。
+
+模拟器初始化偶发卡顿有 runner 项目的相关记录（[issue 15247](https://github.com/actions/runner-images/issues/15247)），仅作为排查线索，不据此认定本次超时根因。遇到纯环境启动超时可在运行页面只重跑失败任务；编译错误或测试断言失败仍须修复代码，不能跳过测试。
 
 ## 验证边界
 

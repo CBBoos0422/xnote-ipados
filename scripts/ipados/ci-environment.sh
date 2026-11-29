@@ -14,4 +14,3 @@ test -d "$DEVELOPER_DIR"
   xcrun swift --version
   xcodebuild -showsdks
 } 2>&1 | tee tmp/ci/environment.log
-xcrun simctl list --json > tmp/ci/simulators.json

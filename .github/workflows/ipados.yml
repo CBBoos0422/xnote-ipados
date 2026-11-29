@@ -64,7 +64,8 @@ jobs:
             app/build/test-results/
 
   swift-and-app:
-    name: Swift tests and iPad app
+    name: Swift, iPad app and iOS probes
+    needs: kmp
     runs-on: macos-15
     timeout-minutes: 35
     env:
@@ -75,6 +76,15 @@ jobs:
         run: bash scripts/ipados/ci-environment.sh
       - name: Swift tests and simulator build
         run: sh scripts/ipados/check.sh 2>&1 | tee tmp/ci/swift-and-app.log
+      - name: Download KMP simulator framework
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: kmp-simulator-framework
+          path: tmp/kmp-transfer
+      - name: Restore KMP framework
+        run: |
+          mkdir -p tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
+          tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
       - name: Compile unsigned device target
         if: ${{ !cancelled() }}
         run: |
@@ -93,6 +103,13 @@ jobs:
           grep -q '^PASS:' tmp/ci/storage.log
           sh scripts/ipados/check-ios-pdf.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/pdf.log
           grep -q '^PASS:' tmp/ci/pdf.log
+      - name: Run Swift and Kotlin inside iOS
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          sh scripts/ipados/check-ios-interop.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/ios-interop.log
+          grep -q '^PASS:' tmp/ci/ios-interop.log
       - name: Launch app and capture simulator
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         env:
@@ -130,20 +147,19 @@ jobs:
           cache: gradle
       - name: Record Apple toolchain
         run: bash scripts/ipados/ci-environment.sh
-      - name: Boot iPad simulator
-        id: simulator
-        timeout-minutes: 8
-        run: ruby scripts/ipados/ci-simulator.rb
       - name: JVM and Native tests, frameworks and Swift interop
         run: sh scripts/ipados/check-kmp.sh 2>&1 | tee tmp/ci/kmp.log
       - name: Compile device framework
         run: ./gradlew -p probes/kmp --project-cache-dir ../../tmp/kmp-probe-cache linkDebugFrameworkIosArm64 --no-daemon --stacktrace 2>&1 | tee tmp/ci/kmp-device.log
-      - name: Run Swift and Kotlin inside iOS
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          sh scripts/ipados/check-ios-interop.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/ios-interop.log
-          grep -q '^PASS:' tmp/ci/ios-interop.log
+      - name: Package simulator framework
+        run: tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
+      - name: Share framework with iOS probes
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: kmp-simulator-framework
+          retention-days: 7
+          if-no-files-found: error
+          path: tmp/ci/kmp-ios-simulator-framework.tar.gz
       - name: Retain KMP reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -154,6 +170,3 @@ jobs:
             tmp/ci/
             tmp/kmp-probe-build/reports/tests/
             tmp/kmp-probe-build/test-results/
-      - name: Shut down test simulator
-        if: ${{ always() && steps.simulator.outcome == 'success' }}
-        run: xcrun simctl shutdown '${{ steps.simulator.outputs.udid }}'
