@@ -35,3 +35,10 @@
 "document.preserved" = "Your previous saved version is preserved. Try again before closing the note.";
 "test.replay" = "Replay storage sample";
 "pdf.cleanup" = "The new PDF is open, but the previous preview could not be fully closed. Its original remains protected.";
+"document.renderFailed" = "The page could not be drawn. Your saved note is unchanged.";
+"document.partialRendering" = "Some content cannot be displayed yet. Its saved data is preserved.";
+"document.previousPage" = "Previous";
+"document.nextPage" = "Next";
+"document.addPage" = "Add page";
+"document.undo" = "Undo";
+"document.redo" = "Redo";

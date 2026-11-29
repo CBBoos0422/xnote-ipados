@@ -10,6 +10,15 @@ public struct InkMesh: Sendable {
     public let color: SIMD4<Float>
     public let blend: InkBlend
 
+    private init(vertices: [SIMD2<Float>], color: SIMD4<Float>, blend: InkBlend) {
+        self.vertices = vertices; self.color = color; self.blend = blend
+    }
+    public static func paper(width: Float, height: Float, dark: Bool) throws -> InkMesh {
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { throw InkRenderError.invalidGeometry }
+        let a = SIMD2<Float>(0, 0), b = SIMD2<Float>(width, 0), c = SIMD2<Float>(0, height), d = SIMD2(width, height)
+        return InkMesh(vertices: [a, b, c, c, b, d], color: dark ? SIMD4(0, 0, 0, 1) : SIMD4(1, 1, 1, 1), blend: .sourceOver)
+    }
+
     public init(ribbon: [Float], color: SIMD4<Float>, blend: InkBlend = .sourceOver) throws {
         guard ribbon.count % 3 == 0, ribbon.allSatisfy(\.isFinite),
               (0..<4).allSatisfy({ color[$0].isFinite && (0...1).contains(color[$0]) }),

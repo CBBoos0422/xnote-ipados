@@ -2,7 +2,7 @@ import Metal
 import simd
 
 /// 调用方在串行绘制队列创建/编码，GPU 异步执行。此类不等待 GPU，也不访问 UIKit。
-public final class MetalInkRenderer {
+public final class MetalInkRenderer: @unchecked Sendable {
     private let device: MTLDevice
     private let ink: [MTLRenderPipelineState]
     private let reset: MTLRenderPipelineState

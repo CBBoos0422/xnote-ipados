@@ -109,7 +109,7 @@ final class EditingDocument: ObservableObject {
     func canvasSnapshot() throws -> DocumentCanvasSnapshot {
         let page = try session.snapshot.document.page(index: pageIndex)
         let tokens = try (0..<page.itemCount).map { try session.itemToken(page: pageIndex, item: $0) }
-        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: pageIndex)
+        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: pageIndex, sessionID: session.sessionId)
     }
     func navigate(by offset: Int32) throws {
         pageIndex = max(0, min(pageCount - 1, pageIndex + offset)); try refresh()

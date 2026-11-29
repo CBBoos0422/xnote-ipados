@@ -34,6 +34,7 @@ struct CanvasFrame: Sendable {
     let pageIndex: Int32
     let strokes: [CanvasStroke]
     let unsupported: Int
+    let totalItems: Int32
 }
 
 /// 只持有不可变 KMP 页面和会话 token 的副本，后台解码/重建，永不跨线程访问 DocumentSession。
@@ -42,8 +43,9 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
     let tokens: [String]
     let revision: Int64
     let index: Int32
-    init(page: NotePage, tokens: [String], revision: Int64, index: Int32) {
-        self.page = page; self.tokens = tokens; self.revision = revision; self.index = index
+    let sessionID: String
+    init(page: NotePage, tokens: [String], revision: Int64, index: Int32, sessionID: String) {
+        self.page = page; self.tokens = tokens; self.revision = revision; self.index = index; self.sessionID = sessionID
     }
     func build(dark: Bool) throws -> CanvasFrame {
         var strokes = [CanvasStroke](), unsupported = 0
@@ -87,7 +89,7 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                 strokes.append(CanvasStroke(token: tokens[Int(i)], locked: layer.locked || (object["locked"] as? Bool) == true, ribbon: ribbon, mesh: mesh))
             }
         }
-        return CanvasFrame(revision: revision, pageIndex: index, strokes: strokes, unsupported: unsupported)
+        return CanvasFrame(revision: revision, pageIndex: index, strokes: strokes, unsupported: unsupported, totalItems: page.itemCount)
     }
     static func floats(_ data: Data) -> [Float] {
         var values = [Float](repeating: 0, count: data.count / MemoryLayout<Float>.size)
