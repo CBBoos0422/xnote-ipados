@@ -87,6 +87,14 @@ public actor PDFDocumentPublisher {
     }
 
     private func resolve(_ intent: Intent) async throws {
+        // 意图不能单独决定解除谁的保护：同时核对不可变候选包与已持久化引用。
+        // 即使损坏后的 JSON 仍能解析，也不能因 UUID/哈希被改动而释放另一份文档的原件。
+        let metadata = try await repository.validatedImportMetadata(source: candidate(intent))
+        let candidateIdentity = try JSONDecoder().decode(Identity.self, from: metadata.identity)
+        let owned = await store.references(owner: intent.owner)
+        guard metadata.id == intent.documentID, candidateIdentity.version == 2,
+              candidateIdentity.pdfResource == intent.resourceID,
+              owned.isEmpty || owned == [intent.resourceID] else { throw DocumentStoreError.recoveryConflict }
         let opened: OpenedDocument?
         do { opened = try await repository.open(intent.documentID) }
         catch DocumentStoreError.missingDocument { opened = nil }

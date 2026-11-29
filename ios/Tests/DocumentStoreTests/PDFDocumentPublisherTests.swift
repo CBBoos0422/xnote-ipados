@@ -122,4 +122,23 @@ final class PDFDocumentPublisherTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(try Data(contentsOf: journal), corrupt)
         let collected = try await restarted.store.collect(); XCTAssertEqual(collected, 0)
     }
+
+    func testParseableIntentWithChangedIdentityCannotReleaseAnotherDocumentsProtection() async throws {
+        let root = try makeRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let env = try environment(root)
+        let (source, _) = try await makeSource(root, env)
+        let intent = try await env.publisher.prepare(source: source)
+        let candidate = await env.publisher.candidate(intent)
+        _ = try await env.repository.importArchive(source: candidate, title: "Published")
+        let journal = try XCTUnwrap(intents(root).first)
+        var metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: journal)) as? [String: Any])
+        metadata["documentID"] = UUID().uuidString.lowercased()
+        let corrupt = try JSONSerialization.data(withJSONObject: metadata)
+        try corrupt.write(to: journal)
+        let restarted = try environment(root)
+        do { try await restarted.publisher.recover(); XCTFail("changed transaction identity accepted") }
+        catch { XCTAssertEqual(error as? DocumentStoreError, .recoveryConflict) }
+        let collected = try await restarted.store.collect(); XCTAssertEqual(collected, 0)
+        XCTAssertEqual(try Data(contentsOf: journal), corrupt)
+    }
 }
