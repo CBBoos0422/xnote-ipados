@@ -4,7 +4,6 @@ import com.xnotes.core.FakeImageCodec
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.Stroke
-import com.xnotes.core.tools.ToolDefaults
 import com.xnotes.core.tools.Tool
 import com.xnotes.shared.SampleBatch
 import com.xnotes.shared.format.NoteCodec
@@ -57,7 +56,7 @@ class SharedManifestCompatibilityTest {
                 assertEquals(layer, added.layerId ?: "default")
                 assertEquals(12.35, added.samples.first().x, 0.0000001)
                 assertEquals(0.556, added.samples.first().pressure, 0.0000001)
-                assertEquals(ToolDefaults.configFor(Tool.PEN), added.config)
+                assertEquals(persistedAndroidConfig(Tool.PEN), added.config)
                 assertEquals(original.flow.plainText(), decoded.flow.plainText())
                 if (original.pdfFile != null) assertArrayEquals(original.pdfFile!!.readBytes(), decoded.pdfFile!!.readBytes())
                 val normalized = entries(write(decoded))
@@ -78,7 +77,7 @@ class SharedManifestCompatibilityTest {
         val edited = note.appendItem(0, ink)
         val decoded = read(zip(mapOf("manifest.json" to edited.manifestJSON().encodeToByteArray(), BundleIdentity.ENTRY to edited.identityJSON()!!.encodeToByteArray())))
         assertEquals(note.documentId, decoded.identity.documentId)
-        assertEquals(ToolDefaults.configFor(Tool.HIGHLIGHTER), (decoded.pages[0].items.single() as Stroke).config)
+        assertEquals(persistedAndroidConfig(Tool.HIGHLIGHTER), (decoded.pages[0].items.single() as Stroke).config)
     }
 
     @Test fun independentComparisonDetectsSemanticChanges() {
