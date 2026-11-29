@@ -1,4 +1,4 @@
-name: iPadOS and Android checks
+name: iPadOS and format compatibility checks
 
 on:
   workflow_dispatch:
@@ -114,8 +114,6 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Record Apple toolchain
         run: bash scripts/ipados/ci-environment.sh
-      - name: Swift tests and simulator build
-        run: sh scripts/ipados/check.sh 2>&1 | tee tmp/ci/swift-and-app.log
       - name: Download KMP simulator framework
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
@@ -128,6 +126,10 @@ jobs:
           tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
           mkdir -p tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
           tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
+          mkdir -p tmp/shared-core-build/bin/iosArm64/debugFramework
+          tar -xzf tmp/kmp-transfer/shared-ios-device-framework.tar.gz -C tmp/shared-core-build/bin/iosArm64/debugFramework
+      - name: Swift tests and simulator build
+        run: sh scripts/ipados/check.sh 2>&1 | tee tmp/ci/swift-and-app.log
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         if: needs.android.result == 'success'
         with:
@@ -232,6 +234,7 @@ jobs:
           git rev-parse HEAD > tmp/ci/kmp-source-sha.txt
           tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
           tar -czf tmp/ci/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework XNotesCore.framework
+          tar -czf tmp/ci/shared-ios-device-framework.tar.gz -C tmp/shared-core-build/bin/iosArm64/debugFramework XNotesCore.framework
       - name: Share framework with iOS probes
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
@@ -241,6 +244,7 @@ jobs:
           path: |
             tmp/ci/kmp-ios-simulator-framework.tar.gz
             tmp/ci/shared-ios-simulator-framework.tar.gz
+            tmp/ci/shared-ios-device-framework.tar.gz
             tmp/ci/kmp-source-sha.txt
       - name: Retain KMP reports
         if: always()

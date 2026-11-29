@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 udid="$1"
 case_name="${TEST_CASE_NAME:-en-light-portrait}"
 mkdir -p tmp/ci/ui
-options=(-project ios/XNotes.xcodeproj -scheme XNotes -destination "platform=iOS Simulator,id=$udid" -configuration Debug -derivedDataPath tmp/ipados-ui CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -parallel-testing-enabled NO)
+options=(-project ios/XNotes.xcodeproj -scheme XNotes -destination "platform=iOS Simulator,id=$udid" -configuration Debug -derivedDataPath tmp/ipados-ui CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG XNOTES_UI_TESTING' -parallel-testing-enabled NO)
 xcodebuild "${options[@]}" build-for-testing
 xcrun simctl ui "$udid" appearance "${TEST_APPEARANCE:-light}"
 xcrun simctl io "$udid" recordVideo --codec=h264 "tmp/ci/ui/$case_name.mp4" > "tmp/ci/ui/$case_name-video.log" 2>&1 &
@@ -32,7 +32,7 @@ const path = require('node:path');
 const directory = path.join('tmp/ci/ui', `${process.argv[2]}-attachments`);
 const tests = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
 const attachments = tests.flatMap(test => test.attachments);
-for (const name of ['01-input_', '02-pdf-empty_', '03-relaunch_']) {
+for (const name of ['01-input_', '02-pdf-empty_', '03-relaunch_', '01-document-created_', '02-document-saved_', '03-document-reopened_']) {
   const attachment = attachments.find(item => item.suggestedHumanReadableName.startsWith(name));
   if (!attachment || attachment.isAssociatedWithFailure || fs.statSync(path.join(directory, attachment.exportedFileName)).size < 8) {
     throw new Error(`Missing successful UI screenshot: ${name}`);

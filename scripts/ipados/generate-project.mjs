@@ -23,7 +23,7 @@ const phase = (kind, refs) => add(`isa = PBX${kind}BuildPhase; buildActionMask =
 const sourcePhase = phase('Sources',sources.map(s=>s[1]));
 const resourcePhase = phase('Resources',[resource]);
 const localPackage = add('isa = XCLocalSwiftPackageReference; relativePath = ".";');
-const products = ['LocalStorage','PDFPlatform'].map(name=>add(`isa = XCSwiftPackageProductDependency; package = ${localPackage}; productName = ${name};`));
+const products = ['LocalStorage','PDFPlatform','NoteArchive','DocumentStore'].map(name=>add(`isa = XCSwiftPackageProductDependency; package = ${localPackage}; productName = ${name};`));
 const frameworkPhase = phase('Frameworks',products.map(id=>add(`isa = PBXBuildFile; productRef = ${id};`)));
 const common = 'ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 15.6; TARGETED_DEVICE_FAMILY = 2; SWIFT_VERSION = 5.0; GENERATE_INFOPLIST_FILE = YES; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 0.1.0;';
 const configs = extra => {
@@ -31,7 +31,7 @@ const configs = extra => {
   return add(`isa = XCConfigurationList; buildConfigurations = (${ids.join(',')}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;`);
 };
 const projectConfigs = configs('');
-const appConfigs = configs('INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; PRODUCT_BUNDLE_IDENTIFIER = com.xnotes.ipados.probe; PRODUCT_NAME = XNotes;');
+const appConfigs = configs('INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; PRODUCT_BUNDLE_IDENTIFIER = com.xnotes.ipados.probe; PRODUCT_NAME = XNotes; "KOTLIN_TARGET[sdk=iphoneos*]" = iosArm64; "KOTLIN_TARGET[sdk=iphonesimulator*]" = iosSimulatorArm64; FRAMEWORK_SEARCH_PATHS = "$(inherited) $(SRCROOT)/../tmp/shared-core-build/bin/$(KOTLIN_TARGET)/debugFramework"; OTHER_LDFLAGS = "$(inherited) -framework XNotesCore -lc++";');
 const target = add(`isa = PBXNativeTarget; name = XNotes; productName = XNotes; productType = "com.apple.product-type.application"; productReference = ${product}; buildConfigurationList = ${appConfigs}; packageProductDependencies = (${products.join(',')}); buildPhases = (${sourcePhase},${resourcePhase},${frameworkPhase}); buildRules = (); dependencies = ();`);
 const project = add('');
 const proxy = add(`isa = PBXContainerItemProxy; containerPortal = ${project}; proxyType = 1; remoteGlobalIDString = ${target}; remoteInfo = XNotes;`);

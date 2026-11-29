@@ -1,0 +1,179 @@
+import Foundation
+import SwiftUI
+import NoteArchive
+import DocumentStore
+import XNotesCore
+
+/// 仅包装 KMP 不可变快照；可变 DocumentSession 始终留在主线程。
+/// 编码在后台执行，后续编辑只生成新快照，不修改这里的对象图。
+private final class FrozenCoreSnapshot: @unchecked Sendable {
+    let value: DocumentSnapshot
+    init(_ value: DocumentSnapshot) { self.value = value }
+    func bytes() throws -> (Data, Data) {
+        guard let identity = value.document.identityJSON() else { throw DocumentStoreError.invalidIdentity }
+        return (Data(try value.document.manifestJSON().utf8), Data(identity.utf8))
+    }
+}
+private final class LoadedCoreNote: @unchecked Sendable {
+    let value: NoteManifest
+    init(_ value: NoteManifest) { self.value = value }
+}
+
+@MainActor
+final class EditingDocument: ObservableObject {
+    let id: String
+    let title: String
+    @Published private(set) var saveKey = "document.saved"
+    @Published private(set) var itemCount: Int32 = 0
+    @Published private(set) var pageCount: Int32 = 0
+    @Published private(set) var failed = false
+    private let session: DocumentSession
+    private let repository: DocumentRepository
+    private var opened: OpenedDocument
+    private var autosave: Task<Void, Never>?
+    private var saving: Task<Void, Error>?
+    private var closed = false
+
+    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository) throws {
+        self.opened = opened; self.repository = repository
+        id = opened.record.id; title = opened.record.title
+        session = try DocumentSession(document: note, sessionId: opened.sessionID, initiallySaved: true, historyLimit: 100)
+        try refresh()
+    }
+
+    func save() async throws {
+        guard !closed else { throw DocumentStoreError.staleSession }
+        if let saving {
+            try await saving.value
+        } else if session.isDirty {
+            let snapshot = FrozenCoreSnapshot(session.snapshot)
+            let task = Task { try await self.persist(snapshot) }
+            saving = task
+            try await task.value
+        }
+        if session.isDirty { try await save() }
+    }
+    private func persist(_ snapshot: FrozenCoreSnapshot) async throws {
+        defer { saving = nil }
+        saveKey = "document.saving"; failed = false
+        do {
+            let bytes = try await Task.detached(priority: .utility) { try snapshot.bytes() }.value
+            let next = try await repository.save(sessionID: opened.sessionID, revision: snapshot.value.revision, manifest: bytes.0, identity: bytes.1)
+            try session.markSaved(saved: snapshot.value)
+            let previous = opened; opened = next
+            await repository.release(previous.leaseID)
+            saveKey = session.isDirty ? "document.modified" : "document.saved"
+        } catch {
+            failed = true; saveKey = "document.saveFailed"
+            throw error
+        }
+    }
+    func close() async throws {
+        try await save()
+        autosave?.cancel(); session.close(); closed = true
+        await repository.release(opened.leaseID)
+        await repository.close(sessionID: opened.sessionID)
+    }
+    private func refresh() throws {
+        pageCount = session.snapshot.document.pageCount
+        itemCount = try session.snapshot.document.page(index: 0).itemCount
+    }
+    private func changed() throws {
+        try refresh(); failed = false; saveKey = "document.modified"
+        autosave?.cancel()
+        autosave = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 700_000_000)
+                try Task.checkCancellation()
+                try await self?.save()
+            } catch { /* 保存错误通过实际 saveKey 呈现，取消的延迟任务不启动写入。 */ }
+        }
+    }
+
+    #if XNOTES_UI_TESTING
+    func replayStorageSample() throws {
+        let points = KotlinDoubleArray(size: 8)
+        for (index, value) in [40.0, 40.0, 0.5, 0.0, 180.0, 100.0, 0.7, 100.0].enumerated() {
+            points.set(index: Int32(index), value: value)
+        }
+        let ink = try NoteCodec().strokeJSON(samples: SampleBatch(packed: points), width: 3, highlighter: false, layerId: "default", argb: -16777216)
+        _ = try session.append(page: 0, itemJSON: ink, acceptsCorrections: false)
+        try changed()
+    }
+    #endif
+}
+
+@MainActor
+final class DocumentLibraryModel: ObservableObject {
+    static let shared = DocumentLibraryModel()
+    @Published private(set) var documents: [DocumentRecord] = []
+    private var repository: DocumentRepository?
+    private var editors: [String: EditingDocument] = [:]
+    private var owners: [String: Set<UUID>] = [:]
+    private var closing: [String: Task<Void, Error>] = [:]
+
+    private init() {
+        do {
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            repository = try DocumentRepository(directory: support.appendingPathComponent("XNotesDocuments", isDirectory: true)) { manifest, identity in
+                guard let text = String(data: manifest, encoding: .utf8), let metadata = String(data: identity, encoding: .utf8),
+                      let id = try NoteCodec().open(manifestJSON: text, identityJSON: metadata).documentId else { throw DocumentStoreError.invalidIdentity }
+                return id
+            }
+        } catch { repository = nil }
+    }
+    func refresh() async throws {
+        guard let repository else { throw DocumentStoreError.missingDocument }
+        documents = try await repository.list()
+    }
+    func create(owner: UUID) async throws -> EditingDocument {
+        guard let repository else { throw DocumentStoreError.missingDocument }
+        let note = try NoteCodec().create(documentId: UUID().uuidString.lowercased(), width: 2480, height: 3508, dpi: 300)
+        let title = String(format: NSLocalizedString("library.untitled", comment: ""), documents.count + 1)
+        let opened = try await repository.create(title: title, manifest: Data(try note.manifestJSON().utf8), identity: Data(note.identityJSON()!.utf8))
+        let editor = try EditingDocument(note: note, opened: opened, repository: repository)
+        editors[editor.id] = editor; owners[editor.id] = [owner]
+        try await refresh()
+        return editor
+    }
+    func open(_ id: String, owner: UUID) async throws -> EditingDocument {
+        if let closing = closing[id] { try await closing.value }
+        if let editor = editors[id] { owners[id, default: []].insert(owner); return editor }
+        guard let repository else { throw DocumentStoreError.missingDocument }
+        let opened = try await repository.open(id)
+        do {
+            let loaded = try await Task.detached(priority: .userInitiated) {
+                let archive = try NoteArchive(source: opened.archiveURL)
+                let note = try NoteCodec().open(manifestJSON: String(decoding: archive.data(named: "manifest.json"), as: UTF8.self),
+                    identityJSON: String(decoding: archive.data(named: "xnotes-identity.json"), as: UTF8.self))
+                return LoadedCoreNote(note)
+            }.value
+            // 两个窗口可能同时等待读取完成；只保留一个可变编辑会话。
+            if let existing = editors[id] {
+                await repository.release(opened.leaseID)
+                owners[id, default: []].insert(owner)
+                return existing
+            }
+            let editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository)
+            editors[id] = editor; owners[id] = [owner]
+            return editor
+        } catch { await repository.release(opened.leaseID); throw error }
+    }
+    func release(_ id: String, owner: UUID) async throws {
+        guard let editor = editors[id] else { return }
+        try await editor.save()
+        owners[id]?.remove(owner)
+        if owners[id]?.isEmpty == true {
+            // 先移除缓存，避免新的窗口取得正在关闭的会话。
+            editors.removeValue(forKey: id); owners.removeValue(forKey: id)
+            let task = Task { try await editor.close() }
+            closing[id] = task
+            do { try await task.value; closing.removeValue(forKey: id) }
+            catch { closing.removeValue(forKey: id); editors[id] = editor; owners[id] = [owner]; throw error }
+        }
+        try await refresh()
+    }
+    func saveAll() async {
+        for editor in Array(editors.values) { try? await editor.save() }
+    }
+}
