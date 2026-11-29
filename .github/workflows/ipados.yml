@@ -70,7 +70,7 @@ jobs:
           ./gradlew --version
       - name: Compile Android and run unit tests
         run: |
-          ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:externalNativeBuildDebug --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
+          ./gradlew :shared:jvmTest :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:externalNativeBuildDebug --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
       - name: Retain Android reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -82,6 +82,7 @@ jobs:
             tmp/golden-corpus/
             app/build/reports/tests/
             app/build/test-results/
+            tmp/shared-core-build/test-results/
 
   swift-and-app:
     name: Swift, iPad app and iOS probes
@@ -116,6 +117,8 @@ jobs:
           test "$(cat tmp/kmp-transfer/kmp-source-sha.txt)" = "$(git rev-parse HEAD)"
           mkdir -p tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
           tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
+          mkdir -p tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
+          tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
       - name: Compile unsigned device target
         if: ${{ !cancelled() }}
         run: |
@@ -141,6 +144,8 @@ jobs:
         run: |
           sh scripts/ipados/check-ios-interop.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/ios-interop.log
           grep -q '^PASS:' tmp/ci/ios-interop.log
+          sh scripts/ipados/check-shared-ios.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/shared-ios-interop.log
+          grep -q '^PASS:' tmp/ci/shared-ios-interop.log
       - name: Launch app and capture simulator
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         env:
@@ -188,10 +193,13 @@ jobs:
         run: sh scripts/ipados/check-kmp.sh 2>&1 | tee tmp/ci/kmp.log
       - name: Compile device framework
         run: ./gradlew -p probes/kmp --project-cache-dir ../../tmp/kmp-probe-cache linkDebugFrameworkIosArm64 --no-daemon --stacktrace 2>&1 | tee tmp/ci/kmp-device.log
+      - name: Formal shared core tests and Swift interop
+        run: sh scripts/ipados/check-shared-core.sh 2>&1 | tee tmp/ci/shared-core.log
       - name: Package simulator framework
         run: |
           git rev-parse HEAD > tmp/ci/kmp-source-sha.txt
           tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
+          tar -czf tmp/ci/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework XNotesCore.framework
       - name: Share framework with iOS probes
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
@@ -200,6 +208,7 @@ jobs:
           if-no-files-found: error
           path: |
             tmp/ci/kmp-ios-simulator-framework.tar.gz
+            tmp/ci/shared-ios-simulator-framework.tar.gz
             tmp/ci/kmp-source-sha.txt
       - name: Retain KMP reports
         if: always()
@@ -211,6 +220,8 @@ jobs:
             tmp/ci/
             tmp/kmp-probe-build/reports/tests/
             tmp/kmp-probe-build/test-results/
+            tmp/shared-core-build/reports/tests/
+            tmp/shared-core-build/test-results/
 
   ci-gate:
     name: ci-gate

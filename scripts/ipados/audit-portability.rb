@@ -14,6 +14,7 @@ groups = {
   'security' => /^java\.(security\.|util\.UUID)/
 }
 files = Dir.glob(File.join(root, 'app/src/main/java/com/xnotes/{core,format}/**/*.kt')).sort
+files += Dir.glob(File.join(root, 'shared/src/commonMain/kotlin/**/*.kt')).sort
 result = files.map do |file|
   imports = File.readlines(file).map { |line| line[/^import\s+([^\s;]+)/, 1] }.compact
   matches = groups.transform_values { |pattern| imports.grep(pattern) }.reject { |_, values| values.empty? }

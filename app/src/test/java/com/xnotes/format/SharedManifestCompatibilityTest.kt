@@ -1,0 +1,83 @@
+package com.xnotes.format
+
+import com.xnotes.core.FakeImageCodec
+import com.xnotes.core.FakeTextMeasurer
+import com.xnotes.core.model.Document
+import com.xnotes.core.model.Stroke
+import com.xnotes.core.tools.ToolDefaults
+import com.xnotes.core.tools.Tool
+import com.xnotes.shared.SampleBatch
+import com.xnotes.shared.format.NoteCodec
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.*
+import java.nio.file.Files
+import java.util.zip.*
+
+/** 真正的 Android 编解码器作为独立对照；这是 JVM 测试，不能冒充 iOS 运行证据。 */
+class SharedManifestCompatibilityTest {
+    private val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+        .first { File(it, "settings.gradle.kts").isFile }
+    private val android = DocumentCodec(FakeImageCodec(), FakeTextMeasurer())
+    private val shared = NoteCodec()
+    private fun entries(bytes: ByteArray): LinkedHashMap<String, ByteArray> = linkedMapOf<String, ByteArray>().also { result ->
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            while (true) { val entry = zip.nextEntry ?: break; check(result.put(entry.name, zip.readBytes()) == null) }
+        }
+    }
+    private fun zip(entries: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { output ->
+        ZipOutputStream(output).use { zip -> entries.forEach { (name, data) -> zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry() } }
+    }.toByteArray()
+    private fun write(document: Document): ByteArray = ByteArrayOutputStream().also { android.write(document, it) }.toByteArray()
+    private fun read(bytes: ByteArray): Document = android.read(ByteArrayInputStream(bytes),
+        pdfDir = Files.createTempDirectory("shared-pdf").toFile(), imageDir = Files.createTempDirectory("shared-image").toFile())
+
+    @Test fun goldenPagedNotesSurviveTwoEditedJvmRoundsAgainstAndroid() {
+        for (fixture in File(root, "compatibility-tests/fixtures").listFiles()!!.filter { it.extension == "xnote" }) {
+            val originalBytes = fixture.readBytes()
+            val original = read(originalBytes)
+            val canonicalOriginal = JSONObject(entries(write(original)).getValue("manifest.json").decodeToString())
+            var archive = entries(originalBytes)
+            var priorIdentity: String? = null
+            for (round in 1..2) {
+                val note = shared.open(archive.getValue("manifest.json").decodeToString(), archive[BundleIdentity.ENTRY]?.decodeToString())
+                if (priorIdentity != null) assertEquals(priorIdentity, note.documentId)
+                val layer = note.page(0).activeLayerId
+                val stroke = shared.strokeJSON(SampleBatch(doubleArrayOf(12.345, 20.0, 0.5555, 0.0, 55.0, 80.0, 0.75, 12.0)), 3.0, false, layer, -16718218)
+                val edited = note.appendItem(0, stroke)
+                val before = archive.toMap()
+                archive["manifest.json"] = edited.manifestJSON().encodeToByteArray()
+                for ((name, data) in before) if (name != "manifest.json") assertArrayEquals(data, archive[name])
+                val decoded = read(zip(archive))
+                assertEquals(original.pages.size, decoded.pages.size)
+                assertEquals(original.pages[0].items.size + round, decoded.pages[0].items.size)
+                if (note.documentId != null) assertEquals(note.documentId, decoded.identity.documentId)
+                val added = decoded.pages[0].items.last() as Stroke
+                assertEquals(layer, added.layerId ?: "default")
+                assertEquals(12.35, added.samples.first().x, 0.0000001)
+                assertEquals(0.556, added.samples.first().pressure, 0.0000001)
+                assertEquals(ToolDefaults.configFor(Tool.PEN), added.config)
+                assertEquals(original.flow.plainText(), decoded.flow.plainText())
+                if (original.pdfFile != null) assertArrayEquals(original.pdfFile!!.readBytes(), decoded.pdfFile!!.readBytes())
+                val normalized = entries(write(decoded))
+                val actual = JSONObject(normalized.getValue("manifest.json").decodeToString())
+                val items = actual.getJSONArray("pages").getJSONObject(0).getJSONArray("items")
+                repeat(round) { items.remove(items.length() - 1) }
+                assertTrue("Existing objects/styles changed in ${fixture.name}, round $round", canonicalOriginal.similar(actual))
+                priorIdentity = decoded.identity.documentId
+                // 原 Android writer 对未知 ZIP 负载的既有丢弃行为不在此改写。
+                archive = normalized
+            }
+        }
+    }
+
+    @Test fun newlyCreatedSharedNoteAndHighlighterAreReadableByAndroid() {
+        val note = shared.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 800.0, 1000.0, 300.0)
+        val ink = shared.strokeJSON(SampleBatch(doubleArrayOf(10.0, 20.0, 0.25, 0.0, 80.0, 90.0, 0.75, 10.0)), 16.0, true, "default", -16718218)
+        val edited = note.appendItem(0, ink)
+        val decoded = read(zip(mapOf("manifest.json" to edited.manifestJSON().encodeToByteArray(), BundleIdentity.ENTRY to edited.identityJSON()!!.encodeToByteArray())))
+        assertEquals(note.documentId, decoded.identity.documentId)
+        assertEquals(ToolDefaults.configFor(Tool.HIGHLIGHTER), (decoded.pages[0].items.single() as Stroke).config)
+    }
+}
