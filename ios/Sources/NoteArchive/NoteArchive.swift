@@ -16,7 +16,7 @@ public struct NoteArchive: Sendable {
         public var directoryBytes: UInt64 = 64 * 1024 * 1024
         public init() {}
     }
-    public struct Entry: Sendable {
+    public struct Entry: Sendable, Equatable {
         public let name: String
         public let size: UInt64
         public let crc: UInt32
@@ -27,6 +27,7 @@ public struct NoteArchive: Sendable {
     public let source: URL
     public let entries: [Entry]
     public let limits: Limits
+    private let byName: [String: Entry]
 
     public init(source: URL, limits: Limits = Limits()) throws {
         self.source = source
@@ -115,19 +116,49 @@ public struct NoteArchive: Sendable {
             let start = offset + 30 + UInt64(nameLength) + UInt64(try local.u16(28))
             guard start <= directoryOffset, compressed <= directoryOffset - start else { throw ArchiveError.malformed }
             guard try Self.read(file, at: offset + 30, count: nameLength) == nameBytes else { throw ArchiveError.malformed }
-            found.append(Entry(name: name, size: size, crc: try header.u32(16), compressedSize: compressed, method: method, offset: start))
-            ranges.append((offset, start + compressed))
+            let checksum = try header.u32(16)
+            var rangeEnd = start + compressed
+            if flags & 8 == 0 {
+                // ZipInputStream uses local metadata; central-directory readers must agree.
+                guard try local.u32(14) == checksum else { throw ArchiveError.checksum }
+                var localSize = UInt64(try local.u32(22)), localCompressed = UInt64(try local.u32(18))
+                if localSize == 0xffffffff || localCompressed == 0xffffffff {
+                    let extra = try Self.read(file, at: offset + 30 + UInt64(nameLength), count: Int(local.u16(28)))
+                    let extended = try Self.zip64Extra(extra)
+                    var p = 0
+                    if localSize == 0xffffffff { localSize = try extended.u64(p); p += 8 }
+                    if localCompressed == 0xffffffff { localCompressed = try extended.u64(p) }
+                }
+                guard localSize == size, localCompressed == compressed else { throw ArchiveError.malformed }
+            } else {
+                let descriptor = try Self.read(file, at: rangeEnd, count: Int(min(24, directoryOffset - rangeEnd)))
+                var matched: Int?
+                // The signature is optional; try both interpretations if CRC equals the signature.
+                for p in [0, 4] {
+                    if p == 4, (try? descriptor.u32(0)) != 0x08074b50 { continue }
+                    guard (try? descriptor.u32(p)) == checksum else { continue }
+                    if descriptor.count >= p + 12, try UInt64(descriptor.u32(p + 4)) == compressed,
+                       try UInt64(descriptor.u32(p + 8)) == size { matched = p + 12; break }
+                    if descriptor.count >= p + 20, try descriptor.u64(p + 4) == compressed,
+                       try descriptor.u64(p + 12) == size { matched = p + 20; break }
+                }
+                guard let matched else { throw ArchiveError.malformed }
+                rangeEnd += UInt64(matched)
+            }
+            found.append(Entry(name: name, size: size, crc: checksum, compressedSize: compressed, method: method, offset: start))
+            ranges.append((offset, rangeEnd))
             cursor += UInt64(46 + variableLength)
         }
         guard cursor == directoryEnd else { throw ArchiveError.malformed }
         let ordered = ranges.sorted { $0.0 < $1.0 }
         for index in ordered.indices.dropFirst() { guard ordered[index - 1].1 <= ordered[index].0 else { throw ArchiveError.malformed } }
         self.entries = found
+        self.byName = Dictionary(uniqueKeysWithValues: found.map { ($0.name, $0) })
     }
 
     /// 解压按 64 KiB 分块，逐项校验长度和 CRC；未识别的条目也必须保留。
     public func stream(_ entry: Entry, consume: (Data) throws -> Void) throws {
-        guard entries.contains(where: { $0.name == entry.name && $0.offset == entry.offset }) else { throw ArchiveError.missingEntry }
+        guard byName[entry.name] == entry else { throw ArchiveError.missingEntry }
         let file = try FileHandle(forReadingFrom: source)
         defer { try? file.close() }
         try file.seek(toOffset: entry.offset)
@@ -175,7 +206,7 @@ public struct NoteArchive: Sendable {
     }
 
     public func data(named name: String, maximum: UInt64? = nil) throws -> Data {
-        guard let entry = entries.first(where: { $0.name == name }) else { throw ArchiveError.missingEntry }
+        guard let entry = byName[name] else { throw ArchiveError.missingEntry }
         guard entry.size <= (maximum ?? limits.manifestBytes), entry.size <= UInt64(Int.max) else { throw ArchiveError.limitExceeded }
         var result = Data()
         try stream(entry) { result.append($0) }
@@ -266,6 +297,20 @@ public struct NoteArchive: Sendable {
             guard !part.isEmpty else { throw ArchiveError.malformed }
             result.append(part)
         }
+        return result
+    }
+    private static func zip64Extra(_ extra: Data) throws -> Data {
+        var at = 0, result: Data?
+        while at + 4 <= extra.count {
+            let tag = try extra.u16(at), count = Int(try extra.u16(at + 2))
+            guard count <= extra.count - at - 4 else { throw ArchiveError.malformed }
+            if tag == 1 {
+                guard result == nil else { throw ArchiveError.malformed }
+                result = Data(extra[(at + 4)..<(at + 4 + count)])
+            }
+            at += 4 + count
+        }
+        guard at == extra.count, let result else { throw ArchiveError.malformed }
         return result
     }
 }

@@ -81,6 +81,21 @@ final class NoteArchiveTests: XCTestCase {
             try fixture.write(to: url)
             let archive = try NoteArchive(source: url)
             XCTAssertEqual(try archive.data(named: "blob.txt"), Data("hello\n".utf8))
+            var corrupted = fixture
+            corrupted[50] ^= 1 // Descriptor CRC now disagrees with the central directory.
+            try corrupted.write(to: url)
+            XCTAssertThrowsError(try NoteArchive(source: url))
+        }
+    }
+
+    func testLocalAndCentralMetadataMustAgree() throws {
+        try temporary { folder in
+            let source = folder.appendingPathComponent("metadata.zip")
+            try NoteArchive.create(at: source, entries: ["a": Data([1, 2, 3])])
+            var bytes = try Data(contentsOf: source)
+            bytes[14] ^= 1
+            try bytes.write(to: source)
+            XCTAssertThrowsError(try NoteArchive(source: source))
         }
     }
 }
