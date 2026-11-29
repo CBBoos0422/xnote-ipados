@@ -15,7 +15,8 @@ final class DocumentLibraryTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["document.title"].waitForExistence(timeout: 15))
         let title = app.staticTexts["document.title"].label
         let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
-        XCTAssertEqual(page.value as? String, "0")
+        expectation(for: NSPredicate(format: "value == %@", "0"), evaluatedWith: page)
+        waitForExpectations(timeout: 10)
         capture("01-document-created")
         app.buttons["test.storageReplay"].tap()
         expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: page)
@@ -32,9 +33,32 @@ final class DocumentLibraryTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(page.waitForExistence(timeout: 15))
-        XCTAssertEqual(page.value as? String, "1")
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: page)
+        waitForExpectations(timeout: 10)
         XCTAssertEqual(status.label, language == "zh-Hans" ? "已保存" : "Saved")
         capture("03-document-reopened")
+        app.buttons["document.addPage"].tap()
+        XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "2/2")
+        app.buttons["document.undo"].tap()
+        XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "1/1")
+        app.buttons["document.redo"].tap()
+        XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "1/2")
+        app.buttons["document.nextPage"].tap()
+        expectation(for: NSPredicate(format: "value == %@", "0"), evaluatedWith: page)
+        waitForExpectations(timeout: 10)
+        app.buttons["document.save"].tap()
+        expectation(for: NSPredicate(format: "label == %@", language == "zh-Hans" ? "已保存" : "Saved"), evaluatedWith: status)
+        waitForExpectations(timeout: 15)
+        app.buttons["document.close"].tap()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 15))
+        app.terminate(); app.launch()
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 15))
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: page)
+        waitForExpectations(timeout: 10)
+        XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "1/2")
+        capture("05-page-history-reopened")
     }
 
     @MainActor
@@ -64,7 +88,8 @@ final class DocumentLibraryTests: XCTestCase {
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 15))
-        XCTAssertEqual(page.value as? String, "1")
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: page)
+        waitForExpectations(timeout: 10)
         capture("04-background-save-reopened")
     }
 

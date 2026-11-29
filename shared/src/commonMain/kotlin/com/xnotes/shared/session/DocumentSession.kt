@@ -47,6 +47,15 @@ class DocumentSession @Throws(SessionException::class) constructor(
     @Throws(SessionException::class)
     fun itemToken(page: Int, item: Int): String = sessionBoundary { state.tokens[page][item] }
 
+    @Throws(SessionException::class)
+    fun appendBlankPage(width: Double, height: Double): Int = sessionBoundary {
+        ensureOpen()
+        val page = state.document.pageCount
+        val document = state.document.appendBlankPage(width, height)
+        commit(State(document, state.tokens + listOf(emptyList())))
+        page
+    }
+
     /** 一次完整笔画（或其他对象）对应一次撤销；预测点不能传到此接口。 */
     @Throws(SessionException::class)
     fun append(page: Int, itemJSON: String, acceptsCorrections: Boolean = false): String = sessionBoundary {
@@ -69,6 +78,26 @@ class DocumentSession @Throws(SessionException::class) constructor(
         commit(State(document, tokens))
         correctable.remove(token)
         true
+    }
+
+    /** 橡皮的一次手势提交一个命令；预览和取消留在平台层，不提前破坏文档。 */
+    @Throws(SessionException::class)
+    fun eraseMany(tokens: List<String>): Int = sessionBoundary {
+        ensureOpen()
+        val selected = tokens.toSet()
+        var document = state.document
+        val remaining = state.tokens.mapIndexed { page, members ->
+            for (item in members.indices.reversed()) {
+                if (members[item] in selected) document = document.removeItem(page, item)
+            }
+            members.filterNot { it in selected }
+        }
+        val removed = state.tokens.sumOf { it.size } - remaining.sumOf { it.size }
+        if (removed > 0) {
+            commit(State(document, remaining))
+            correctable.removeAll(selected)
+        }
+        removed
     }
 
     @Throws(SessionException::class)

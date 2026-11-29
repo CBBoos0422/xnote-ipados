@@ -35,3 +35,14 @@
 "document.preserved" = "之前已保存的版本仍保留。请重试后再关闭笔记。";
 "test.replay" = "回放保存样本";
 "pdf.cleanup" = "新 PDF 已打开，但上一个预览未能完全关闭，其原件仍受保护。";
+"document.renderFailed" = "页面绘制失败，已保存的笔记未受影响。";
+"document.partialRendering" = "部分内容尚不能显示，保存时会保留原有数据。";
+"document.previousPage" = "上一页";
+"document.nextPage" = "下一页";
+"document.addPage" = "添加页面";
+"document.undo" = "撤销";
+"document.redo" = "重做";
+"document.canvasHint" = "双指缩放，拖动页面。";
+"tool.pen" = "笔";
+"tool.highlighter" = "荧光笔";
+"tool.eraser" = "整笔橡皮";

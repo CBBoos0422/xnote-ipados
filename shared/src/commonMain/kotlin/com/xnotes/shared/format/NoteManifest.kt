@@ -98,6 +98,14 @@ class NoteManifest private constructor(private val data: ManifestData, private v
     fun propertyJSON(name: String): String? = boundary { if (name == "pages" && changedPages != null) encodedPages().raw else data.fields[name]?.raw }
     private fun encodedPages() = JsonSlice.arrayOf(pages.map { it.encoded() })
 
+    /** 追加普通空白页，不复制 PDF 绑定、资源或旧页面内容。已有页面及未知属性原样保留。 */
+    @Throws(NoteFormatException::class)
+    fun appendBlankPage(width: Double, height: Double): NoteManifest = boundary {
+        require(format == "xnote" && width.isFinite() && height.isFinite() && width > 0 && height > 0)
+        val page = NotePage(JsonSlice.parse("""{"width":$width,"height":$height,"pdf_page":null,"items":[]}"""))
+        NoteManifest(data, pages + page)
+    }
+
     /** 修改指定页，其余页面/属性/未知数据原样保留；返回新快照。 */
     @Throws(NoteFormatException::class)
     fun appendItem(pageIndex: Int, itemJSON: String): NoteManifest = boundary {
@@ -141,6 +149,12 @@ class NoteManifest private constructor(private val data: ManifestData, private v
 
 /** 所有可能失败的跨 Swift 边界调用都声明同一种可捕获的格式错误。 */
 class NoteCodec {
+    @Throws(NoteFormatException::class)
+    fun strokeJSONAtScale(samples: SampleBatch, width: Double, highlighter: Boolean, layerId: String, argb: Int, smoothScale: Double): String = boundary {
+        require(smoothScale.isFinite() && smoothScale > 0)
+        val plain = strokeJSON(samples, width, highlighter, layerId, argb)
+        if (smoothScale == 1.0) plain else JsonSlice.parse(plain).with("smooth_scale", JsonSlice.number(smoothScale)).raw
+    }
     @Throws(NoteFormatException::class)
     fun open(manifestJSON: String, identityJSON: String?): NoteManifest = boundary {
         NoteManifest(JsonSlice.parse(manifestJSON), identityJSON?.let { JsonSlice.parse(it) })

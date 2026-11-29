@@ -10,6 +10,46 @@ class DocumentSessionTest {
     private fun document() = codec.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 800.0, 1000.0, 300.0)
     private fun ink(x: Double) = codec.strokeJSON(SampleBatch(doubleArrayOf(x, 20.0, 0.5, 0.0)), 3.0, false, "default", -16777216)
 
+    @Test fun eraserGestureIsOneUndoAndInvalidatesAllLateCorrections() {
+        val session = DocumentSession(document(), "erase")
+        val first = session.append(0, ink(1.0), acceptsCorrections = true)
+        val second = session.append(0, ink(2.0), acceptsCorrections = true)
+        val frozen = session.snapshot
+        assertEquals(2, session.eraseMany(listOf(first, second, first, "missing")))
+        assertEquals(3L, session.revision)
+        assertEquals(2, frozen.document.page(0).itemCount)
+        assertEquals(0, session.snapshot.document.page(0).itemCount)
+        assertTrue(session.undo())
+        assertEquals(2, session.snapshot.document.page(0).itemCount)
+        assertFalse(session.correct(first, ink(5.0)))
+        assertFalse(session.correct(second, ink(6.0)))
+        assertTrue(session.redo())
+        val revision = session.revision
+        assertEquals(0, session.eraseMany(listOf(first)))
+        assertEquals(revision, session.revision)
+    }
+
+    @Test fun appendPageParticipatesInHistoryAndSurvivesReopening() {
+        val session = DocumentSession(document(), "pages")
+        val original = session.snapshot
+        assertEquals(1, session.appendBlankPage(900.0, 1200.0))
+        val token = session.append(1, ink(2.0), acceptsCorrections = true)
+        val saving = session.snapshot
+        assertEquals(1, original.document.pageCount)
+        assertTrue(session.undo()) // 笔画
+        assertTrue(session.undo()) // 页面
+        assertEquals(1, session.snapshot.document.pageCount)
+        assertFalse(session.correct(token, ink(9.0)))
+        assertTrue(session.redo()); assertTrue(session.redo())
+        assertEquals(token, session.itemToken(1, 0))
+        val reopened = codec.open(saving.document.manifestJSON(), saving.document.identityJSON())
+        assertEquals(2, reopened.pageCount)
+        assertEquals(900.0, reopened.page(1).width)
+        assertEquals(1, reopened.page(1).itemCount)
+        assertFailsWith<SessionException> { session.appendBlankPage(Double.NaN, 1.0) }
+        assertEquals(2, session.snapshot.document.pageCount)
+    }
+
     @Test fun saveCompletionCannotClearNewerEdits() {
         val session = DocumentSession(document(), "open-1", initiallySaved = false)
         assertTrue(session.isDirty)

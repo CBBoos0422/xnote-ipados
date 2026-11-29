@@ -15,7 +15,39 @@ struct SharedCoreInterop {
             values.set(index: Int32(index), value: value)
         }
         let samples = try SampleBatch(packed: values)
+        let bridge = AppleInkBuffer()
+        var nativeValues = [12.345, 20.0, 0.5555, 0.0, 55.0, 80.0, 0.75, 12.0]
+        let packedData = nativeValues.withUnsafeBytes { Data($0) }
+        let bridged = try bridge.samples(data: packedData)
+        precondition(bridge.packed(samples: bridged) == packedData)
+        nativeValues[0] = -999 // Swift 后续改动不得修改 Kotlin 所持样本。
+        let geometry = try bridge.finishedGeometry(samples: bridged, width: 3, highlighter: false, smoothScale: 1)
+        precondition(geometry.count == 2 * 3 * MemoryLayout<Float>.size)
+        var coordinates = [Float](repeating: 0, count: 6)
+        _ = coordinates.withUnsafeMutableBytes { target in geometry.copyBytes(to: target) }
+        precondition(abs(coordinates[0] - 12.345) < 0.0001 && coordinates[2] > 0)
+        var malformedRejected = false
+        do { _ = try bridge.samples(data: Data([0])) } catch { malformedRejected = true }
+        precondition(malformedRejected)
+        let empty = try bridge.samples(data: Data())
+        let emptyGeometry = try bridge.finishedGeometry(samples: empty, width: 3, highlighter: false, smoothScale: 1)
+        precondition(emptyGeometry.isEmpty)
+        let live = try AppleLiveInk(width: 3, highlighter: false, smoothScale: 1)
+        try live.append(data: packedData)
+        precondition(live.geometry() == geometry)
+        let straight = try bridge.configuredGeometry(samples: bridged, width: 3, pressureEnabled: false, minimumFactor: 1, directionStrength: 0, straight: true, smoothScale: 1)
+        _ = coordinates.withUnsafeMutableBytes { straight.copyBytes(to: $0) }
+        precondition(coordinates[3] == 55 && coordinates[2] == 1.5 && coordinates[5] == 1.5)
+        print("PASS: copied Apple sample buffers, invalid batch errors and incremental pen geometry")
         let ink = try codec.strokeJSON(samples: samples, width: 3, highlighter: false, layerId: "default", argb: -16718218)
+        let scaled = try codec.strokeJSONAtScale(samples: samples, width: 3, highlighter: false, layerId: "default", argb: -16718218, smoothScale: 0.5)
+        let scaledNote = try note.appendItem(pageIndex: 0, itemJSON: scaled)
+        let scaleValue = try scaledNote.page(index: 0).item(index: 0).propertyJSON(name: "smooth_scale")
+        precondition(scaleValue == "0.5")
+        let longStroke = "{\"kind\":\"stroke\",\"samples\":[" + Array(repeating: "[1,2,0.5]", count: 65_537).joined(separator: ",") + "]}"
+        let longPage = try note.appendItem(pageIndex: 0, itemJSON: longStroke).page(index: 0)
+        let longSamples = try bridge.documentSamples(item: longPage.item(index: 0))
+        precondition(longSamples.count == 65_537)
         let edited = try note.appendItem(pageIndex: 0, itemJSON: ink)
         let before = try note.page(index: 0)
         let after = try edited.page(index: 0)

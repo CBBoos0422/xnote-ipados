@@ -21,7 +21,7 @@
 
 ## iPadOS 移植计划
 
-iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑白 UI 语义和 `.xnote` Android 双向兼容的基础上，使用 SwiftUI / UIKit / Metal 实现原生 iPad 版本。首个可体验里程碑为分页手写笔记；当前开发分支已接入文档库、创建/打开、保存状态与自动保存，手写画布尚未实现，不能作为日常笔记应用使用。输入/PDF 开发探针保留在 Debug 构建中。进度与验证边界见[当前实施记录](docs/movinkpad/ipados-development-2026-11-29.md)，逐项范围见[功能台账](docs/movinkpad/ipados-feature-ledger.md)。首版不移植自定义按键录入，改用 Apple Pencil 系统事件。
+iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑白 UI 语义和 `.xnote` Android 双向兼容的基础上，使用 SwiftUI / UIKit / Metal 实现原生 iPad 版本。首个可体验里程碑为分页手写笔记；开发分支已接入文档库、可靠保存、分页 Metal 画布、缩放平移以及笔、荧光笔和整笔橡皮，正在验证完整输入与保存闭环，尚不能作为已验收的日常笔记应用。输入/PDF 开发探针保留在 Debug 构建中。进度与验证边界见[当前实施记录](docs/movinkpad/ipados-development-2026-11-29.md)，逐项范围见[功能台账](docs/movinkpad/ipados-feature-ledger.md)。首版不移植自定义按键录入，改用 Apple Pencil 系统事件。
 
 本 Fork 后续只推进 iPadOS，Android 功能源码保持冻结，用作功能参考与独立格式兼容对照。正式 KMP 核心位于 `shared/`，不接入 Android 生产运行路径。
 

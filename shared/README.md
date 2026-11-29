@@ -1,8 +1,8 @@
 # 正式共享核心（开发中）
 
 用户要求：单个正式 KMP 模块用于 iPadOS；按后续澄清冻结 Android 功能，仅保留格式对照。
-状态：首轮 JVM/Native 与 macOS Swift 调用通过；新的容器读写和范围调整尚待 runner 验证，不代表阶段 1 完整通过。
-本轮边界：几何/样本抽取、不可变分页快照与增量编辑、原始未知 JSON 保留、Android 独立编解码对照。完整 iOS ZIP 往返、存储会话和编辑器仍未完成。
+状态：阶段 1 的 iOS ZIP 两轮独立 Android 对照已在 [run 46270638819](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46270638819) 通过；扩展环境验收另行记录。阶段 2 已接入会话与原子保存，文档库 UI 验收仍在进行。
+本分支开始阶段 3：从冻结源码复制 StrokeEngine、WetRibbon、StrokeSimplify 及 69 个算法测试，供 JVM/Native 对照。当前仅迁入算法，尚未接入 Metal 或书写界面；保留简化函数不代表启用落笔简化。
 
 - 几何与笔迹算法从冻结 Android 源码复制，保留原算法，采用 `com.xnotes.shared.geometry` / `com.xnotes.shared.stroke` 包名。Android 生产源码及运行依赖不接入新模块；不同包名确保格式对照不会因 JVM 类路径重名而误用 iPad 实现。
 - `SampleBatch` 复制调用方数据，提供批量输入边界；其本身不区分正式和预测点，后续会话必须明确区分，不能将预测样本传给持久化编码器。

@@ -87,12 +87,33 @@ private struct DocumentSessionScreen: View {
                 Button("document.save") { Task { do { try await editor.save() } catch { failure = true } } }
                     .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("document.save")
             }
-            Rectangle().fill(scheme == .dark ? Color.black : Color.white)
-                .overlay(Rectangle().stroke(scheme == .dark ? Color.white : Color.black))
-                .accessibilityElement().accessibilityLabel(Text("document.page"))
-                .accessibilityValue("\(editor.itemCount)").accessibilityIdentifier("document.page")
+            HStack(spacing: Space.s8) {
+                ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
+                    Button { editor.tool = tool } label: { Text(NSLocalizedString("tool." + tool.rawValue, comment: "")) }
+                        .buttonStyle(ProbeButtonStyle(selected: editor.tool == tool))
+                        .accessibilityIdentifier("tool.\(tool.rawValue)")
+                }
+                Spacer()
+                #if XNOTES_UI_TESTING
+                if ProcessInfo.processInfo.arguments.contains("--ink-ui-testing") {
+                    Button("test.replay") { editor.testInkReplay += 1 }
+                        .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("test.inkReplay")
+                    Button("Cancel replay") { editor.testInkCancel += 1 }
+                        .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("test.inkCancel")
+                    Text(editor.testInkEvidence()).accessibilityIdentifier("test.inkEvidence")
+                }
+                #endif
+            }
+            PagedCanvas(editor: editor).frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
-                Text("document.pages"); Text("\(editor.pageCount)")
+                Button("document.previousPage") { perform { try editor.navigate(by: -1) } }
+                    .disabled(editor.pageIndex == 0).accessibilityIdentifier("document.previousPage")
+                Text("\(editor.pageIndex + 1)/\(editor.pageCount)").accessibilityIdentifier("document.pageNumber")
+                Button("document.nextPage") { perform { try editor.navigate(by: 1) } }
+                    .disabled(editor.pageIndex + 1 == editor.pageCount).accessibilityIdentifier("document.nextPage")
+                Button("document.addPage") { perform { try editor.appendPage() } }.accessibilityIdentifier("document.addPage")
+                Button("document.undo") { perform { try editor.undo() } }.disabled(!editor.canUndo).accessibilityIdentifier("document.undo")
+                Button("document.redo") { perform { try editor.redo() } }.disabled(!editor.canRedo).accessibilityIdentifier("document.redo")
                 Spacer()
                 #if XNOTES_UI_TESTING
                 if ProcessInfo.processInfo.arguments.contains("--document-ui-testing") {
@@ -100,9 +121,10 @@ private struct DocumentSessionScreen: View {
                         .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("test.storageReplay")
                 }
                 #endif
-            }.font(.system(size: TextSize.body))
+            }.font(.system(size: TextSize.body)).buttonStyle(ProbeButtonStyle(selected: false))
         }.alert("document.operationFailed", isPresented: $failure) {
             Button("common.ok", role: .cancel) { }
         } message: { Text("document.preserved") }
     }
+    private func perform(_ action: () throws -> Void) { do { try action() } catch { failure = true } }
 }

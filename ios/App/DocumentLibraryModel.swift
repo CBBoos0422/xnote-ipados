@@ -44,7 +44,13 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var saveKey = "document.saved"
     @Published private(set) var itemCount: Int32 = 0
     @Published private(set) var pageCount: Int32 = 0
+    @Published private(set) var pageIndex: Int32 = 0
+    @Published private(set) var revision: Int64 = 0
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
     @Published private(set) var failed = false
+    @Published var tool: DrawingTool = .pen
+    @Published private(set) var inputEpoch = 0
     private let session: DocumentSession
     private let repository: DocumentRepository
     private var opened: OpenedDocument
@@ -89,6 +95,7 @@ final class EditingDocument: ObservableObject {
         }
     }
     func close() async throws {
+        inputEpoch += 1
         try await save()
         autosave?.cancel(); session.close(); closed = true
         await repository.release(opened.leaseID)
@@ -98,8 +105,47 @@ final class EditingDocument: ObservableObject {
     }
     private func refresh() throws {
         pageCount = session.snapshot.document.pageCount
-        itemCount = try session.snapshot.document.page(index: 0).itemCount
+        pageIndex = min(pageIndex, pageCount - 1)
+        itemCount = try session.snapshot.document.page(index: pageIndex).itemCount
+        revision = session.revision; canUndo = session.canUndo; canRedo = session.canRedo
     }
+    func canvasSnapshot() throws -> DocumentCanvasSnapshot {
+        let page = try session.snapshot.document.page(index: pageIndex)
+        let tokens = try (0..<page.itemCount).map { try session.itemToken(page: pageIndex, item: $0) }
+        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: pageIndex, sessionID: session.sessionId)
+    }
+    func navigate(by offset: Int32) throws {
+        inputEpoch += 1
+        pageIndex = max(0, min(pageCount - 1, pageIndex + offset)); try refresh()
+    }
+    func appendPage() throws {
+        inputEpoch += 1
+        let page = try session.snapshot.document.page(index: pageIndex)
+        pageIndex = try session.appendBlankPage(width: page.width, height: page.height)
+        try changed()
+    }
+    func undo() throws { inputEpoch += 1; if try session.undo() { try changed() } }
+    func redo() throws { inputEpoch += 1; if try session.redo() { try changed() } }
+    func erase(token: String) throws { if try session.erase(token: token) { try changed() } }
+    func erase(tokens: [String]) throws { if try session.eraseMany(tokens: tokens) > 0 { try changed() } }
+    func writableLayer() throws -> String? {
+        let page = try session.snapshot.document.page(index: pageIndex)
+        for index in 0..<page.layerCount {
+            let layer = try page.layer(index: index)
+            if layer.id == page.activeLayerId { return layer.visible && !layer.locked ? layer.id : nil }
+        }
+        return nil
+    }
+    func appendInk(samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, page: Int32, layer: String) throws -> String {
+        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: -16777216, smoothScale: smoothScale)
+        let token = try session.append(page: page, itemJSON: json, acceptsCorrections: true)
+        try changed(); return token
+    }
+    func correctInk(token: String, samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, layer: String) throws {
+        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: -16777216, smoothScale: smoothScale)
+        if try session.correct(token: token, itemJSON: json) { try changed() }
+    }
+    func finishCorrections(token: String) { session.finishCorrections(token: token) }
     private func changed() throws {
         try refresh(); failed = false; saveKey = "document.modified"
         autosave?.cancel()
@@ -117,6 +163,20 @@ final class EditingDocument: ObservableObject {
     }
 
     #if XNOTES_UI_TESTING
+    @Published var testInkReplay = 0
+    @Published var testInkCancel = 0
+    func testInkEvidence() -> String {
+        guard let page = try? session.snapshot.document.page(index: pageIndex) else { return "error" }
+        var samples = 0, predictionPoints = 0, correctedPoints = 0
+        for index in 0..<page.itemCount {
+            guard let item = try? page.item(index: index), let json = item.propertyJSON(name: "samples"),
+                  let points = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[NSNumber]] else { continue }
+            samples += points.count
+            predictionPoints += points.filter { $0.count >= 2 && $0[0].doubleValue == 2000 && $0[1].doubleValue == 3000 }.count
+            correctedPoints += points.filter { $0.count >= 3 && $0[0].doubleValue == 320 && $0[2].doubleValue == 1 }.count
+        }
+        return "\(page.itemCount):\(samples):\(predictionPoints):\(correctedPoints)"
+    }
     func replayStorageSample() throws {
         let points = KotlinDoubleArray(size: 8)
         for (index, value) in [40.0, 40.0, 0.5, 0.0, 180.0, 100.0, 0.7, 100.0].enumerated() {
