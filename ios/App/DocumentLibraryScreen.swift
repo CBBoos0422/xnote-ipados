@@ -33,6 +33,8 @@ struct DocumentLibraryScreen: View {
                                         Spacer()
                                         Text(record.modified, style: .date)
                                     }.frame(minHeight: minTouchTarget)
+                                        // 行中间是 Spacer；整行都必须命中，不能只点到文字时才打开。
+                                        .contentShape(Rectangle())
                                 }.buttonStyle(ProbeButtonStyle(selected: false))
                                     .accessibilityIdentifier("library.document.\(record.id)")
                             }
