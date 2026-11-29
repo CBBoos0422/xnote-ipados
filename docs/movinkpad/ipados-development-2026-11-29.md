@@ -64,6 +64,8 @@
 - 文档会话初稿 `622abf61` 的 [46266577631](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46266577631) 中 Swift 25 项测试、KMP、双目标构建、八包 iOS 重写、实际进程 `_exit(23)` 后恢复均通过；该运行被新 PR 事件取消，不能计为完整合并检查。文档库 UI 后续接入，最新完整结果仍待确认。
 - 保存界面使用应用级共享会话，后台编码不可变快照、串行仓库写入；关闭先等待保存，旧 revision 完成不清除新编辑的脏状态。仅 UI 测试构建开启确定性存储样本按钮，普通 Debug/Release 不编译该注入入口。测试页暂为占位页面，不能把对象计数恢复当作笔迹渲染通过。
 - 创建进程在事务日志写入前退出时，未发布目录保留但不进入文档列表，防止一份未确认文档阻断整个库。已发布或有恢复意图的损坏记录仍明确报错，不静默丢弃。
+- 保存分支 `0ecdba1c` 的 [46271146077](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46271146077) 通过 Swift 26 项和模拟器/设备应用构建，但 bootstatus 仍超过 300 秒，未执行 UI 流程。下一次 job 创建同型号、同 runtime 的独立设备，排除镜像预置设备数据状态这一变量；保持启动预算、工具链和真实就绪断言不变，不宣称根因已确定或修复。`simctl create` 用法依据 [Apple Simulator 会话](https://devstreaming-cdn.apple.com/videos/wwdc/2019/418o9bbtoe880sauh/418/418_getting_the_most_out_of_simulator.pdf)。
+- 格式对照范围补充 iPad NoteArchive/DocumentStore 和格式/CI 脚本；只改普通界面或模拟器诊断仍无需 Android 产品回归。
 
 ## macOS 本地复现保存分支
 

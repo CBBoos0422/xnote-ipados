@@ -96,6 +96,15 @@ abort "No installed iOS runtime matching #{runtime_version} (SDK #{sdk})" unless
 devices = JSON.parse(capture!('xcrun', 'simctl', 'list', 'devices', 'available', '--json')).fetch('devices')
 device = devices.fetch(runtime.fetch('identifier'), []).find { |item| item['name'].start_with?('iPad') }
 abort "No available iPad for #{runtime['name']}" unless device
+if ENV['GITHUB_ACTIONS'] == 'true'
+  # 每次 job 使用同型号、同 runtime 的独立设备，隔离镜像预置设备的数据状态。
+  # 这是一项待验证的启动诊断变更，不假定它已经解决 CoreSimulator 的间歇超时。
+  name = "XNotes-CI-#{ENV.fetch('GITHUB_RUN_ID', 'local')}-#{Process.pid}"
+  created = capture!('xcrun', 'simctl', 'create', name, device.fetch('deviceTypeIdentifier'), runtime.fetch('identifier')).strip
+  abort 'Invalid created simulator UUID' unless created.match?(/\A[0-9A-Fa-f-]{36}\z/)
+  device = device.merge('name' => name, 'udid' => created, 'state' => 'Shutdown')
+  device.delete('dataPath'); device.delete('logPath'); device.delete('dataPathSize')
+end
 udid = device.fetch('udid')
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 run_bounded!('xcrun', 'simctl', 'boot', udid, timeout: 120, device: udid) unless device['state'] == 'Booted'
