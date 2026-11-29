@@ -74,3 +74,9 @@
 先运行 `sh scripts/ipados/check-shared-core.sh` 生成当前源码的正式 KMP 三目标框架，再运行 `sh scripts/ipados/check.sh` 检查 Swift 包和模拟器应用。应用现在直接链接 `XNotesCore`，不能只生成旧探针框架。runner 传递模拟器及设备框架，并核对同一源码 SHA。
 
 UI 流程由 `bash scripts/ipados/check-ui.sh <已启动模拟器 UUID>` 执行，生成 `.xcresult`、六张关键截图和录像；保存测试的注入与真实 Pencil 输入分开记账。PDF 私有对象库的正式文档接入仍未完成。
+
+### 文档库 UI 首次执行（faae1beb）
+
+[run 46273998338](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46273998338) 的 26 项 Swift 测试、双目标构建、模拟器就绪、两轮格式对照与进程恢复探针通过。3 项 UI 测试中探针导航通过；两项文档库测试均在重启后点击文档行、等待页面出现时失败，不能记为保存重开通过。
+
+失败附件中的可访问性树仍停在文档库，无错误弹窗；文档行只暴露文字的 16 点高度，中央 Spacer 未定义命中区域。修复为标签设置完整矩形命中区域，并让回归明确点击行中心。后台保存后的截图也加入必需产物检查。修复后的完整 runner 结果待记录；不靠重跑旧断言掩盖失败。

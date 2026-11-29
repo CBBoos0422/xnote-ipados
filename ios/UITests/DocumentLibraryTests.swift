@@ -30,7 +30,7 @@ final class DocumentLibraryTests: XCTestCase {
         app.launch()
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "library.document.", title)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20))
-        row.tap()
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(page.waitForExistence(timeout: 15))
         XCTAssertEqual(page.value as? String, "1")
         XCTAssertEqual(status.label, language == "zh-Hans" ? "已保存" : "Saved")
@@ -60,7 +60,8 @@ final class DocumentLibraryTests: XCTestCase {
         app.terminate()
         app.launch()
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "library.document.", title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20)); row.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 15))
         XCTAssertEqual(page.value as? String, "1")
