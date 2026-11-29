@@ -73,7 +73,7 @@
 
 先运行 `sh scripts/ipados/check-shared-core.sh` 生成当前源码的正式 KMP 三目标框架，再运行 `sh scripts/ipados/check.sh` 检查 Swift 包和模拟器应用。应用现在直接链接 `XNotesCore`，不能只生成旧探针框架。runner 传递模拟器及设备框架，并核对同一源码 SHA。
 
-UI 流程由 `bash scripts/ipados/check-ui.sh <已启动模拟器 UUID>` 执行，生成 `.xcresult`、六张关键截图和录像；保存测试的注入与真实 Pencil 输入分开记账。PDF 私有对象库的正式文档接入仍未完成。
+UI 流程由 `bash scripts/ipados/check-ui.sh <已启动模拟器 UUID>` 执行，生成 `.xcresult`、七张关键截图和录像；保存测试的注入与真实 Pencil 输入分开记账。引用式文档已接入 PDF 对象保护，PDF 编辑界面仍未完成。
 
 ### 文档库 UI 首次执行（faae1beb）
 
@@ -86,3 +86,11 @@ UI 流程由 `bash scripts/ipados/check-ui.sh <已启动模拟器 UUID>` 执行�
 PR #2 的 ceda5067 在 [全量 46270638819](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46270638819) 与 [四组扩展 46272734403](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46272734403) 全部通过。后者四组均首次通过，无重跑；8 个黄金文档每组完成两轮实际 iOS/Android 对照。核对 12 张关键截图、4 份非空录像及 xcresult，抽查 iOS 26 浅色竖屏和 iOS 18.5 夜间横屏界面。PR #2 已合并为 3d2b55bc3ee803fe90db9904e0b8e613c3472665。
 
 阶段 2 补充正式文档与私有 PDF 对象库连接：引用式文档打开时校验并取得资源租约，关闭只释放读取保护，持久引用继续保留；同一文档不能因并发打开而替换底稿身份。新增关闭/重启后资源保留、身份冲突与缺失原件测试。PDF 导入/批注界面及重新关联仍属于阶段 4，本次不将探针预览称作 PDF 编辑器。
+
+### 保存闭环通过与后续启动阻塞
+
+文档行命中修复 `ddc57020` 在 [46276353461](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46276353461) 全部通过：26 项 Swift、双目标编译、格式两轮往返、进程退出恢复，以及两项文档库 UI 和一项探针 UI（共 88.23 秒）。这验证了创建、后台/自动保存、关闭和终止后重开，但不是 Pencil 输入验证。
+
+随后 PDF 资源保护提交 `3f07c0f6` 的 [46280795227](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46280795227) 首次及一次环境任务重跑均通过 28 项 Swift 和双目标编译，却在 bootstatus 300 秒等待 BackBoard 超时，UI 未执行。首轮 backboardd 采样停在 `IOHIDEventSystemClientCreateWithType` / `io_hideventsystem_open`；进程存在和 simctl 的 Booted 状态不足以证明可交互。保留两次失败，不继续盲目重跑。
+
+下一轮显式连接当前 Xcode 的 Simulator 前端，再运行相同 bootstatus 和完整 UI 检查，以检验 headless 启动变量；增加主机 HID 服务只读采样，提前导出本次设备 UUID 以便失败后定向关闭。不更换工具链、不放宽 300 秒预算、不跳过就绪断言；该变更是否有效尚待 runner 证据。
