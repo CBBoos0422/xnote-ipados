@@ -1,6 +1,6 @@
-package com.xnotes.core.stroke
+package com.xnotes.shared.stroke
 
-import com.xnotes.core.geometry.Pt
+import com.xnotes.shared.geometry.Pt
 import kotlin.concurrent.Volatile
 
 /**

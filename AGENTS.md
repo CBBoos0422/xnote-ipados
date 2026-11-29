@@ -21,6 +21,8 @@
 
 ### iPadOS 移植
 
+- 用户于 2026-11-29 明确取消 Android 同步开发：后续仅实现 iPadOS。Android 生产源码冻结作为功能与格式参考，不为了共享模块重构或接入 Android。KMP 为 iPadOS 独立构建；Android 编解码器仅用于格式兼容对照，普通 iPad UI PR 不再要求 Android 全量产品回归。此前要求两端同步抽取/接入的约定以此为准。
+
 - iPadOS 第一版参考 OwlLuna、Signotes、Saber 与 Linwood Butterfly；OwlLuna / Signotes 的 MIT 代码只有在保留声明并确认适用范围后才可复用，Saber（GPL-3.0）与 Butterfly（AGPL-3.0）只参考行为和架构，不复制源码进本 MIT 工程。
 - 使用 SwiftUI 构建应用外壳、UIKit 承载高频输入和画布、Metal 重写实时绘制，PDF 优先评估 PDFKit。PencilKit 可用于能力原型和体验对照，不得把 `PKDrawing` 变成 `.xnote` 的源格式。
 - 优先把模型、几何、撤销、工具语义和文档编解码抽成 Kotlin Multiplatform 共享层；平台文件、UI、输入、GPU、PDF 和密钥存储分别原生实现。抽取过程不得改变 Android 现有行为或格式。

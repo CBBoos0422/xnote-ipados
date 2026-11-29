@@ -47,7 +47,7 @@ jobs:
         run: node scripts/ci/select-checks.mjs
 
   android:
-    name: Android compilation and unit tests
+    name: Frozen Android format reference
     needs: plan
     if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-24.04
@@ -68,9 +68,9 @@ jobs:
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           java -version
           ./gradlew --version
-      - name: Compile Android and run unit tests
+      - name: Check formats against frozen Android codecs
         run: |
-          ./gradlew :shared:jvmTest :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:externalNativeBuildDebug --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
+          ./gradlew :shared:jvmTest :app:testDebugUnitTest --tests com.xnotes.format.GoldenCorpusTest --tests com.xnotes.format.SharedManifestCompatibilityTest --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
       - name: Retain Android reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

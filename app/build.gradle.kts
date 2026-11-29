@@ -135,7 +135,8 @@ tasks.configureEach {
 }
 
 dependencies {
-    implementation(project(":shared"))
+    // Frozen Android implementation is only an independent format test oracle.
+    testImplementation(project(":shared"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
