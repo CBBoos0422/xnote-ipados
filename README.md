@@ -23,6 +23,8 @@
 
 iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑白 UI 语义和 `.xnote` Android 双向兼容的基础上，使用 SwiftUI / UIKit / Metal 实现原生 iPad 版本。首个可体验里程碑为分页手写笔记；当前仍为输入/PDF 开发探针，完整编辑器未完成。进度与验证边界见[当前实施记录](docs/movinkpad/ipados-development-2026-11-29.md)，逐项范围见[功能台账](docs/movinkpad/ipados-feature-ledger.md)。首版不移植自定义按键录入，改用 Apple Pencil 系统事件。
 
+本 Fork 后续只推进 iPadOS，Android 功能源码保持冻结，用作功能参考与独立格式兼容对照。正式 KMP 核心位于 `shared/`，不接入 Android 生产运行路径。
+
 已开始 P0 输入状态探针，Swift 单元测试 3 项通过，见 [起步记录](docs/movinkpad/ipados-input-probe-2026-11-05.md)。已建立最低支持 iPadOS 15.6 的 Xcode 输入探针工程，无签名模拟器构建及启动通过，Swift/Kotlin 采样模型修改与编解码已在 iOS 模拟器执行验证；尚无可日常使用的 iPad 笔记应用，见 [P0 环境与工程记录](docs/movinkpad/ipados-p0-environment-2026-11-05.md)。范围、架构、实施阶段和验收门槛见 [iPadOS 第一版移植计划](docs/movinkpad/ipados-port-plan-2026-11-05.md)。
 
 ## PDF 保存与备份
@@ -39,7 +41,7 @@ iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑�
 
 ## 更多资料
 
-- 本 Fork 的自动验证：[GitHub Actions](https://github.com/CBBoos0422/xnote-ipados/actions/workflows/ipados.yml)。`master` 源码提交、PR 和手动触发运行 Android 编译/单元测试、Swift 测试、iPad 模拟器与无签名设备目标编译、KMP/Swift 互操作及 iOS 存储/PDF 探针。日志和测试报告保留 7 天；模拟器结果不代表真机或完整编辑器验收。已完成一次完整云端验证，环境、测试数量和启动问题处理见[验收记录](docs/movinkpad/github-runner-2026-11-29.md)。
+- 本 Fork 的自动验证：[GitHub Actions](https://github.com/CBBoos0422/xnote-ipados/actions/workflows/ipados.yml)。按变更运行 Swift 测试、iPad 模拟器与无签名设备目标编译、KMP/Swift 互操作及 iOS 探针；格式变化及阶段验收额外运行冻结 Android 编解码器对照，普通 iPad UI PR 不再运行完整 Android 产品构建/回归。日志和测试报告保留 7 天，阶段产物 30 天；模拟器结果不代表真机或完整编辑器验收。历史完整云端验证见[验收记录](docs/movinkpad/github-runner-2026-11-29.md)。
 
 - [版本更新与验证记录](docs/movinkpad/release-2026-11-02.md) · [早期开发记录](docs/movinkpad/development-history.md)
 - [源码构建与测试](docs/movinkpad/server-build.md)（JDK 21） · [MovinkPad 适配与验证范围](MOVINKPAD.md)

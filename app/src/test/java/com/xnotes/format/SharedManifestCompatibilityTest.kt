@@ -64,7 +64,7 @@ class SharedManifestCompatibilityTest {
                 val actual = JSONObject(normalized.getValue("manifest.json").decodeToString())
                 val items = actual.getJSONArray("pages").getJSONObject(0).getJSONArray("items")
                 repeat(round) { items.remove(items.length() - 1) }
-                assertTrue("Existing objects/styles changed in ${fixture.name}, round $round", canonicalOriginal.similar(actual))
+                assertTrue("Existing objects/styles changed in ${fixture.name}, round $round", equivalentFormatJSON(canonicalOriginal, actual))
                 priorIdentity = decoded.identity.documentId
                 // 原 Android writer 对未知 ZIP 负载的既有丢弃行为不在此改写。
                 archive = normalized
@@ -79,5 +79,17 @@ class SharedManifestCompatibilityTest {
         val decoded = read(zip(mapOf("manifest.json" to edited.manifestJSON().encodeToByteArray(), BundleIdentity.ENTRY to edited.identityJSON()!!.encodeToByteArray())))
         assertEquals(note.documentId, decoded.identity.documentId)
         assertEquals(ToolDefaults.configFor(Tool.HIGHLIGHTER), (decoded.pages[0].items.single() as Stroke).config)
+    }
+
+    @Test fun independentComparisonDetectsSemanticChanges() {
+        val expected = JSONObject("""{"id":1234567890123456789,"points":[1,2],"layer":"ink","optional":null}""")
+        assertTrue(equivalentFormatJSON(expected, JSONObject("""{"optional":null,"layer":"ink","points":[1.0,2.0],"id":1234567890123456789}""")))
+        for (changed in listOf(
+            """{"id":1234567890123456788,"points":[1,2],"layer":"ink","optional":null}""",
+            """{"id":1234567890123456789,"points":[2,1],"layer":"ink","optional":null}""",
+            """{"id":1234567890123456789,"points":[1,2],"layer":"other","optional":null}""",
+            """{"id":1234567890123456789,"points":[1,2],"layer":"ink"}""")) {
+            assertFalse(equivalentFormatJSON(expected, JSONObject(changed)))
+        }
     }
 }

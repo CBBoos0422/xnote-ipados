@@ -1,7 +1,7 @@
 # iPadOS 分阶段实施（2026-11-29）
 
 用户要求：实施完整 iPadOS 移植计划，首个可用里程碑为分页手写；使用 GitHub runner 分层验证，每个功能独立 PR，通过后自动合并推进，每阶段提供截图和录像。
-状态：阶段 0 实施中。当前新增代码尚待云端验证；完整移植未完成。
+状态：阶段 0 最新提交全量通过，扩展验收运行中；阶段 1 正式核心与容器在独立分支开发，完整移植未完成。
 本轮边界：允许开发分支、推送、PR、测试通过后的合并和后续阶段推进；不签名、不 Archive、不真机安装、不发布。
 
 后续范围调整：用户明确取消 Android 同步开发。阶段 1 起 Android 生产实现保持冻结，只运行必要格式对照；新 KMP 模块服务 iPadOS，不反向接入 Android。历史 Android 2706 项基线仍作为已获得证据保留，不再要求每个 iPad PR 重跑完整 Android 产品检查。
@@ -18,7 +18,7 @@
 | 阶段 | 产物与出口 | 状态 |
 | --- | --- | --- |
 | 0 | 功能台账、固定黄金包、XCUITest、录像、分层 CI、合并门槛 | 实施中 |
-| 1 | 正式共享模块、完整分页/PDF/画布格式、独立 Android 对照及两轮往返 | 待实现 |
+| 1 | 正式共享模块、完整分页/PDF/画布格式、独立 Android 对照及两轮往返 | 开发中，尚未完整验收 |
 | 2 | DocumentSession/DocumentRepository、不可变 revision、原子保存与恢复 | 待实现 |
 | 3 | 分页手写、Metal、基础工具、撤销重做、保存重开 | 待实现 |
 | 4 | PDF 阅读批注、便携包、去重与重新关联 | 待实现 |
@@ -51,3 +51,7 @@
 - 第二轮 [46259095680](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46259095680) 在提交 `8c7cffad` 上通过 Android 2707、KMP 17、Swift 14 项及三个 iOS 探针。新增 XCUITest 导航/重启用例通过（42.759 秒），导出 3 张截图和约 82.83 秒 MP4（15,110,011 字节）；截图已人工审阅，录像已核对容器与非零时长，未将其算作 Pencil 测试。
 - 黄金包固定提交 `1d0a1855` 的 PR 运行 [46259698451](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46259698451) 中，Android 严格再生成已通过：8 个文件含修正 PNG 与固定包逐字节一致。KMP 已通过，Apple 任务随后继续；这不是最终阶段合并证据。
 - 索引重建保留各项的实现/测试/设备证据；截图导出也作为必需产物校验。最终候选的全量和扩展矩阵仍需通过后才能结束阶段 0。
+- 基线最终代码 `a657f5be` 的 [46261625855](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46261625855) 全检查通过；模拟器就绪 93 秒，UI 用例 37.024 秒。PTTY 实时日志仅用于诊断，未放宽 180 秒门槛。扩展验收 [46263957670](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46263957670) 已启动，结果待确认。
+- 正式核心初稿 `df4daaaa` 在 [46262301044](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46262301044) 通过 JVM/Native、三种 Apple 框架与 macOS Swift 调用。Linux 因 Maven Central HTTP 429 未完成依赖解析，不计为代码验证成功；后续代码调整需重新验证。
+- 后续按用户要求恢复 Android 生产源码，几何副本采用独立包名，只有格式测试依赖新 KMP，避免 JVM 同名类覆盖破坏独立对照。Swift 平台新增 ZIP32/ZIP64、STORED/DEFLATE 流式容器及 CRC/长度校验，未知条目完整转交；当前仍待 runner 验证。
+- 新容器默认上限为 10 万条目、16 GiB 解压总量、64 MiB 目录、256 MiB 单次 metadata 读取；超限明确拒绝，不截断。资源按 64 KiB 解压复制，manifest 模型仍使用内存字符串，尚未完成大文档性能验收。平台保存输出 STORED ZIP64，资源原字节保持不变，但压缩率和容器字节不保证相同。生产原子发布与恢复属于下一阶段。

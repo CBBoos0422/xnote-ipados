@@ -70,7 +70,16 @@ jobs:
           ./gradlew --version
       - name: Check formats against frozen Android codecs
         run: |
-          ./gradlew :shared:jvmTest :app:testDebugUnitTest --tests com.xnotes.format.GoldenCorpusTest --tests com.xnotes.format.SharedManifestCompatibilityTest --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
+          ./gradlew :shared:jvmTest :app:testDebugUnitTest --tests com.xnotes.format.GoldenCorpusTest --tests com.xnotes.format.SharedManifestCompatibilityTest :app:prepareFormatOracle --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
+          git rev-parse HEAD > tmp/format-oracle/source-sha.txt
+          tar -czf tmp/ci/format-oracle.tar.gz -C tmp/format-oracle .
+      - name: Share frozen format reference
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: format-oracle
+          path: tmp/ci/format-oracle.tar.gz
+          retention-days: ${{ needs.plan.outputs.retention }}
+          if-no-files-found: error
       - name: Retain Android reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -86,8 +95,8 @@ jobs:
 
   swift-and-app:
     name: Swift, iPad app and iOS probes
-    needs: [plan, kmp]
-    if: needs.plan.outputs.ios == 'true'
+    needs: [plan, kmp, android]
+    if: ${{ !cancelled() && needs.plan.outputs.ios == 'true' && needs.kmp.result == 'success' }}
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -119,6 +128,23 @@ jobs:
           tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
           mkdir -p tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
           tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: needs.android.result == 'success'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download frozen format reference
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: format-oracle
+          path: tmp/oracle-transfer
+      - name: Restore frozen format reference
+        if: needs.android.result == 'success'
+        run: |
+          mkdir -p tmp/format-oracle
+          tar -xzf tmp/oracle-transfer/format-oracle.tar.gz -C tmp/format-oracle
+          test "$(cat tmp/format-oracle/source-sha.txt)" = "$(git rev-parse HEAD)"
       - name: Compile unsigned device target
         if: ${{ !cancelled() }}
         run: |
@@ -146,6 +172,10 @@ jobs:
           grep -q '^PASS:' tmp/ci/ios-interop.log
           sh scripts/ipados/check-shared-ios.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/shared-ios-interop.log
           grep -q '^PASS:' tmp/ci/shared-ios-interop.log
+      - name: Two archive rounds against frozen Android codecs
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.android.result == 'success' }}
+        timeout-minutes: 8
+        run: bash scripts/ipados/check-format-roundtrip.sh '${{ steps.simulator.outputs.udid }}' 2>&1 | tee tmp/ci/format-roundtrip.log
       - name: Launch app and capture simulator
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         env:
