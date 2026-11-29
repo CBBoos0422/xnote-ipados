@@ -65,14 +65,14 @@ struct PDFPreviewScreen: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s16) {
-            Text("pdf.title").font(.system(size: TextSize.heading))
+            Text("pdf.title").font(.system(size: TextSize.heading)).accessibilityIdentifier("probe.pdf.title")
             Text("pdf.description").font(.system(size: TextSize.body))
             HStack(spacing: Space.s16) {
-                Button("pdf.open") { selecting = true }.disabled(state.busy)
-                Button("pdf.previous") { state.move(-1) }.disabled(state.busy || state.page == 0)
+                Button("pdf.open") { selecting = true }.disabled(state.busy).accessibilityIdentifier("probe.pdf.open")
+                Button("pdf.previous") { state.move(-1) }.disabled(state.busy || state.page == 0).accessibilityIdentifier("probe.pdf.previous")
                 Text(state.count == 0 ? "—" : "\(state.page + 1) / \(state.count)")
                     .accessibilityLabel(Text("pdf.page"))
-                Button("pdf.next") { state.move(1) }.disabled(state.busy || state.page + 1 >= state.count)
+                Button("pdf.next") { state.move(1) }.disabled(state.busy || state.page + 1 >= state.count).accessibilityIdentifier("probe.pdf.next")
                 if state.busy { ProgressView().tint(scheme == .dark ? .white : .black) }
             }.buttonStyle(ProbeButtonStyle())
             if let image = state.image {

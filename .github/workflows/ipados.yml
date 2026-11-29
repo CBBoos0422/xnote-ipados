@@ -2,26 +2,22 @@ name: iPadOS and Android checks
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        options: [full, milestone]
+        default: full
+        description: Full regression or expanded milestone scenarios
   push:
-    branches: [master]
-    paths: &source_paths
-      - 'ios/**'
-      - 'probes/**'
-      - 'scripts/ipados/**'
-      - 'app/**'
-      - 'gradle/**'
-      - '*.gradle.kts'
-      - 'gradle.properties'
-      - 'gradlew'
-      - '.github/workflows/ipados.yml'
+    branches: [master, 'codex/ipados-*']
   pull_request:
-    paths: *source_paths
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
 
 concurrency:
-  group: source-checks-${{ github.ref }}
+  group: source-checks-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 defaults:
@@ -29,8 +25,31 @@ defaults:
     shell: bash
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      android: ${{ steps.select.outputs.android }}
+      kmp: ${{ steps.select.outputs.kmp }}
+      ios: ${{ steps.select.outputs.ios }}
+      matrix: ${{ steps.select.outputs.matrix }}
+      retention: ${{ steps.select.outputs.retention }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - run: node --test scripts/ci/*.test.mjs
+      - run: node scripts/ci/index-baseline.mjs
+      - run: node scripts/ci/check-golden.mjs
+      - run: |
+          node scripts/ipados/generate-project.mjs
+          git diff --exit-code -- ios/XNotes.xcodeproj
+      - id: select
+        run: node scripts/ci/select-checks.mjs
+
   android:
     name: Android compilation and unit tests
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -57,19 +76,30 @@ jobs:
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: android-reports
-          retention-days: 7
+          retention-days: ${{ needs.plan.outputs.retention }}
           path: |
             tmp/ci/
+            tmp/golden-corpus/
             app/build/reports/tests/
             app/build/test-results/
 
   swift-and-app:
     name: Swift, iPad app and iOS probes
-    needs: kmp
+    needs: [plan, kmp]
+    if: needs.plan.outputs.ios == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: macos-15
     timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      SIMULATOR_RUNTIME_VERSION: ${{ matrix.runtime }}
+      TEST_CASE_NAME: ${{ matrix.name }}
+      TEST_LANGUAGE: ${{ matrix.language }}
+      TEST_APPEARANCE: ${{ matrix.appearance }}
+      TEST_ORIENTATION: ${{ matrix.orientation }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Record Apple toolchain
@@ -83,6 +113,7 @@ jobs:
           path: tmp/kmp-transfer
       - name: Restore KMP framework
         run: |
+          test "$(cat tmp/kmp-transfer/kmp-source-sha.txt)" = "$(git rev-parse HEAD)"
           mkdir -p tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
           tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
       - name: Compile unsigned device target
@@ -119,12 +150,16 @@ jobs:
           xcrun simctl launch "$SIMULATOR_UDID" com.xnotes.ipados.probe | tee tmp/ci/launch.log
           sleep 3
           xcrun simctl io "$SIMULATOR_UDID" screenshot tmp/ci/ipad.png
+      - name: UI navigation and recording
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 12
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' 2>&1 | tee tmp/ci/ui.log
       - name: Retain Apple diagnostics
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: swift-ipad-reports
-          retention-days: 7
+          name: swift-ipad-reports-${{ matrix.runtime }}-${{ matrix.name }}
+          retention-days: ${{ needs.plan.outputs.retention }}
           path: |
             tmp/ci/
             tmp/ipados-portability.json
@@ -134,6 +169,8 @@ jobs:
 
   kmp:
     name: KMP and Swift interop
+    needs: plan
+    if: needs.plan.outputs.kmp == 'true'
     runs-on: macos-15
     timeout-minutes: 40
     env:
@@ -152,21 +189,36 @@ jobs:
       - name: Compile device framework
         run: ./gradlew -p probes/kmp --project-cache-dir ../../tmp/kmp-probe-cache linkDebugFrameworkIosArm64 --no-daemon --stacktrace 2>&1 | tee tmp/ci/kmp-device.log
       - name: Package simulator framework
-        run: tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
+        run: |
+          git rev-parse HEAD > tmp/ci/kmp-source-sha.txt
+          tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
       - name: Share framework with iOS probes
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: kmp-simulator-framework
-          retention-days: 7
+          retention-days: ${{ needs.plan.outputs.retention }}
           if-no-files-found: error
-          path: tmp/ci/kmp-ios-simulator-framework.tar.gz
+          path: |
+            tmp/ci/kmp-ios-simulator-framework.tar.gz
+            tmp/ci/kmp-source-sha.txt
       - name: Retain KMP reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: kmp-reports
-          retention-days: 7
+          retention-days: ${{ needs.plan.outputs.retention }}
           path: |
             tmp/ci/
             tmp/kmp-probe-build/reports/tests/
             tmp/kmp-probe-build/test-results/
+
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs: [plan, android, kmp, swift-and-app]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: node scripts/ci/check-gate.mjs
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}

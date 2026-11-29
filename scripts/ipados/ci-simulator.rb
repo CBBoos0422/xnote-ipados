@@ -2,6 +2,7 @@
 require 'json'
 require 'open3'
 require 'fileutils'
+require 'pty'
 $stdout.sync = true
 
 # 选取当前 Xcode SDK 对应的已安装 iPad，避免提交某台 Mac 的设备 UUID。
@@ -14,15 +15,58 @@ end
 
 # boot 可能启动继承输出句柄的后台服务，不能用 capture2 等待管道 EOF。
 # 直接等待命令进程，并为启动和就绪检查分别设置上限。
-def run_bounded!(*command, timeout:)
+def diagnostic(command, path, seconds: 20)
+  File.open(path, 'w') do |file|
+    pid = Process.spawn(*command, out: file, err: file, pgroup: true)
+    waiter = Process.detach(pid)
+    unless waiter.join(seconds)
+      Process.kill('TERM', -pid) rescue Errno::ESRCH
+      unless waiter.join(2)
+        Process.kill('KILL', -pid) rescue Errno::ESRCH
+        waiter.join(2)
+      end
+      file.puts "Diagnostic timed out after #{seconds}s"
+    end
+  end
+rescue StandardError => error
+  warn "Diagnostic failed: #{error.message}"
+end
+
+def boot_diagnostics(udid)
+  diagnostic(['ps', '-axo', 'pid,ppid,stat,etime,command'], 'tmp/ci/simulator-processes.log')
+  diagnostic(['xcrun', 'simctl', 'list', 'devices', '--json'], 'tmp/ci/simulator-timeout-state.json')
+  diagnostic(['xcrun', 'simctl', 'io', udid, 'screenshot', 'tmp/ci/simulator-timeout.png'], 'tmp/ci/simulator-timeout-screenshot.log')
+  diagnostic(['log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
+    'subsystem CONTAINS "CoreSimulator" OR process == "SpringBoard" OR process == "simctl"'], 'tmp/ci/simulator-system.log')
+end
+
+def run_bounded!(*command, timeout:, device:, terminal: false)
   warn "Running (timeout #{timeout}s): #{command.join(' ')}"
   started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  pid = Process.spawn(*command, pgroup: true)
+  reader = pump = log = nil
+  if terminal
+    # simctl 的管道输出会缓冲；PTY 只改善诊断，不改变就绪条件或超时门槛。
+    reader, writer, pid = PTY.spawn(*command)
+    writer.close
+    log = File.open('tmp/ci/simulator-bootstatus.log', 'ab')
+    log.sync = true
+    pump = Thread.new do
+      begin
+        loop do
+          chunk = reader.readpartial(4096)
+          STDOUT.write(chunk)
+          log.write(chunk)
+        end
+      rescue EOFError, IOError, Errno::EIO
+        # PTY 在子进程退出时通过 EIO/EOF 结束。
+      end
+    end
+  else
+    pid = Process.spawn(*command, pgroup: true)
+  end
   waiter = Process.detach(pid)
   unless waiter.join(timeout)
-    File.open('tmp/ci/simulator-processes.log', 'w') do |file|
-      system('ps', '-axo', 'pid,ppid,stat,etime,command', out: file)
-    end
+    boot_diagnostics(device)
     Process.kill('TERM', -pid) rescue Errno::ESRCH
     unless waiter.join(5)
       Process.kill('KILL', -pid) rescue Errno::ESRCH
@@ -33,24 +77,29 @@ def run_bounded!(*command, timeout:)
   elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
   warn "Command exited #{waiter.value.exitstatus} after #{elapsed.round(1)}s"
   abort "Command failed: #{command.join(' ')}" unless waiter.value.success?
+ensure
+  reader.close if reader && !reader.closed?
+  pump.join(2) if pump
+  log.close if log && !log.closed?
 end
 
 root = File.expand_path('../..', __dir__)
 FileUtils.mkdir_p(File.join(root, 'tmp/ci'))
 sdk = capture!('xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version').strip
+runtime_version = ENV.fetch('SIMULATOR_RUNTIME_VERSION', sdk)
 runtimes = JSON.parse(capture!('xcrun', 'simctl', 'list', 'runtimes', '--json')).fetch('runtimes')
 runtime = runtimes.select do |item|
   item['isAvailable'] && item['identifier'].include?('.iOS-') &&
-    item['version'].split('.').first(2) == sdk.split('.').first(2)
+    item['version'].split('.').first(2) == runtime_version.split('.').first(2)
 end.max_by { |item| item['version'].split('.').map(&:to_i) }
-abort "No installed iOS runtime matching SDK #{sdk}" unless runtime
+abort "No installed iOS runtime matching #{runtime_version} (SDK #{sdk})" unless runtime
 devices = JSON.parse(capture!('xcrun', 'simctl', 'list', 'devices', 'available', '--json')).fetch('devices')
 device = devices.fetch(runtime.fetch('identifier'), []).find { |item| item['name'].start_with?('iPad') }
 abort "No available iPad for #{runtime['name']}" unless device
 udid = device.fetch('udid')
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
-run_bounded!('xcrun', 'simctl', 'boot', udid, timeout: 120) unless device['state'] == 'Booted'
-run_bounded!('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout: 180)
+run_bounded!('xcrun', 'simctl', 'boot', udid, timeout: 120, device: udid) unless device['state'] == 'Booted'
+run_bounded!('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout: 180, device: udid, terminal: true)
 device['state'] = 'Booted'
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 puts "Booted #{device['name']} / #{runtime['version']}: #{udid}"
