@@ -55,3 +55,7 @@
 - 正式核心初稿 `df4daaaa` 在 [46262301044](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46262301044) 通过 JVM/Native、三种 Apple 框架与 macOS Swift 调用。Linux 因 Maven Central HTTP 429 未完成依赖解析，不计为代码验证成功；后续代码调整需重新验证。
 - 后续按用户要求恢复 Android 生产源码，几何副本采用独立包名，只有格式测试依赖新 KMP，避免 JVM 同名类覆盖破坏独立对照。Swift 平台新增 ZIP32/ZIP64、STORED/DEFLATE 流式容器及 CRC/长度校验，未知条目完整转交；当前仍待 runner 验证。
 - 新容器默认上限为 10 万条目、16 GiB 解压总量、64 MiB 目录、256 MiB 单次 metadata 读取；超限明确拒绝，不截断。资源按 64 KiB 解压复制，manifest 模型仍使用内存字符串，尚未完成大文档性能验收。平台保存输出 STORED ZIP64，资源原字节保持不变，但压缩率和容器字节不保证相同。生产原子发布与恢复属于下一阶段。
+- 正式核心分支 `351c39a7` 的 [46265413376](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46265413376) 已通过 KMP/Swift 调用、4 项冻结 Android 格式对照及 Swift 19 项测试。首次及一次环境任务重跑均在模拟器启动超时，尚无该提交的完整 iOS 往返成功证据，不允许合并。
+- 对照中的两个失败来自测试把新建工具默认配置与持久化配置直接比较。Android writer 对关闭的 taper 不写 taper_min_factor，reader 会补历史值 0.30；现由独立 Android 写入/读取生成对照配置，保留此旧行为，不修改 Android 生产实现。
+- 后续 runner 冷启动预算调整为 300 秒，外层步骤上限 10 分钟。失败日志中 bootstatus 自身等待 32–50 秒才报告 Monitoring，初始化时间存在明显波动；新预算仍须由 bootstatus 成功、探针和 UI 操作确认，不把 Booted 状态或进程存在视为就绪，也不是应用或真机性能门槛。
+- 修正新分支首次 push 和手动 full 的范围选择：没有可信 diff 时强制包含格式对照，避免基础设施路径分类导致漏测；加入实际事件入口测试。
