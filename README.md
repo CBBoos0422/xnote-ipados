@@ -39,7 +39,7 @@ iPadOS 第一版已进入规划阶段，目标是在保留现有功能、黑白 
 
 ## 更多资料
 
-- 本 Fork 的自动验证：[GitHub Actions](https://github.com/CBBoos0422/xnote-ipados/actions/workflows/ipados.yml)。`master` 源码提交、PR 和手动触发运行 Android 编译/单元测试、Swift 测试、iPad 模拟器与无签名设备目标编译、KMP/Swift 互操作及 iOS 存储/PDF 探针。日志和测试报告保留 7 天；模拟器结果不代表真机或完整编辑器验收。
+- 本 Fork 的自动验证：[GitHub Actions](https://github.com/CBBoos0422/xnote-ipados/actions/workflows/ipados.yml)。`master` 源码提交、PR 和手动触发运行 Android 编译/单元测试、Swift 测试、iPad 模拟器与无签名设备目标编译、KMP/Swift 互操作及 iOS 存储/PDF 探针。日志和测试报告保留 7 天；模拟器结果不代表真机或完整编辑器验收。已完成一次完整云端验证，环境、测试数量和启动问题处理见[验收记录](docs/movinkpad/github-runner-2026-11-29.md)。
 
 - [版本更新与验证记录](docs/movinkpad/release-2026-11-02.md) · [早期开发记录](docs/movinkpad/development-history.md)
 - [源码构建与测试](docs/movinkpad/server-build.md)（JDK 21） · [MovinkPad 适配与验证范围](MOVINKPAD.md)
