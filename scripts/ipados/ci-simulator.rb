@@ -96,7 +96,10 @@ def run_bounded!(*command, timeout:, device:, terminal: false)
   end
   elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
   warn "Command exited #{waiter.value.exitstatus} after #{elapsed.round(1)}s"
-  abort "Command failed: #{command.join(' ')}" unless waiter.value.success?
+  unless waiter.value.success?
+    boot_diagnostics(device)
+    abort "Command failed: #{command.join(' ')}"
+  end
 ensure
   reader.close if reader && !reader.closed?
   pump.join(2) if pump
@@ -128,18 +131,21 @@ end
 udid = device.fetch('udid')
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |file| file.puts "udid=#{udid}" } if ENV['GITHUB_OUTPUT']
-# 失败栈停在 backboardd 打开 HID 服务。显式连接本次 Xcode 的 Simulator 前端，
-# 检验纯 headless 启动这一变量；仍由 bootstatus 和真实 UI 测试判断是否就绪。
+# 先等待唯一的 boot 命令返回，再连接前端，最后只监听（不带 -b）。
+# 这样保留已成功执行 UI 的前端环境，同时避免两个客户端并发发起启动。
+# 纯 headless 的两次运行仍卡在 HID；前端也有失败反例，因此不宣称根因已修复。
+# 三步共享原有 300 秒总预算，不能通过拆步骤放宽启动门槛。
+deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 300
+remaining = -> { [deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max }
+if device['state'] == 'Shutdown'
+  run_bounded!('xcrun', 'simctl', 'boot', udid, timeout: remaining.call, device: udid)
+end
 if ENV['GITHUB_ACTIONS'] == 'true'
   simulator = File.join(ENV.fetch('DEVELOPER_DIR'), 'Applications/Simulator.app')
   run_bounded!('open', '-g', '-a', simulator, '--args', '-CurrentDeviceUDID', udid,
-    timeout: 30, device: udid)
+    timeout: [30, remaining.call].min, device: udid)
 end
-# iOS 26 冷启动中，bootstatus 客户端本身曾耗时 32–50 秒才开始监视。
-# 给环境初始化一个有界的 300 秒预算；成功仍必须由 bootstatus 与后续真实 UI 操作确认。
-# 这是 runner 启动预算，不是应用性能或真机验收阈值。
-# -b 负责启动与等待，避免先 boot、再注册就绪监听的两次调用间隙。
-run_bounded!('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout: 300, device: udid, terminal: true)
+run_bounded!('xcrun', 'simctl', 'bootstatus', udid, timeout: remaining.call, device: udid, terminal: true)
 device['state'] = 'Booted'
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 puts "Booted #{device['name']} / #{runtime['version']}: #{udid}"
