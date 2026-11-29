@@ -48,7 +48,9 @@ def sample_startup_services(udid, prefix: '')
   parent = rows.find { |row| row.length == 5 && row[4].include?('launchd_sim ') && row[4].include?(udid) }
   if parent
     rows.select { |row| row.length == 5 && row[1] == parent[0] }.each do |row|
-      service = File.basename(row[4].split(/\s+/, 2).first)
+      # 已观察到的来宾服务不带参数，runtime 路径含有 “iOS 26.0” 空格。
+      # 不能沿用主机服务按空白截断路径的方式，否则会漏掉两个 UI 服务。
+      service = File.basename(row[4])
       next unless ['SpringBoard', 'backboardd', 'CoreSimulatorBridge'].include?(service)
       diagnostic(['sample', row[0], '3', '-file', "tmp/ci/#{prefix}#{service}-sample.txt"], "tmp/ci/#{prefix}#{service}-sample.log", seconds: 10)
     end
