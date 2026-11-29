@@ -38,12 +38,13 @@ end
 root = File.expand_path('../..', __dir__)
 FileUtils.mkdir_p(File.join(root, 'tmp/ci'))
 sdk = capture!('xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version').strip
+runtime_version = ENV.fetch('SIMULATOR_RUNTIME_VERSION', sdk)
 runtimes = JSON.parse(capture!('xcrun', 'simctl', 'list', 'runtimes', '--json')).fetch('runtimes')
 runtime = runtimes.select do |item|
   item['isAvailable'] && item['identifier'].include?('.iOS-') &&
-    item['version'].split('.').first(2) == sdk.split('.').first(2)
+    item['version'].split('.').first(2) == runtime_version.split('.').first(2)
 end.max_by { |item| item['version'].split('.').map(&:to_i) }
-abort "No installed iOS runtime matching SDK #{sdk}" unless runtime
+abort "No installed iOS runtime matching #{runtime_version} (SDK #{sdk})" unless runtime
 devices = JSON.parse(capture!('xcrun', 'simctl', 'list', 'devices', 'available', '--json')).fetch('devices')
 device = devices.fetch(runtime.fetch('identifier'), []).find { |item| item['name'].start_with?('iPad') }
 abort "No available iPad for #{runtime['name']}" unless device

@@ -30,7 +30,7 @@ struct InputProbeScreen: View {
     @Environment(\.scenePhase) private var phase
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s16) {
-            Text("probe.title").font(.system(size: TextSize.heading))
+            Text("probe.title").font(.system(size: TextSize.heading)).accessibilityIdentifier("probe.input.title")
             Text("probe.description").font(.system(size: TextSize.body))
             HStack(spacing: Space.s16) {
                 metric("probe.actual", state.actual)
@@ -77,8 +77,8 @@ struct ProbeRootScreen: View {
     var body: some View {
         VStack(spacing: Space.none) {
             HStack(spacing: Space.s16) {
-                Button("probe.inputTab") { pdf = false }.buttonStyle(ProbeButtonStyle(selected: !pdf))
-                Button("probe.pdfTab") { pdf = true }.buttonStyle(ProbeButtonStyle(selected: pdf))
+                Button("probe.inputTab") { pdf = false }.buttonStyle(ProbeButtonStyle(selected: !pdf)).accessibilityIdentifier("probe.tab.input")
+                Button("probe.pdfTab") { pdf = true }.buttonStyle(ProbeButtonStyle(selected: pdf)).accessibilityIdentifier("probe.tab.pdf")
             }
             if pdf { PDFPreviewScreen() } else { InputProbeScreen() }
         }.background(scheme == .dark ? Color.black : Color.white)
