@@ -47,7 +47,7 @@ jobs:
         run: node scripts/ci/select-checks.mjs
 
   android:
-    name: Android compilation and unit tests
+    name: Frozen Android format reference
     needs: plan
     if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-24.04
@@ -68,9 +68,18 @@ jobs:
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           java -version
           ./gradlew --version
-      - name: Compile Android and run unit tests
+      - name: Check formats against frozen Android codecs
         run: |
-          ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:externalNativeBuildDebug --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
+          ./gradlew :shared:jvmTest :app:testDebugUnitTest --tests com.xnotes.format.GoldenCorpusTest --tests com.xnotes.format.SharedManifestCompatibilityTest :app:prepareFormatOracle --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
+          git rev-parse HEAD > tmp/format-oracle/source-sha.txt
+          tar -czf tmp/ci/format-oracle.tar.gz -C tmp/format-oracle .
+      - name: Share frozen format reference
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: format-oracle
+          path: tmp/ci/format-oracle.tar.gz
+          retention-days: ${{ needs.plan.outputs.retention }}
+          if-no-files-found: error
       - name: Retain Android reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -82,11 +91,12 @@ jobs:
             tmp/golden-corpus/
             app/build/reports/tests/
             app/build/test-results/
+            tmp/shared-core-build/test-results/
 
   swift-and-app:
     name: Swift, iPad app and iOS probes
-    needs: [plan, kmp]
-    if: needs.plan.outputs.ios == 'true'
+    needs: [plan, kmp, android]
+    if: ${{ !cancelled() && needs.plan.outputs.ios == 'true' && needs.kmp.result == 'success' }}
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -116,13 +126,32 @@ jobs:
           test "$(cat tmp/kmp-transfer/kmp-source-sha.txt)" = "$(git rev-parse HEAD)"
           mkdir -p tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
           tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
+          mkdir -p tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
+          tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: needs.android.result == 'success'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download frozen format reference
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: format-oracle
+          path: tmp/oracle-transfer
+      - name: Restore frozen format reference
+        if: needs.android.result == 'success'
+        run: |
+          mkdir -p tmp/format-oracle
+          tar -xzf tmp/oracle-transfer/format-oracle.tar.gz -C tmp/format-oracle
+          test "$(cat tmp/format-oracle/source-sha.txt)" = "$(git rev-parse HEAD)"
       - name: Compile unsigned device target
         if: ${{ !cancelled() }}
         run: |
           xcodebuild -project ios/XNotes.xcodeproj -scheme XNotes -sdk iphoneos -destination 'generic/platform=iOS' -configuration Debug -derivedDataPath tmp/ipados-device CODE_SIGNING_ALLOWED=NO build 2>&1 | tee tmp/ci/device-build.log
       - name: Boot iPad simulator
         id: simulator
-        timeout-minutes: 8
+        timeout-minutes: 10
         if: ${{ !cancelled() }}
         run: ruby scripts/ipados/ci-simulator.rb
       - name: Run storage and PDF probes
@@ -141,6 +170,12 @@ jobs:
         run: |
           sh scripts/ipados/check-ios-interop.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/ios-interop.log
           grep -q '^PASS:' tmp/ci/ios-interop.log
+          sh scripts/ipados/check-shared-ios.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/shared-ios-interop.log
+          grep -q '^PASS:' tmp/ci/shared-ios-interop.log
+      - name: Two archive rounds against frozen Android codecs
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.android.result == 'success' }}
+        timeout-minutes: 8
+        run: bash scripts/ipados/check-format-roundtrip.sh '${{ steps.simulator.outputs.udid }}' 2>&1 | tee tmp/ci/format-roundtrip.log
       - name: Launch app and capture simulator
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         env:
@@ -188,10 +223,13 @@ jobs:
         run: sh scripts/ipados/check-kmp.sh 2>&1 | tee tmp/ci/kmp.log
       - name: Compile device framework
         run: ./gradlew -p probes/kmp --project-cache-dir ../../tmp/kmp-probe-cache linkDebugFrameworkIosArm64 --no-daemon --stacktrace 2>&1 | tee tmp/ci/kmp-device.log
+      - name: Formal shared core tests and Swift interop
+        run: sh scripts/ipados/check-shared-core.sh 2>&1 | tee tmp/ci/shared-core.log
       - name: Package simulator framework
         run: |
           git rev-parse HEAD > tmp/ci/kmp-source-sha.txt
           tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
+          tar -czf tmp/ci/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework XNotesCore.framework
       - name: Share framework with iOS probes
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
@@ -200,6 +238,7 @@ jobs:
           if-no-files-found: error
           path: |
             tmp/ci/kmp-ios-simulator-framework.tar.gz
+            tmp/ci/shared-ios-simulator-framework.tar.gz
             tmp/ci/kmp-source-sha.txt
       - name: Retain KMP reports
         if: always()
@@ -211,6 +250,8 @@ jobs:
             tmp/ci/
             tmp/kmp-probe-build/reports/tests/
             tmp/kmp-probe-build/test-results/
+            tmp/shared-core-build/reports/tests/
+            tmp/shared-core-build/test-results/
 
   ci-gate:
     name: ci-gate

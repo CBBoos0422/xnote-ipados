@@ -1,0 +1,63 @@
+import Foundation
+import XNotesCore
+
+@main
+struct SharedCoreInterop {
+    static func main() throws {
+        if CommandLine.arguments.count == 3 {
+            try rewrite(input: URL(fileURLWithPath: CommandLine.arguments[1]), output: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
+        let codec = NoteCodec()
+        let note = try codec.create(documentId: "8a5894d4-5696-40ab-bbf7-b0dd458b4265", width: 800, height: 1000, dpi: 300)
+        let values = KotlinDoubleArray(size: 8)
+        for (index, value) in [12.345, 20.0, 0.5555, 0.0, 55.0, 80.0, 0.75, 12.0].enumerated() {
+            values.set(index: Int32(index), value: value)
+        }
+        let samples = try SampleBatch(packed: values)
+        let ink = try codec.strokeJSON(samples: samples, width: 3, highlighter: false, layerId: "default", argb: -16718218)
+        let edited = try note.appendItem(pageIndex: 0, itemJSON: ink)
+        let before = try note.page(index: 0)
+        let after = try edited.page(index: 0)
+        precondition(before.itemCount == 0 && after.itemCount == 1)
+        let encoded = try edited.manifestJSON()
+        let reopened = try codec.open(manifestJSON: encoded, identityJSON: edited.identityJSON())
+        precondition(reopened.documentId == note.documentId)
+        let item = try reopened.page(index: 0).item(index: 0)
+        precondition(item.propertyJSON(name: "samples") == "[[12.35,20,0.556],[55,80,0.75]]")
+        var rejected = false
+        do { _ = try codec.open(manifestJSON: "{}", identityJSON: nil) } catch { rejected = true }
+        precondition(rejected)
+        print("PASS: formal shared note creation, immutable edit, format reopening and Swift error boundary")
+    }
+
+    static func rewrite(input: URL, output: URL) throws {
+        let archive = try NoteArchive(source: input)
+        let manifest = try archive.data(named: "manifest.json")
+        let identity = archive.entries.contains { $0.name == "xnotes-identity.json" }
+            ? try archive.data(named: "xnotes-identity.json", maximum: 4096) : nil
+        guard let json = String(data: manifest, encoding: .utf8) else { throw ArchiveError.malformed }
+        let identityJSON = identity.flatMap { String(data: $0, encoding: .utf8) }
+        guard identity == nil || identityJSON != nil else { throw ArchiveError.malformed }
+        let codec = NoteCodec()
+        let note = try codec.open(manifestJSON: json, identityJSON: identityJSON)
+        var edited = note
+        if note.format == "xnote" {
+            let values = KotlinDoubleArray(size: 8)
+            for (i, n) in [12.345, 20.0, 0.5555, 0.0, 55.0, 80.0, 0.75, 12.0].enumerated() { values.set(index: Int32(i), value: n) }
+            let ink = try codec.strokeJSON(samples: SampleBatch(packed: values), width: 3, highlighter: false,
+                layerId: note.page(index: 0).activeLayerId, argb: -16718218)
+            edited = try note.appendItem(pageIndex: 0, itemJSON: ink)
+        }
+        try archive.rewrite(to: output, replacements: ["manifest.json": Data(try edited.manifestJSON().utf8)])
+        let reopened = try NoteArchive(source: output)
+        precondition(reopened.entries.map(\.name) == archive.entries.map(\.name))
+        for entry in archive.entries where entry.name != "manifest.json" {
+            // 小型黄金样本逐字节比较；生产容器实现始终流式处理资源。
+            let before = try archive.data(named: entry.name)
+            let after = try reopened.data(named: entry.name)
+            precondition(before == after)
+        }
+        print("PASS: iOS-compatible archive rewrite preserves identity and all resource payloads: \(input.lastPathComponent)")
+    }
+}

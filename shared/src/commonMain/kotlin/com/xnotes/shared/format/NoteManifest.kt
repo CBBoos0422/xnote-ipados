@@ -1,0 +1,165 @@
+package com.xnotes.shared.format
+
+import com.xnotes.shared.SampleBatch
+
+class NoteFormatException(message: String) : Exception(message)
+
+/** 档案里的对象保持完整 JSON；尚未提供编辑 UI 的类型也不能在保存时被丢弃。 */
+class NoteItem internal constructor(internal val payload: JsonSlice) {
+    private val fields = payload.fields()
+    val kind: String = fields["kind"]?.string() ?: "unknown"
+    val layerId: String = fields["layer"]?.string() ?: "default"
+    val wireIdentity: String? = fields["id"]?.raw
+    val json: String get() = payload.raw
+    fun propertyJSON(name: String): String? = fields[name]?.raw
+}
+
+class NoteLayer internal constructor(val id: String, val name: String, val visible: Boolean, val locked: Boolean)
+
+internal class PageData(val payload: JsonSlice) {
+    val fields = payload.fields()
+    val width: Double = fields.getValue("width").number().also { require(it > 0) }
+    val height: Double = fields.getValue("height").number().also { require(it > 0) }
+    val pdfPage: Int? = fields["pdf_page"]?.takeUnless { it.isNull() }?.integer()
+    val contents = fields.getValue("items").elements().map(::NoteItem)
+    private val layerFields = fields["layers"]?.fields()
+    val layers = layerFields?.get("entries")?.elements()?.map {
+        val layer = it.fields()
+        NoteLayer(layer.getValue("id").string(), layer["name"]?.string() ?: "",
+            layer["visible"]?.boolean() ?: true, layer["locked"]?.boolean() ?: false)
+    } ?: listOf(NoteLayer("default", "", true, false))
+    val activeLayerId: String = layerFields?.get("active")?.string() ?: "default"
+    init {
+        require(layers.isNotEmpty() && layers.all { it.id.isNotBlank() })
+        require(layers.map { it.id }.distinct().size == layers.size)
+        require(layers.any { it.id == activeLayerId }) { "Missing active layer" }
+    }
+}
+
+class NotePage private constructor(private val data: PageData, private val changedItems: List<NoteItem>? = null) {
+    internal constructor(payload: JsonSlice) : this(PageData(payload))
+    private val contents get() = changedItems ?: data.contents
+    val width: Double get() = data.width
+    val height: Double get() = data.height
+    val pdfPage: Int? get() = data.pdfPage
+    val activeLayerId: String get() = data.activeLayerId
+    val itemCount: Int get() = contents.size
+    val layerCount: Int get() = data.layers.size
+    @Throws(NoteFormatException::class)
+    fun item(index: Int): NoteItem = boundary { contents[index] }
+    @Throws(NoteFormatException::class)
+    fun layer(index: Int): NoteLayer = boundary { data.layers[index] }
+    internal fun replacing(items: List<NoteItem>) = NotePage(data, items.toList())
+    internal fun itemsCopy(): List<NoteItem> = contents.toList()
+    internal fun encoded(): JsonSlice = if (changedItems == null) data.payload else data.payload.with("items", JsonSlice.arrayOf(contents.map { it.payload }))
+    @Throws(NoteFormatException::class)
+    fun propertyJSON(name: String): String? = boundary { if (name == "items" && changedItems != null) JsonSlice.arrayOf(contents.map { it.payload }).raw else data.fields[name]?.raw }
+}
+
+/** 平台只管理 ZIP/文件/资源流；领域层不持有 File、URL 或 PDFKit 对象。 */
+internal class ManifestData(val payload: JsonSlice, val identity: JsonSlice?) {
+    val fields = payload.fields()
+    private val identityFields = identity?.fields()
+    val format: String = fields.getValue("format").string()
+    val dpi: Double = fields.getValue("dpi").number().also { require(it > 0) }
+    val documentId: String? = identityFields?.get("documentId")?.string()
+    val pdfResourceId: String? = identityFields?.get("pdfResource")?.takeUnless { it.isNull() }?.string()
+    val externalPDF: Boolean = identityFields?.get("version")?.integer() == 2
+    val pages: List<NotePage>
+    init {
+        require(format == "xnote" || format == "xcanvas") { "Unsupported document format" }
+        require(fields.getValue("version").integer() == 1) { "Unsupported manifest version" }
+        if (identityFields != null) {
+            require(identityFields.getValue("version").integer() in 1..2) { "Unsupported identity version" }
+            require(documentId != null && NoteManifest.UUID_PATTERN.matches(documentId)) { "Invalid document UUID" }
+            if (externalPDF) require(pdfResourceId != null && Regex("[a-f0-9]{64}").matches(pdfResourceId)) { "Invalid PDF resource identity" }
+        }
+        pages = if (format == "xnote") fields.getValue("pages").elements().map(::NotePage) else emptyList()
+        if (format == "xnote") require(pages.isNotEmpty()) { "Paged note has no pages" }
+        else fields.getValue("items").elements().forEach { NoteItem(it) }
+    }
+}
+
+class NoteManifest private constructor(private val data: ManifestData, private val changedPages: List<NotePage>? = null) {
+    internal constructor(payload: JsonSlice, identity: JsonSlice?) : this(ManifestData(payload, identity))
+    private val pages get() = changedPages ?: data.pages
+    val format: String get() = data.format
+    val dpi: Double get() = data.dpi
+    val documentId: String? get() = data.documentId
+    val pdfResourceId: String? get() = data.pdfResourceId
+    val externalPDF: Boolean get() = data.externalPDF
+    val pageCount: Int get() = pages.size
+    @Throws(NoteFormatException::class)
+    fun page(index: Int): NotePage = boundary { pages[index] }
+    @Throws(NoteFormatException::class)
+    fun manifestJSON(): String = boundary { if (changedPages == null) data.payload.raw else data.payload.with("pages", encodedPages()).raw }
+    fun identityJSON(): String? = data.identity?.raw
+    @Throws(NoteFormatException::class)
+    fun propertyJSON(name: String): String? = boundary { if (name == "pages" && changedPages != null) encodedPages().raw else data.fields[name]?.raw }
+    private fun encodedPages() = JsonSlice.arrayOf(pages.map { it.encoded() })
+
+    /** 修改指定页，其余页面/属性/未知数据原样保留；返回新快照。 */
+    @Throws(NoteFormatException::class)
+    fun appendItem(pageIndex: Int, itemJSON: String): NoteManifest = boundary {
+        val page = pages[pageIndex]
+        val item = NoteItem(JsonSlice.parse(itemJSON))
+        require((0 until page.layerCount).any { page.layer(it).id == item.layerId }) { "Item targets missing layer" }
+        replacingPage(pageIndex, page.replacing(page.itemsCopy() + item))
+    }
+    @Throws(NoteFormatException::class)
+    fun removeItem(pageIndex: Int, itemIndex: Int): NoteManifest = boundary {
+        val page = pages[pageIndex]
+        val items = page.itemsCopy().toMutableList()
+        items.removeAt(itemIndex)
+        replacingPage(pageIndex, page.replacing(items))
+    }
+    private fun replacingPage(index: Int, page: NotePage): NoteManifest {
+        val updated = pages.toMutableList(); updated[index] = page
+        // 编辑只复制页面/对象引用，完整 JSON 编码留给保存任务，不在每笔提交时重扫全篇。
+        return NoteManifest(data, updated.toList())
+    }
+    companion object {
+        internal val UUID_PATTERN = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+    }
+}
+
+/** 所有可能失败的跨 Swift 边界调用都声明同一种可捕获的格式错误。 */
+class NoteCodec {
+    @Throws(NoteFormatException::class)
+    fun open(manifestJSON: String, identityJSON: String?): NoteManifest = boundary {
+        NoteManifest(JsonSlice.parse(manifestJSON), identityJSON?.let { JsonSlice.parse(it) })
+    }
+
+    @Throws(NoteFormatException::class)
+    fun create(documentId: String, width: Double, height: Double, dpi: Double): NoteManifest = boundary {
+        require(NoteManifest.UUID_PATTERN.matches(documentId))
+        require(width.isFinite() && height.isFinite() && dpi.isFinite() && width > 0 && height > 0 && dpi > 0)
+        // 沿用当前 Android writer 的格式语义，避免触发旧 writer 的平滑/模板迁移。
+        open("""{"format":"xnote","version":1,"writer":67,"dpi":$dpi,"has_pdf":false,"bookmarks":[],"pages":[{"width":$width,"height":$height,"pdf_page":null,"items":[]}]}""",
+            """{"version":1,"documentId":"$documentId","pdfResource":null}""")
+    }
+
+    /** 初始分页闭环的笔/荧光笔记录；样本按 Android 既有量化规则写入。 */
+    @Throws(NoteFormatException::class)
+    fun strokeJSON(samples: SampleBatch, width: Double, highlighter: Boolean, layerId: String, argb: Int): String = boundary {
+        require(width.isFinite() && width > 0 && samples.count > 0 && layerId.isNotBlank())
+        // 使用已抽取的 Android 数值写入算法，不能依赖平台 Double.toString 的差异。
+        val out = StringSink()
+        val json = JsonWrite(out)
+        json.beginObject().name("kind").value("stroke").name("tool").value(if (highlighter) "highlighter" else "pen")
+        json.name("config").beginObject().name("base_width").value(width)
+            .name("pressure_enabled").value(!highlighter).name("pressure_min_factor").value(if (highlighter) 1.0 else 0.35)
+            .name("direction_strength").value(0.0).name("rgba").beginArray()
+            .value((argb ushr 16) and 255).value((argb ushr 8) and 255).value(argb and 255).value((argb ushr 24) and 255).endArray()
+        if (highlighter) json.name("highlighter_alpha").value(0.90)
+        json.endObject().name("samples").beginArray()
+        for (i in 0 until samples.count) json.samplePoint(samples.x(i), samples.y(i), samples.pressure(i), null)
+        json.endArray()
+        if (layerId != "default") json.name("layer").value(layerId)
+        json.endObject()
+        out.toString()
+    }
+}
+
+internal inline fun <T> boundary(block: () -> T): T = try { block() } catch (error: NoteFormatException) { throw error }
+catch (error: Exception) { throw NoteFormatException(error.message ?: "Invalid note data") }

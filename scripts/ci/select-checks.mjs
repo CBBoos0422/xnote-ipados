@@ -8,7 +8,9 @@ export function selectChecks(paths, {full = false, milestone = false} = {}) {
   const apple = paths.some(p => p.startsWith('ios/'));
   const code = infrastructure || shared || apple;
   const all = milestone || (full && code) || infrastructure || shared;
-  return {android: all, kmp: all || apple, ios: all || apple,
+  // Android 功能冻结；只在格式输入变化或阶段验收时运行独立格式对照。
+  const reference = paths.some(p => /^(shared\/|compatibility-tests\/|app\/|probes\/kmp\/|gradle\/|[^/]*\.gradle\.kts$|gradle\.properties$|scripts\/ipados\/prepare-format-probe\.rb$)/.test(p));
+  return {android: milestone || reference, kmp: all || apple, ios: all || apple,
     mode: milestone ? 'milestone' : full ? 'full' : 'development'};
 }
 
@@ -18,11 +20,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let paths = [];
   let full = false;
   const milestone = name === 'workflow_dispatch' && event.inputs?.suite === 'milestone';
-  if (name === 'workflow_dispatch') { paths = ['.github/workflows/ipados.yml']; full = true; }
+  if (name === 'workflow_dispatch') { paths = ['compatibility-tests/fixtures/manifest.json']; full = true; }
   else {
     const head = event.pull_request?.head.sha || event.after;
     const base = event.pull_request?.base.sha || event.before;
-    if (!base || /^0+$/.test(base)) paths = ['.github/workflows/ipados.yml'];
+    if (!base || /^0+$/.test(base)) paths = ['compatibility-tests/fixtures/manifest.json'];
     else paths = execFileSync('git', ['diff', '--name-only', `${base}...${head}`], {encoding:'utf8'}).trim().split('\n').filter(Boolean);
     full = name === 'pull_request' ? !event.pull_request.draft : process.env.GITHUB_REF === 'refs/heads/master';
   }

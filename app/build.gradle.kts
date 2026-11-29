@@ -135,6 +135,8 @@ tasks.configureEach {
 }
 
 dependencies {
+    // Frozen Android implementation is only an independent format test oracle.
+    testImplementation(project(":shared"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -164,4 +166,21 @@ dependencies {
 // Robolectric resolves its Android runtime separately from Gradle dependencies.
 tasks.withType<Test>().configureEach {
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+}
+
+// Test-only CLI distribution: macOS can run the frozen codecs without an Android SDK.
+tasks.register("prepareFormatOracle") {
+    dependsOn("testDebugUnitTest")
+    doLast {
+        val destination = rootProject.file("tmp/format-oracle")
+        destination.mkdirs()
+        val entries = tasks.named<Test>("testDebugUnitTest").get().classpath.files.filter { it.exists() }
+        val paths = entries.mapIndexed { index, source ->
+            val name = if (source.isDirectory) "$index" else "$index-${source.name}"
+            if (source.isDirectory) source.copyRecursively(File(destination, name), overwrite = true)
+            else source.copyTo(File(destination, name), overwrite = true)
+            name
+        }
+        File(destination, "classpath.txt").writeText(paths.joinToString("\n"))
+    }
 }

@@ -99,7 +99,10 @@ abort "No available iPad for #{runtime['name']}" unless device
 udid = device.fetch('udid')
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 run_bounded!('xcrun', 'simctl', 'boot', udid, timeout: 120, device: udid) unless device['state'] == 'Booted'
-run_bounded!('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout: 180, device: udid, terminal: true)
+# iOS 26 冷启动中，bootstatus 客户端本身曾耗时 32–50 秒才开始监视。
+# 给环境初始化一个有界的 300 秒预算；成功仍必须由 bootstatus 与后续真实 UI 操作确认。
+# 这是 runner 启动预算，不是应用性能或真机验收阈值。
+run_bounded!('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout: 300, device: udid, terminal: true)
 device['state'] = 'Booted'
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 puts "Booted #{device['name']} / #{runtime['version']}: #{udid}"

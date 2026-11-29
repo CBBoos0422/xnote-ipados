@@ -1,8 +1,10 @@
 # iPadOS 分阶段实施（2026-11-29）
 
 用户要求：实施完整 iPadOS 移植计划，首个可用里程碑为分页手写；使用 GitHub runner 分层验证，每个功能独立 PR，通过后自动合并推进，每阶段提供截图和录像。
-状态：阶段 0 实施中。当前新增代码尚待云端验证；完整移植未完成。
+状态：阶段 0 全量及四组扩展验收通过，PR #1 已合并；阶段 1 正式核心与容器、阶段 2 会话与保存分别在草稿 PR 验证，完整移植未完成。
 本轮边界：允许开发分支、推送、PR、测试通过后的合并和后续阶段推进；不签名、不 Archive、不真机安装、不发布。
+
+后续范围调整：用户明确取消 Android 同步开发。阶段 1 起 Android 生产实现保持冻结，只运行必要格式对照；新 KMP 模块服务 iPadOS，不反向接入 Android。历史 Android 2706 项基线仍作为已获得证据保留，不再要求每个 iPad PR 重跑完整 Android 产品检查。
 
 ## 固定基线
 
@@ -15,9 +17,9 @@
 
 | 阶段 | 产物与出口 | 状态 |
 | --- | --- | --- |
-| 0 | 功能台账、固定黄金包、XCUITest、录像、分层 CI、合并门槛 | 实施中 |
-| 1 | 正式共享模块、完整分页/PDF/画布格式、独立 Android 对照及两轮往返 | 待实现 |
-| 2 | DocumentSession/DocumentRepository、不可变 revision、原子保存与恢复 | 待实现 |
+| 0 | 功能台账、固定黄金包、XCUITest、录像、分层 CI、合并门槛 | runner 验收通过，PR #1 已合并 |
+| 1 | 正式共享模块、完整分页/PDF/画布格式、独立 Android 对照及两轮往返 | 开发中，尚未完整验收 |
+| 2 | DocumentSession/DocumentRepository、不可变 revision、原子保存与恢复 | PR #3 开发验证中 |
 | 3 | 分页手写、Metal、基础工具、撤销重做、保存重开 | 待实现 |
 | 4 | PDF 阅读批注、便携包、去重与重新关联 | 待实现 |
 | 5 | 无限画布、完整图层与缩略图 | 待实现 |
@@ -30,7 +32,7 @@
 
 ## CI 与证据
 
-- 开发分支和草稿 PR：按源码依赖运行；待合并的代码 PR：全平台回归；手动 `suite=milestone`：四组运行时/语言/主题/方向组合。
+- 开发分支和草稿 PR：按源码依赖运行；待合并代码 PR：完整 iPad/KMP 回归，格式改动增加冻结 Android 对照；手动 `suite=milestone`：四组运行时/语言/主题/方向组合。不继续 Android 产品开发。
 - 阶段组合为 26.0/en/light/portrait、26.0/zh-Hans/dark/landscape、18.5/en/dark/landscape、18.5/zh-Hans/light/portrait；这是覆盖各变量的四组合，不是全部笛卡尔积。
 - `ci-gate` 始终运行并核对必需任务结果；未执行不能记为成功，文档-only 无需启动模拟器。
 - 截图、录像和 xcresult 来自 XCUITest 的真实导航操作。尚未操作系统文件选择器、输入 Pencil 或验证完整笔记编辑。
@@ -49,3 +51,13 @@
 - 第二轮 [46259095680](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46259095680) 在提交 `8c7cffad` 上通过 Android 2707、KMP 17、Swift 14 项及三个 iOS 探针。新增 XCUITest 导航/重启用例通过（42.759 秒），导出 3 张截图和约 82.83 秒 MP4（15,110,011 字节）；截图已人工审阅，录像已核对容器与非零时长，未将其算作 Pencil 测试。
 - 黄金包固定提交 `1d0a1855` 的 PR 运行 [46259698451](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46259698451) 中，Android 严格再生成已通过：8 个文件含修正 PNG 与固定包逐字节一致。KMP 已通过，Apple 任务随后继续；这不是最终阶段合并证据。
 - 索引重建保留各项的实现/测试/设备证据；截图导出也作为必需产物校验。最终候选的全量和扩展矩阵仍需通过后才能结束阶段 0。
+- 基线最终代码 `a657f5be` 的 [46261625855](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46261625855) 全检查通过；模拟器就绪 93 秒，UI 用例 37.024 秒。PTTY 实时日志仅用于诊断，未放宽 180 秒门槛。扩展验收 [46263957670](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46263957670) 已启动，结果待确认。
+- 正式核心初稿 `df4daaaa` 在 [46262301044](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46262301044) 通过 JVM/Native、三种 Apple 框架与 macOS Swift 调用。Linux 因 Maven Central HTTP 429 未完成依赖解析，不计为代码验证成功；后续代码调整需重新验证。
+- 后续按用户要求恢复 Android 生产源码，几何副本采用独立包名，只有格式测试依赖新 KMP，避免 JVM 同名类覆盖破坏独立对照。Swift 平台新增 ZIP32/ZIP64、STORED/DEFLATE 流式容器及 CRC/长度校验，未知条目完整转交；当前仍待 runner 验证。
+- 新容器默认上限为 10 万条目、16 GiB 解压总量、64 MiB 目录、256 MiB 单次 metadata 读取；超限明确拒绝，不截断。资源按 64 KiB 解压复制，manifest 模型仍使用内存字符串，尚未完成大文档性能验收。平台保存输出 STORED ZIP64，资源原字节保持不变，但压缩率和容器字节不保证相同。生产原子发布与恢复属于下一阶段。
+- 正式核心分支 `351c39a7` 的 [46265413376](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46265413376) 已通过 KMP/Swift 调用、4 项冻结 Android 格式对照及 Swift 19 项测试。首次及一次环境任务重跑均在模拟器启动超时，尚无该提交的完整 iOS 往返成功证据，不允许合并。
+- 对照中的两个失败来自测试把新建工具默认配置与持久化配置直接比较。Android writer 对关闭的 taper 不写 taper_min_factor，reader 会补历史值 0.30；现由独立 Android 写入/读取生成对照配置，保留此旧行为，不修改 Android 生产实现。
+- 后续 runner 冷启动预算调整为 300 秒，外层步骤上限 10 分钟。失败日志中 bootstatus 自身等待 32–50 秒才报告 Monitoring，初始化时间存在明显波动；新预算仍须由 bootstatus 成功、探针和 UI 操作确认，不把 Booted 状态或进程存在视为就绪，也不是应用或真机性能门槛。
+- 修正新分支首次 push 和手动 full 的范围选择：没有可信 diff 时强制包含格式对照，避免基础设施路径分类导致漏测；加入实际事件入口测试。
+- 阶段 0 的 [46263957670](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46263957670) 四组合最终全部通过。iOS 26 英文浅色竖屏首次 bootstatus 超时，保留失败日志后仅重跑该任务一次并通过；其余三组合首次通过。四组各 3 张截图、MP4、xcresult 均已下载，截图已抽查。PR #1 按已验证 head `a657f5be` 合并为 `90af5390`，开发分支保留。
+- 正式核心 `3eb0df9c` 的 [46268293855](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46268293855) 已完成实际 iOS 八包重写，二轮 Android CLI 在首个包压力断言失败：`Stroke` 内部 FloatArray 转回 Double，不能直接等于 Double 常量 0.556。对照修正为 `0.556.toFloat().toDouble()` 的精确表示，新增 CLI 正例及坐标篡改反例；等待新提交验证，不重跑掩盖断言失败。
