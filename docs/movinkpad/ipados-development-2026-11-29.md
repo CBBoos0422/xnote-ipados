@@ -11,7 +11,7 @@
 - Android 产品源码：上游 `ec05b26aca8be69fa0864651a844507685d69361`；个人仓库起点 `483546298f2331270be37c2a305a59ab710d5525`。
 - 已验证基线：Android 2706、KMP 17、Swift 14 项；三个 iOS 探针和模拟器启动通过。历史证据见 `github-runner-2026-11-29.md`。
 - 保持最低 iPadOS 15.6、SwiftUI/UIKit/Metal、KMP 共享语义与 `.xnote`/`.xcanvas` 格式。
-- 现有应用仍是输入与只读 PDF 探针；完整编辑器、格式往返和真机验收不得标成已完成。
+- 当前开发分支在探针外接入文档库和保存基础；完整编辑器、完整格式往返和真机验收不得标成已完成。
 
 ## 阶段顺序
 
@@ -61,3 +61,12 @@
 - 修正新分支首次 push 和手动 full 的范围选择：没有可信 diff 时强制包含格式对照，避免基础设施路径分类导致漏测；加入实际事件入口测试。
 - 阶段 0 的 [46263957670](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46263957670) 四组合最终全部通过。iOS 26 英文浅色竖屏首次 bootstatus 超时，保留失败日志后仅重跑该任务一次并通过；其余三组合首次通过。四组各 3 张截图、MP4、xcresult 均已下载，截图已抽查。PR #1 按已验证 head `a657f5be` 合并为 `90af5390`，开发分支保留。
 - 正式核心 `3eb0df9c` 的 [46268293855](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46268293855) 已完成实际 iOS 八包重写，二轮 Android CLI 在首个包压力断言失败：`Stroke` 内部 FloatArray 转回 Double，不能直接等于 Double 常量 0.556。对照修正为 `0.556.toFloat().toDouble()` 的精确表示，新增 CLI 正例及坐标篡改反例；等待新提交验证，不重跑掩盖断言失败。
+- 文档会话初稿 `622abf61` 的 [46266577631](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46266577631) 中 Swift 25 项测试、KMP、双目标构建、八包 iOS 重写、实际进程 `_exit(23)` 后恢复均通过；该运行被新 PR 事件取消，不能计为完整合并检查。文档库 UI 后续接入，最新完整结果仍待确认。
+- 保存界面使用应用级共享会话，后台编码不可变快照、串行仓库写入；关闭先等待保存，旧 revision 完成不清除新编辑的脏状态。仅 UI 测试构建开启确定性存储样本按钮，普通 Debug/Release 不编译该注入入口。测试页暂为占位页面，不能把对象计数恢复当作笔迹渲染通过。
+- 创建进程在事务日志写入前退出时，未发布目录保留但不进入文档列表，防止一份未确认文档阻断整个库。已发布或有恢复意图的损坏记录仍明确报错，不静默丢弃。
+
+## macOS 本地复现保存分支
+
+先运行 `sh scripts/ipados/check-shared-core.sh` 生成当前源码的正式 KMP 三目标框架，再运行 `sh scripts/ipados/check.sh` 检查 Swift 包和模拟器应用。应用现在直接链接 `XNotesCore`，不能只生成旧探针框架。runner 传递模拟器及设备框架，并核对同一源码 SHA。
+
+UI 流程由 `bash scripts/ipados/check-ui.sh <已启动模拟器 UUID>` 执行，生成 `.xcresult`、六张关键截图和录像；保存测试的注入与真实 Pencil 输入分开记账。PDF 私有对象库的正式文档接入仍未完成。

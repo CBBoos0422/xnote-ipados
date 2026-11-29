@@ -105,6 +105,23 @@ final class DocumentRepositoryTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(id + "/pending.json").path))
     }
 
+    func testInterruptedCreationBeforeJournalDoesNotHideConfirmedDocuments() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try store(root)
+        let confirmed = try await repository.create(title: "Confirmed", manifest: manifest(0), identity: identity)
+        let abandonedID = UUID().uuidString.lowercased()
+        let versions = root.appendingPathComponent(abandonedID + "/versions")
+        try FileManager.default.createDirectory(at: versions, withIntermediateDirectories: true)
+        let partial = versions.appendingPathComponent(UUID().uuidString.lowercased() + ".xnote")
+        try Data("interrupted before validation and journal".utf8).write(to: partial)
+        let restarted = try store(root)
+        let records = try await restarted.list()
+        XCTAssertEqual(records, [confirmed.record])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial.path))
+        do { _ = try await restarted.open(abandonedID); XCTFail("unpublished creation opened") }
+        catch { XCTAssertEqual(error as? DocumentStoreError, .missingDocument) }
+    }
+
     func testCancelledSaveDoesNotPublishOrLeaveRecoveryIntent() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let repository = try store(root)

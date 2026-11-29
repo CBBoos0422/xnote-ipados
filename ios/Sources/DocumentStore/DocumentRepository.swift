@@ -47,6 +47,10 @@ public actor DocumentRepository {
     public func list() throws -> [DocumentRecord] {
         try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .filter { Self.validID($0.lastPathComponent) }
+            // 创建进程可能在写入事务意图前退出。保留未发布目录作恢复证据，
+            // 但它不是已确认文档，不能阻断整个文档库的枚举。
+            .filter { fileManager.fileExists(atPath: $0.appendingPathComponent("current.json").path)
+                || fileManager.fileExists(atPath: $0.appendingPathComponent("pending.json").path) }
             .map { try recover($0.lastPathComponent); return try record($0.lastPathComponent) }
             .sorted { $0.modified > $1.modified }
     }
