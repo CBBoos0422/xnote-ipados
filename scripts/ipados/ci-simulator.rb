@@ -32,8 +32,33 @@ rescue StandardError => error
   warn "Diagnostic failed: #{error.message}"
 end
 
+def sample_startup_services(udid, prefix: '')
+  process_log = "tmp/ci/#{prefix}simulator-processes.log"
+  diagnostic(['ps', '-axo', 'pid,ppid,stat,etime,command'], process_log)
+  rows = File.readlines(process_log).map { |line| line.strip.split(/\s+/, 5) }
+  host_services = {'hidd' => 'hidd', 'com.apple.AppleUserHIDDrivers' => 'AppleUserHIDDrivers',
+    'com.apple.CoreSimulator.CoreSimulatorService' => 'CoreSimulatorService'}
+  rows.each do |row|
+    next unless row.length == 5 && row[0].match?(/\A\d+\z/)
+    # 已观察到的三个主机服务路径均无空格；参数不能成为 executable basename 的一部分。
+    service = host_services[File.basename(row[4].split(/\s+/, 2).first)]
+    next unless service
+    diagnostic(['sudo', '-n', 'sample', row[0], '3', '-file', "tmp/ci/#{prefix}host-#{service}-sample.txt"], "tmp/ci/#{prefix}host-#{service}-sample.log", seconds: 10)
+  end
+  parent = rows.find { |row| row.length == 5 && row[4].include?('launchd_sim ') && row[4].include?(udid) }
+  if parent
+    rows.select { |row| row.length == 5 && row[1] == parent[0] }.each do |row|
+      # 已观察到的来宾服务不带参数，runtime 路径含有 “iOS 26.0” 空格。
+      # 不能沿用主机服务按空白截断路径的方式，否则会漏掉两个 UI 服务。
+      service = File.basename(row[4])
+      next unless ['SpringBoard', 'backboardd', 'CoreSimulatorBridge'].include?(service)
+      diagnostic(['sample', row[0], '3', '-file', "tmp/ci/#{prefix}#{service}-sample.txt"], "tmp/ci/#{prefix}#{service}-sample.log", seconds: 10)
+    end
+  end
+end
+
 def boot_diagnostics(udid)
-  diagnostic(['ps', '-axo', 'pid,ppid,stat,etime,command'], 'tmp/ci/simulator-processes.log')
+  sample_startup_services(udid)
   diagnostic(['xcrun', 'simctl', 'list', 'devices', '--json'], 'tmp/ci/simulator-timeout-state.json')
   diagnostic(['xcrun', 'simctl', 'io', udid, 'screenshot', 'tmp/ci/simulator-timeout.png'], 'tmp/ci/simulator-timeout-screenshot.log')
   diagnostic(['log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
@@ -43,21 +68,6 @@ def boot_diagnostics(udid)
   diagnostic(['ioreg', '-r', '-c', 'IOHIDSystem', '-l'], 'tmp/ci/simulator-host-hid.log')
   diagnostic(['xcrun', 'simctl', 'spawn', udid, 'log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
     'process == "SpringBoard" OR process == "backboardd"'], 'tmp/ci/simulator-guest.log')
-  # 主机日志不能替代模拟器内部日志；只采样本次设备的两个启动服务。
-  rows = File.readlines('tmp/ci/simulator-processes.log').map { |line| line.strip.split(/\s+/, 5) }
-  rows.each do |row|
-    next unless row.length == 5 && ['hidd', 'AppleUserHIDDrivers'].include?(File.basename(row[4]))
-    service = File.basename(row[4])
-    diagnostic(['sudo', '-n', 'sample', row[0], '3', '-file', "tmp/ci/host-#{service}-sample.txt"], "tmp/ci/host-#{service}-sample.log", seconds: 10)
-  end
-  parent = rows.find { |row| row.length == 5 && row[4].include?('launchd_sim ') && row[4].include?(udid) }
-  if parent
-    rows.select { |row| row.length == 5 && row[1] == parent[0] }.each do |row|
-      service = File.basename(row[4])
-      next unless ['SpringBoard', 'backboardd'].include?(service)
-      diagnostic(['sample', row[0], '3', '-file', "tmp/ci/#{service}-sample.txt"], "tmp/ci/#{service}-sample.log", seconds: 10)
-    end
-  end
 end
 
 def run_bounded!(*command, timeout:, device:, terminal: false)
@@ -149,3 +159,5 @@ run_bounded!('xcrun', 'simctl', 'bootstatus', udid, timeout: remaining.call, dev
 device['state'] = 'Booted'
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 puts "Booted #{device['name']} / #{runtime['version']}: #{udid}"
+# 启动成功也保留同一组只读采样，供与失败栈比较；不重启或杀死系统服务。
+sample_startup_services(udid, prefix: 'ready-') if ENV['GITHUB_ACTIONS'] == 'true'
