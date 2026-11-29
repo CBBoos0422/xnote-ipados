@@ -80,6 +80,30 @@ class SharedManifestCompatibilityTest {
         assertEquals(persistedAndroidConfig(Tool.HIGHLIGHTER), (decoded.pages[0].items.single() as Stroke).config)
     }
 
+    @Test fun sharedPdfStorageModesMatchFrozenAndroidIdentityAndPageReaders() {
+        val source = entries(File(root, "compatibility-tests/fixtures/portable-pdf.xnote").readBytes()).getValue("assets/source.pdf")
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(source).joinToString("") { "%02x".format(it) }
+        val referenced = shared.createPDF("8a5894d4-5696-40ab-bbf7-b0dd458b4265", digest, doubleArrayOf(200.0, 300.0), 300.0)
+        val externalIdentity = BundleIdentity.read(ByteArrayInputStream(referenced.identityJSON()!!.encodeToByteArray()))
+        assertTrue(externalIdentity.externalPdf)
+        assertEquals(digest, externalIdentity.pdfResource)
+        val portable = referenced.withPDFStorage(digest, false)
+        val archive = mapOf("manifest.json" to portable.manifestJSON().encodeToByteArray(),
+            BundleIdentity.ENTRY to portable.identityJSON()!!.encodeToByteArray(), "assets/source.pdf" to source)
+        val decoded = read(zip(archive))
+        assertEquals(referenced.documentId, decoded.identity.documentId)
+        assertFalse(decoded.identity.externalPdf)
+        assertEquals(0, decoded.pages.single().pdfPage)
+        assertEquals(200.0 * 300.0 / 72.0, decoded.pages.single().width, 1e-9)
+        assertEquals(1250.0, decoded.pages.single().height, 1e-9)
+        assertArrayEquals(source, decoded.pdfFile!!.readBytes())
+        val roundTrip = entries(write(decoded))
+        val reopened = shared.open(roundTrip.getValue("manifest.json").decodeToString(), roundTrip.getValue(BundleIdentity.ENTRY).decodeToString())
+        assertEquals(digest, reopened.pdfResourceId)
+        assertEquals(referenced.documentId, reopened.withPDFStorage(digest, true).documentId)
+        assertArrayEquals(source, roundTrip.getValue("assets/source.pdf"))
+    }
+
     @Test fun runnerOracleChecksAndroidPackedPressureRepresentation() {
         val fixture = File(root, "compatibility-tests/fixtures/blank.xnote")
         val archive = entries(fixture.readBytes())
