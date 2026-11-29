@@ -13,6 +13,7 @@ struct PagedCanvas: UIViewRepresentable {
     @ObservedObject var editor: EditingDocument
     func makeUIView(context: Context) -> PagedCanvasView { PagedCanvasView() }
     func updateUIView(_ view: PagedCanvasView, context: Context) {
+        view.bind(editor)
         do { try view.show(editor.canvasSnapshot()) } catch { view.showFailure() }
     }
 }
@@ -34,6 +35,15 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private var lastSnapshot: DocumentCanvasSnapshot?
     private var serial = 0
     private let builder = CanvasFrameBuilder()
+    private let capture = PencilCaptureView()
+    private let input = InkInputController()
+    private var inputEpoch = -1
+    private var wet: InkMesh?
+    private var erased = Set<String>()
+    #if XNOTES_UI_TESTING
+    private var replaySerial = 0
+    private var cancelSerial = 0
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -45,6 +55,13 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         metal.colorPixelFormat = .bgra8Unorm; metal.depthStencilPixelFormat = .depth32Float_stencil8
         metal.clearColor = MTLClearColorMake(0.88, 0.88, 0.88, 1)
         metal.delegate = self; addSubview(metal)
+        capture.backgroundColor = .clear; capture.isOpaque = false; addSubview(capture)
+        capture.receive = { [weak self] event in self?.receive(event) }
+        input.display = { [weak self] mesh, erased in
+            self?.wet = mesh; self?.erased = erased; self?.metal.setNeedsDisplay()
+        }
+        input.failed = { [weak self] in self?.showFailure() }
+        NotificationCenter.default.addObserver(self, selector: #selector(deactivate), name: UIApplication.willResignActiveNotification, object: nil)
         failure.text = NSLocalizedString("document.renderFailed", comment: "")
         failure.textColor = .black; failure.backgroundColor = .white
         failure.numberOfLines = 0; failure.isHidden = true; addSubview(failure)
@@ -71,8 +88,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override func layoutSubviews() {
-        super.layoutSubviews(); metal.frame = bounds
+        super.layoutSubviews(); metal.frame = bounds; capture.frame = bounds
         if lastViewSize != bounds.size || viewport == nil {
+            capture.invalidate(); input.invalidate()
             lastViewSize = bounds.size
             if bounds.width > 0, bounds.height > 0 { viewport = try? CanvasViewport(page: pageSize, view: bounds.size) }
         }
@@ -80,6 +98,28 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         warning.frame = CGRect(x: Space.s16, y: max(0, bounds.height - minTouchTarget - Space.s16), width: max(0, bounds.width - 2 * Space.s16), height: minTouchTarget)
         metal.setNeedsDisplay()
     }
+    func bind(_ editor: EditingDocument) {
+        if input.editor !== editor || inputEpoch != editor.inputEpoch {
+            capture.invalidate(); input.invalidate()
+            input.editor = editor; inputEpoch = editor.inputEpoch
+        }
+        #if XNOTES_UI_TESTING
+        if editor.testInkReplay != replaySerial {
+            replaySerial = editor.testInkReplay
+            replayInput()
+        }
+        if editor.testInkCancel != cancelSerial {
+            cancelSerial = editor.testInkCancel
+            replayInput(cancelled: true)
+        }
+        #endif
+    }
+    private func receive(_ event: PencilCaptureView.Event) {
+        guard let viewport, let frameData else { return }
+        if case .began = event, frameData.revision != input.editor?.revision { return }
+        input.receive(event, viewport: viewport, frame: frameData)
+    }
+    @objc private func deactivate() { capture.invalidate(); input.invalidate() }
     func show(_ snapshot: DocumentCanvasSnapshot) throws {
         guard requested?.0 != snapshot.revision || requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID else { return }
         let newPage = requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID
@@ -87,7 +127,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         serial += 1; let ticket = serial
         pageSize = CGSize(width: snapshot.page.width, height: snapshot.page.height)
         if newPage { viewport = nil; setNeedsLayout() }
-        accessibilityValue = "loading"; frameData = nil
+        accessibilityValue = "loading"
+        if newPage { frameData = nil }
         loading?.cancel()
         loading = Task {
             do {
@@ -117,7 +158,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 let height = min(Int(view.drawableSize.height) - y, Int(ceil(visible.maxY * pixelScale)) - y)
                 encoder.setScissorRect(MTLScissorRect(x: x, y: y, width: width, height: height))
                 let paper = try InkMesh.paper(width: Float(pageSize.width), height: Float(pageSize.height), dark: false)
-                try renderer.encode(meshes: [paper] + frameData.strokes.map(\.mesh), transform: transform, into: encoder)
+                var meshes = [paper] + frameData.strokes.filter { !erased.contains($0.token) }.map(\.mesh)
+                if let wet { meshes.append(wet) }
+                try renderer.encode(meshes: meshes, transform: transform, into: encoder)
             }
             encoder.endEncoding()
             let ticket = serial
@@ -141,17 +184,33 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { loading?.cancel(); requested = nil }
+        if window == nil { deactivate(); loading?.cancel(); requested = nil }
         else if frameData == nil, let lastSnapshot { try? show(lastSnapshot) }
     }
     @objc private func panPage(_ gesture: UIPanGestureRecognizer) {
-        guard gesture.state == .changed else { return }
+        guard gesture.state == .changed, !input.isActive else { return }
         do { try viewport?.pan(by: gesture.translation(in: self)); gesture.setTranslation(.zero, in: self); metal.setNeedsDisplay() }
         catch { showFailure() }
     }
     @objc private func zoomPage(_ gesture: UIPinchGestureRecognizer) {
-        guard gesture.state == .changed else { return }
+        guard gesture.state == .changed, !input.isActive else { return }
         do { try viewport?.zoom(by: gesture.scale, at: gesture.location(in: self)); gesture.scale = 1; metal.setNeedsDisplay() }
         catch { showFailure() }
     }
+    #if XNOTES_UI_TESTING
+    /// 只在测试构建出现，经过正式输入处理器；仍不等同于真实 Pencil 硬件事件。
+    private func replayInput(cancelled: Bool = false) {
+        guard ProcessInfo.processInfo.arguments.contains("--ink-ui-testing"), let viewport else { return }
+        let id = UUID()
+        func sample(_ x: Double, _ y: Double, _ t: Double) -> PencilCaptureView.Sample {
+            PencilCaptureView.Sample(timestamp: t, location: viewport.viewPoint(CGPoint(x: x, y: y)), force: 0.7,
+                maximumForce: 1, altitude: .pi / 2, azimuth: 0, roll: nil, estimationIndex: nil, estimated: [], awaitingUpdate: [])
+        }
+        receive(.began(id, sample(300, 400, 1)))
+        receive(.moved(id, actual: [sample(500, 600, 1.01), sample(700, 400, 1.02)],
+                       predicted: [sample(2000, 3000, 1.03)]))
+        if cancelled { receive(.cancelled(id)) }
+        else { receive(.ended(id, [sample(900, 600, 1.03)])) }
+    }
+    #endif
 }

@@ -43,3 +43,6 @@
 "document.undo" = "撤销";
 "document.redo" = "重做";
 "document.canvasHint" = "双指缩放，拖动页面。";
+"tool.pen" = "笔";
+"tool.highlighter" = "荧光笔";
+"tool.eraser" = "整笔橡皮";

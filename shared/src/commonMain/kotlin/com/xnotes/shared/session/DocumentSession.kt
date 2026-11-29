@@ -80,6 +80,26 @@ class DocumentSession @Throws(SessionException::class) constructor(
         true
     }
 
+    /** 橡皮的一次手势提交一个命令；预览和取消留在平台层，不提前破坏文档。 */
+    @Throws(SessionException::class)
+    fun eraseMany(tokens: List<String>): Int = sessionBoundary {
+        ensureOpen()
+        val selected = tokens.toSet()
+        var document = state.document
+        val remaining = state.tokens.mapIndexed { page, members ->
+            for (item in members.indices.reversed()) {
+                if (members[item] in selected) document = document.removeItem(page, item)
+            }
+            members.filterNot { it in selected }
+        }
+        val removed = state.tokens.sumOf { it.size } - remaining.sumOf { it.size }
+        if (removed > 0) {
+            commit(State(document, remaining))
+            correctable.removeAll(selected)
+        }
+        removed
+    }
+
     @Throws(SessionException::class)
     fun undo(): Boolean = sessionBoundary {
         ensureOpen()

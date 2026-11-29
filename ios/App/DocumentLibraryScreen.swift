@@ -87,6 +87,23 @@ private struct DocumentSessionScreen: View {
                 Button("document.save") { Task { do { try await editor.save() } catch { failure = true } } }
                     .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("document.save")
             }
+            HStack(spacing: Space.s8) {
+                ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
+                    Button(LocalizedStringKey("tool.\(tool.rawValue)")) { editor.tool = tool }
+                        .buttonStyle(ProbeButtonStyle(selected: editor.tool == tool))
+                        .accessibilityIdentifier("tool.\(tool.rawValue)")
+                }
+                Spacer()
+                #if XNOTES_UI_TESTING
+                if ProcessInfo.processInfo.arguments.contains("--ink-ui-testing") {
+                    Button("test.replay") { editor.testInkReplay += 1 }
+                        .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("test.inkReplay")
+                    Button("Cancel replay") { editor.testInkCancel += 1 }
+                        .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("test.inkCancel")
+                    Text(editor.testInkEvidence()).accessibilityIdentifier("test.inkEvidence")
+                }
+                #endif
+            }
             PagedCanvas(editor: editor).frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
                 Button("document.previousPage") { perform { try editor.navigate(by: -1) } }
