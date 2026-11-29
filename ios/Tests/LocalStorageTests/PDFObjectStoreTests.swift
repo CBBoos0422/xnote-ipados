@@ -2,6 +2,42 @@ import XCTest
 @testable import LocalStorage
 
 final class PDFObjectStoreTests: XCTestCase, @unchecked Sendable {
+    func testFormalDocumentReferenceSurvivesClosingAndStoreRestart() async throws {
+        let (root, source, directory) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try PDFObjectStore(directory: directory, grace: 0)
+        let id = try await store.admit(source: source)
+        let documentID = UUID().uuidString.lowercased()
+        let first = try await DocumentPDFLease.open(documentID: documentID, resourceID: id, store: store)
+        let second = try await DocumentPDFLease.open(documentID: documentID, resourceID: id, store: store)
+        try await first.close(); try await second.close()
+        let removed = try await store.collect(now: Date.distantFuture)
+        XCTAssertEqual(removed, 0)
+        let reopened = try PDFObjectStore(directory: directory, grace: 0)
+        let references = await reopened.references(owner: "document:\(documentID)")
+        XCTAssertEqual(references, [id])
+        XCTAssertEqual(try Data(contentsOf: first.url), try Data(contentsOf: source))
+    }
+
+    func testFormalDocumentCannotSwitchPDFIdentityOrAcceptMissingOriginal() async throws {
+        let (root, source, directory) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try PDFObjectStore(directory: directory)
+        let id = try await store.admit(source: source)
+        let documentID = UUID().uuidString.lowercased()
+        let lease = try await DocumentPDFLease.open(documentID: documentID, resourceID: id, store: store)
+        let alternate = root.appendingPathComponent("alternate.pdf")
+        try Data("different source".utf8).write(to: alternate)
+        let other = try await store.admit(source: alternate)
+        do { _ = try await DocumentPDFLease.open(documentID: documentID, resourceID: other, store: store); XCTFail("replaced original") }
+        catch { XCTAssertEqual(error as? PDFStoreError, .resourceConflict) }
+        try await lease.close()
+        try FileManager.default.removeItem(at: lease.url)
+        do { _ = try await DocumentPDFLease.open(documentID: documentID, resourceID: id, store: store); XCTFail("opened missing original") }
+        catch { XCTAssertEqual(error as? PDFStoreError, .missingObject) }
+        let references = await store.references(owner: "document:\(documentID)")
+        XCTAssertEqual(references, [id])
+    }
     private func fixture() throws -> (URL, URL, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
