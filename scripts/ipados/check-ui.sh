@@ -26,3 +26,17 @@ if [ -d "tmp/ci/ui/$case_name.xcresult" ]; then
 fi
 test "$test_status" -eq 0
 test -s "tmp/ci/ui/$case_name.mp4"
+node - "$case_name" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const directory = path.join('tmp/ci/ui', `${process.argv[2]}-attachments`);
+const tests = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
+const attachments = tests.flatMap(test => test.attachments);
+for (const name of ['01-input_', '02-pdf-empty_', '03-relaunch_']) {
+  const attachment = attachments.find(item => item.suggestedHumanReadableName.startsWith(name));
+  if (!attachment || attachment.isAssociatedWithFailure || fs.statSync(path.join(directory, attachment.exportedFileName)).size < 8) {
+    throw new Error(`Missing successful UI screenshot: ${name}`);
+  }
+}
+console.log('PASS: navigation, PDF and relaunch screenshots were exported');
+NODE

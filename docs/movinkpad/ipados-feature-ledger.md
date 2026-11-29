@@ -8,6 +8,8 @@
 
 下表给出产品行为的验收分组；组内每项的独立入口以 JSON 和对应源码为准。状态未实现；首次实现时补充对应测试和运行链接，不删除未实现项。
 
+索引生成器只更新源码定位和文档分类，保留实现 PR 填写的验收证据。状态使用 `pending`、`in_progress`、`automated_passed`、`verified`、`excluded`；`automated_passed` 不代表真机通过，`excluded` 必须写明计划中的平台差异或排除依据。
+
 | ID | 功能/入口 | Android 来源 | 文档 | 阶段/必需证据 |
 | --- | --- | --- | --- | --- |
 | doc.note | 分页创建、打开、增删/移动页 | core/model/Document.kt、ui/Editor.kt | NOTE | 2/3，保存重开、页面身份 |
