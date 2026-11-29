@@ -54,6 +54,7 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
             let layer = try page.layer(index: layerIndex)
             guard layer.visible else { continue }
             for i in 0..<page.itemCount {
+                try Task.checkCancellation()
                 let item = try page.item(index: i)
                 guard item.layerId == layer.id else { continue }
                 guard item.kind == "stroke",

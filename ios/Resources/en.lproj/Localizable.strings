@@ -42,3 +42,4 @@
 "document.addPage" = "Add page";
 "document.undo" = "Undo";
 "document.redo" = "Redo";
+"document.canvasHint" = "Pinch to zoom. Drag to move the page.";

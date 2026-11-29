@@ -114,6 +114,7 @@ struct ProbeButtonStyle: ButtonStyle {
         configuration.label.font(.system(size: TextSize.body))
             .frame(minWidth: minTouchTarget, minHeight: minTouchTarget)
             .padding(.horizontal, Space.s8)
+            .contentShape(Rectangle())
             .foregroundColor(enabled ? ((scheme == .dark) != (selected || configuration.isPressed) ? .white : .black) : .gray)
             .background(selected || configuration.isPressed ? (scheme == .dark ? Color.white : Color.black) : Color.clear)
     }
