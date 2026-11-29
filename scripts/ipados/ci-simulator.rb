@@ -40,10 +40,16 @@ def boot_diagnostics(udid)
     'subsystem CONTAINS "CoreSimulator" OR process == "SpringBoard" OR process == "simctl"'], 'tmp/ci/simulator-system.log')
   diagnostic(['df', '-h'], 'tmp/ci/simulator-disk.log')
   diagnostic(['vm_stat'], 'tmp/ci/simulator-memory.log')
+  diagnostic(['ioreg', '-r', '-c', 'IOHIDSystem', '-l'], 'tmp/ci/simulator-host-hid.log')
   diagnostic(['xcrun', 'simctl', 'spawn', udid, 'log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
     'process == "SpringBoard" OR process == "backboardd"'], 'tmp/ci/simulator-guest.log')
   # 主机日志不能替代模拟器内部日志；只采样本次设备的两个启动服务。
   rows = File.readlines('tmp/ci/simulator-processes.log').map { |line| line.strip.split(/\s+/, 5) }
+  rows.each do |row|
+    next unless row.length == 5 && ['hidd', 'AppleUserHIDDrivers'].include?(File.basename(row[4]))
+    service = File.basename(row[4])
+    diagnostic(['sudo', '-n', 'sample', row[0], '3', '-file', "tmp/ci/host-#{service}-sample.txt"], "tmp/ci/host-#{service}-sample.log", seconds: 10)
+  end
   parent = rows.find { |row| row.length == 5 && row[4].include?('launchd_sim ') && row[4].include?(udid) }
   if parent
     rows.select { |row| row.length == 5 && row[1] == parent[0] }.each do |row|
@@ -121,6 +127,14 @@ if ENV['GITHUB_ACTIONS'] == 'true'
 end
 udid = device.fetch('udid')
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
+File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |file| file.puts "udid=#{udid}" } if ENV['GITHUB_OUTPUT']
+# 失败栈停在 backboardd 打开 HID 服务。显式连接本次 Xcode 的 Simulator 前端，
+# 检验纯 headless 启动这一变量；仍由 bootstatus 和真实 UI 测试判断是否就绪。
+if ENV['GITHUB_ACTIONS'] == 'true'
+  simulator = File.join(ENV.fetch('DEVELOPER_DIR'), 'Applications/Simulator.app')
+  run_bounded!('open', '-g', '-a', simulator, '--args', '-CurrentDeviceUDID', udid,
+    timeout: 30, device: udid)
+end
 # iOS 26 冷启动中，bootstatus 客户端本身曾耗时 32–50 秒才开始监视。
 # 给环境初始化一个有界的 300 秒预算；成功仍必须由 bootstatus 与后续真实 UI 操作确认。
 # 这是 runner 启动预算，不是应用性能或真机验收阈值。
@@ -129,4 +143,3 @@ run_bounded!('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout: 300, device: 
 device['state'] = 'Booted'
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 puts "Booted #{device['name']} / #{runtime['version']}: #{udid}"
-File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |file| file.puts "udid=#{udid}" } if ENV['GITHUB_OUTPUT']

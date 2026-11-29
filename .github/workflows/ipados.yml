@@ -203,7 +203,7 @@ jobs:
             tmp/ci/
             tmp/ipados-portability.json
       - name: Shut down test simulator
-        if: ${{ always() && steps.simulator.outcome == 'success' }}
+        if: ${{ always() && steps.simulator.outputs.udid != '' }}
         run: xcrun simctl shutdown '${{ steps.simulator.outputs.udid }}'
 
   kmp:
