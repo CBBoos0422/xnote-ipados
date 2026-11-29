@@ -20,7 +20,7 @@
 | 0 | 功能台账、固定黄金包、XCUITest、录像、分层 CI、合并门槛 | runner 验收通过，PR #1 已合并 |
 | 1 | 正式共享模块、分页/PDF/画布包保留、独立 Android 对照及两轮往返 | 黄金集与四组 runner 验收通过，PR #2 已合并；大文档另测 |
 | 2 | DocumentSession/DocumentRepository、不可变 revision、原子保存与恢复 | PR #3 开发验证中 |
-| 3 | 分页手写、Metal、基础工具、撤销重做、保存重开 | PR #4 验证算法/输入/Metal 基础，尚未接入编辑器 |
+| 3 | 分页手写、Metal、基础工具、撤销重做、保存重开 | PR #4 已接入分页画布与 Pencil，完整闭环验证中 |
 | 4 | PDF 阅读批注、便携包、去重与重新关联 | 待实现 |
 | 5 | 无限画布、完整图层与缩略图 | 待实现 |
 | 6 | 特殊工具、混排、文本公式、基线所有导出 | 待实现 |
@@ -94,3 +94,11 @@ PR #2 的 ceda5067 在 [全量 46270638819](https://github.com/CBBoos0422/xnote-
 随后 PDF 资源保护提交 `3f07c0f6` 的 [46280795227](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46280795227) 首次及一次环境任务重跑均通过 28 项 Swift 和双目标编译，却在 bootstatus 300 秒等待 BackBoard 超时，UI 未执行。首轮 backboardd 采样停在 `IOHIDEventSystemClientCreateWithType` / `io_hideventsystem_open`；进程存在和 simctl 的 Booted 状态不足以证明可交互。保留两次失败，不继续盲目重跑。
 
 下一轮显式连接当前 Xcode 的 Simulator 前端，再运行相同 bootstatus 和完整 UI 检查，以检验 headless 启动变量；增加主机 HID 服务只读采样，提前导出本次设备 UUID 以便失败后定向关闭。不更换工具链、不放宽 300 秒预算、不跳过就绪断言；该变更是否有效尚待 runner 证据。
+
+阶段 2 最新 `4ce600d4` 的 [46284252846](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46284252846) 完整通过：28 项 Swift、KMP、双目标构建、三个探针、格式两轮往返、进程退出恢复及全部 3 项 UI（81.903 秒）。阶段四组合 [46286197950](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46286197950) 已启动，验收完成前不合并。相同 Simulator 前端设置下，阶段 3 的 `a0a319cf` [46284384376](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46284384376) 虽通过 33 项 Swift、KMP 和双目标编译，仍在 BackBoard 的 HID 打开处阻塞；所以前端启动并未证实修复间歇故障。
+
+### 分页手写接线
+
+PR #4 接入普通笔、荧光笔、整笔橡皮、页导航、缩放平移和撤销重做。UIKit 原始/合并/预测/取消/估计修正经同一输入控制器进入核心；WetRibbon 由后台 actor 独占，待处理批次合并排队。预测只参与预览；正常抬笔提交正式样本，整笔擦除在抬笔时作为一个命令提交，取消不改文档。当前只有黑色笔迹和固定基础宽度；完整工具设置及其他笔刷属于后续工具阶段。
+
+新增实际输入路径的测试构建回放与文档结构断言，覆盖预测点不落盘、取消、擦除/撤销、迟到修正不增撤销、保存后终止重开。测试入口不会编译进普通 Debug/Release，且不等同于真实 Pencil 输入。独立 Metal 测试已在 macOS runner 执行，iPad GPU、实时多图层合成、Pencil 延迟和大文档内存仍待验收。当前 `f1b3405a` [46285802821](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46285802821) 正在验证，不能提前称为首个手写里程碑通过。

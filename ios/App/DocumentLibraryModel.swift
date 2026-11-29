@@ -167,14 +167,15 @@ final class EditingDocument: ObservableObject {
     @Published var testInkCancel = 0
     func testInkEvidence() -> String {
         guard let page = try? session.snapshot.document.page(index: pageIndex) else { return "error" }
-        var samples = 0, predictionPoints = 0
+        var samples = 0, predictionPoints = 0, correctedPoints = 0
         for index in 0..<page.itemCount {
             guard let item = try? page.item(index: index), let json = item.propertyJSON(name: "samples"),
                   let points = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[NSNumber]] else { continue }
             samples += points.count
             predictionPoints += points.filter { $0.count >= 2 && $0[0].doubleValue == 2000 && $0[1].doubleValue == 3000 }.count
+            correctedPoints += points.filter { $0.count >= 3 && $0[0].doubleValue == 320 && $0[2].doubleValue == 1 }.count
         }
-        return "\(page.itemCount):\(samples):\(predictionPoints)"
+        return "\(page.itemCount):\(samples):\(predictionPoints):\(correctedPoints)"
     }
     func replayStorageSample() throws {
         let points = KotlinDoubleArray(size: 8)

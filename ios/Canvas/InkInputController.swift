@@ -65,6 +65,7 @@ final class InkInputController {
         var lastTime = -Double.infinity
         var estimates: [Int: (index: Int32, timestamp: TimeInterval)] = [:]
         var erased = Set<String>()
+        var eraserPosition: SIMD2<Float>?
         var token: String?
         init(id: UUID, viewport: CanvasViewport, page: Int32, layer: String, tool: DrawingTool, origin: TimeInterval) {
             self.id = id; self.viewport = viewport; self.page = page; self.layer = layer; self.tool = tool; self.origin = origin
@@ -141,9 +142,13 @@ final class InkInputController {
             // 整笔橡皮：只预览命中集合，抬笔时一次提交。锁定笔画不参与命中。
             for sample in samples {
                 let p = stroke.viewport.pagePoint(sample.location)
-                for item in frame.strokes where !item.locked && item.hits(SIMD2(Float(p.x), Float(p.y)), radius: Float(12 / stroke.viewport.scale)) {
+                let point = SIMD2<Float>(Float(p.x), Float(p.y))
+                let previous = stroke.eraserPosition ?? point
+                for item in frame.strokes where !item.locked && InkHitTest.swept(ribbon: item.ribbon, from: previous,
+                    to: point, radius: Float(12 / stroke.viewport.scale)) {
                     stroke.erased.insert(item.token)
                 }
+                stroke.eraserPosition = point
             }
             display?(nil, stroke.erased)
             return

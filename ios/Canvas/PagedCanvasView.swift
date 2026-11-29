@@ -203,15 +203,19 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private func replayInput(cancelled: Bool = false) {
         guard ProcessInfo.processInfo.arguments.contains("--ink-ui-testing"), let viewport else { return }
         let id = UUID()
-        func sample(_ x: Double, _ y: Double, _ t: Double) -> PencilCaptureView.Sample {
-            PencilCaptureView.Sample(timestamp: t, location: viewport.viewPoint(CGPoint(x: x, y: y)), force: 0.7,
-                maximumForce: 1, altitude: .pi / 2, azimuth: 0, roll: nil, estimationIndex: nil, estimated: [], awaitingUpdate: [])
+        func sample(_ x: Double, _ y: Double, _ t: Double, estimate: Int? = nil, pending: Bool = false, pressure: CGFloat = 0.7) -> PencilCaptureView.Sample {
+            PencilCaptureView.Sample(timestamp: t, location: viewport.viewPoint(CGPoint(x: x, y: y)), force: pressure,
+                maximumForce: 1, altitude: .pi / 2, azimuth: 0, roll: nil, estimationIndex: estimate,
+                estimated: pending ? [.force, .location] : [], awaitingUpdate: pending ? [.force, .location] : [])
         }
-        receive(.began(id, sample(300, 400, 1)))
+        receive(.began(id, sample(300, 400, 1, estimate: 42, pending: true)))
         receive(.moved(id, actual: [sample(500, 600, 1.01), sample(700, 400, 1.02)],
                        predicted: [sample(2000, 3000, 1.03)]))
         if cancelled { receive(.cancelled(id)) }
-        else { receive(.ended(id, [sample(900, 600, 1.03)])) }
+        else {
+            receive(.ended(id, [sample(900, 600, 1.03)]))
+            receive(.corrected(id, [sample(320, 400, 1, estimate: 42, pressure: 1)]))
+        }
     }
     #endif
 }

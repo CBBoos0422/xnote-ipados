@@ -9,24 +9,6 @@ struct CanvasStroke: Sendable {
     let ribbon: [Float]
     let mesh: InkMesh
 
-    func hits(_ point: SIMD2<Float>, radius: Float) -> Bool {
-        let count = ribbon.count / 3
-        for i in 0..<count {
-            let current = SIMD2(ribbon[i * 3], ribbon[i * 3 + 1])
-            if simd_distance(point, current) <= radius + ribbon[i * 3 + 2] { return true }
-            if i > 0 {
-                let previous = SIMD2(ribbon[(i - 1) * 3], ribbon[(i - 1) * 3 + 1])
-                let delta = current - previous
-                let lengthSquared = simd_length_squared(delta)
-                if lengthSquared > 0 {
-                    let t = max(0, min(1, simd_dot(point - previous, delta) / lengthSquared))
-                    let width = ribbon[(i - 1) * 3 + 2] * (1 - t) + ribbon[i * 3 + 2] * t
-                    if simd_distance(point, previous + delta * t) <= radius + width { return true }
-                }
-            }
-        }
-        return false
-    }
 }
 
 struct CanvasFrame: Sendable {
