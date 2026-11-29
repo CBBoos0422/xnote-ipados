@@ -20,7 +20,7 @@ test('ready iPad PR does not require Android product regression',()=>{
 });
 test('format inputs require the frozen Android oracle',()=>{
   for (const path of ['shared/model.kt','app/src/model.kt','compatibility-tests/fixtures/a.xnote','gradle.properties',
-    'ios/Sources/NoteArchive/NoteArchive.swift','ios/Sources/DocumentStore/DocumentRepository.swift',
+    'ios/Sources/NoteArchive/NoteArchive.swift','ios/Sources/DocumentStore/DocumentRepository.swift','ios/Sources/LocalStorage/DocumentPDFLease.swift',
     'scripts/ipados/check-format-roundtrip.sh','.github/workflows/ipados.yml','scripts/ci/select-checks.mjs']) {
     const checks=selectChecks([path]); assert.ok(checks.android && checks.kmp && checks.ios,path);
   }

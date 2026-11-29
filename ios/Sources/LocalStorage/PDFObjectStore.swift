@@ -3,7 +3,7 @@ import CryptoKit
 import Darwin
 
 public enum PDFStoreError: Error, Equatable {
-    case invalidIdentifier, missingObject, hashMismatch, corruptIndex, invalidOwner
+    case invalidIdentifier, missingObject, hashMismatch, corruptIndex, invalidOwner, resourceConflict
 }
 
 /// App-wide store. The application owns a single instance per private directory.
@@ -109,6 +109,14 @@ public actor PDFObjectStore {
     }
 
     public func references(owner: String) -> Set<String> { index.references[owner] ?? [] }
+
+    /// 检查旧引用、持久保护和取得读取租约在同一个 actor 调用内完成，不允许并发打开互相换底稿。
+    public func acquireReference(owner: String, id: String) throws -> Lease {
+        let previous = index.references[owner] ?? []
+        guard previous.isEmpty || previous == [id] else { throw PDFStoreError.resourceConflict }
+        try pin(owner: owner, ids: [id])
+        return try acquire(id)
+    }
 
     public func acquire(_ id: String) throws -> Lease {
         let url = try verifiedURL(id)

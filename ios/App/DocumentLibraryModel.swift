@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import NoteArchive
 import DocumentStore
+import LocalStorage
 import XNotesCore
 
 /// 仅包装 KMP 不可变快照；可变 DocumentSession 始终留在主线程。
@@ -50,8 +51,10 @@ final class EditingDocument: ObservableObject {
     private var autosave: Task<Void, Never>?
     private var saving: Task<Void, Error>?
     private var closed = false
+    private let pdf: DocumentPDFLease?
 
-    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository) throws {
+    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository, pdf: DocumentPDFLease? = nil) throws {
+        self.pdf = pdf
         self.opened = opened; self.repository = repository
         id = opened.record.id; title = opened.record.title
         session = try DocumentSession(document: note, sessionId: opened.sessionID, initiallySaved: true, historyLimit: 100)
@@ -90,6 +93,8 @@ final class EditingDocument: ObservableObject {
         autosave?.cancel(); session.close(); closed = true
         await repository.release(opened.leaseID)
         await repository.close(sessionID: opened.sessionID)
+        // 释放失败只延长资源保护，不能把已成功保存/关闭的文档伪装成保存失败。
+        if let pdf { try? await pdf.close() }
     }
     private func refresh() throws {
         pageCount = session.snapshot.document.pageCount
@@ -175,7 +180,18 @@ final class DocumentLibraryModel: ObservableObject {
                 owners[id, default: []].insert(owner)
                 return existing
             }
-            let editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository)
+            let pdf: DocumentPDFLease?
+            if loaded.value.externalPDF, let resourceID = loaded.value.pdfResourceId {
+                pdf = try await DocumentPDFLease.open(documentID: id, resourceID: resourceID, store: AppServices.shared.pdfStore())
+            } else { pdf = nil }
+            // 资源检查也会挂起；仍以同一文档只能有一个编辑会话为准。
+            if let existing = editors[id] {
+                if let pdf { try? await pdf.close() }
+                await repository.release(opened.leaseID)
+                owners[id, default: []].insert(owner)
+                return existing
+            }
+            let editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository, pdf: pdf)
             editors[id] = editor; owners[id] = [owner]
             return editor
         } catch { await repository.release(opened.leaseID); throw error }
