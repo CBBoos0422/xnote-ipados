@@ -74,6 +74,7 @@ final class InkInputController {
     weak var editor: EditingDocument?
     var display: ((InkMesh?, Set<String>) -> Void)?
     var failed: (() -> Void)?
+    var retire: ((UUID) -> Void)?
     private let bridge = AppleInkBuffer()
     private let builder = LiveInkBuilder()
     private var active: Stroke?
@@ -191,6 +192,7 @@ final class InkInputController {
         }
     }
     func cancelActive() {
+        if let active { retire?(active.id) }
         active?.capture.cancel(); active = nil; pending = nil; display?(nil, [])
     }
     func invalidate() {
@@ -198,6 +200,7 @@ final class InkInputController {
         for id in Array(completed.keys) { discardCompleted(id) }
     }
     private func discardCompleted(_ id: UUID) {
+        retire?(id)
         if let token = completed.removeValue(forKey: id)?.token { editor?.finishCorrections(token: token) }
         completedOrder.removeAll { $0 == id }
     }

@@ -61,6 +61,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             self?.wet = mesh; self?.erased = erased; self?.metal.setNeedsDisplay()
         }
         input.failed = { [weak self] in self?.showFailure() }
+        input.retire = { [weak self] id in self?.capture.forgetEstimates(for: id) }
         NotificationCenter.default.addObserver(self, selector: #selector(deactivate), name: UIApplication.willResignActiveNotification, object: nil)
         failure.text = NSLocalizedString("document.renderFailed", comment: "")
         failure.textColor = .black; failure.backgroundColor = .white

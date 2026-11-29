@@ -27,6 +27,8 @@ final class PencilCaptureView: UIView {
     private var active: Set<ObjectIdentifier> = []
     private var estimates: [Int: UUID] = [:]
 
+    func forgetEstimates(for id: UUID) { estimates = estimates.filter { $0.value != id } }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
