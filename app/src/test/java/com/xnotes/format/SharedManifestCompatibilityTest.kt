@@ -80,6 +80,27 @@ class SharedManifestCompatibilityTest {
         assertEquals(persistedAndroidConfig(Tool.HIGHLIGHTER), (decoded.pages[0].items.single() as Stroke).config)
     }
 
+    @Test fun runnerOracleChecksAndroidPackedPressureRepresentation() {
+        val fixture = File(root, "compatibility-tests/fixtures/blank.xnote")
+        val archive = entries(fixture.readBytes())
+        val note = shared.open(archive.getValue("manifest.json").decodeToString(), archive[BundleIdentity.ENTRY]?.decodeToString())
+        val ink = shared.strokeJSON(SampleBatch(doubleArrayOf(12.345, 20.0, 0.5555, 0.0, 55.0, 80.0, 0.75, 12.0)), 3.0, false, note.page(0).activeLayerId, -16718218)
+        archive["manifest.json"] = note.appendItem(0, ink).manifestJSON().encodeToByteArray()
+        val directory = Files.createTempDirectory("runner-oracle-test-").toFile()
+        try {
+            val input = File(directory, "input.xnote").also { it.writeBytes(zip(archive)) }
+            val output = File(directory, "output.xnote")
+            FormatRoundTripOracle.main(arrayOf(fixture.path, input.path, output.path, "1"))
+            assertEquals(1, read(output.readBytes()).pages[0].items.size)
+            // 真正的坐标变化仍必须被同一个 CLI 拒绝。
+            archive["manifest.json"] = archive.getValue("manifest.json").decodeToString().replace("12.35", "12.36").encodeToByteArray()
+            input.writeBytes(zip(archive))
+            assertThrows(IllegalStateException::class.java) {
+                FormatRoundTripOracle.main(arrayOf(fixture.path, input.path, File(directory, "invalid.xnote").path, "1"))
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun independentComparisonDetectsSemanticChanges() {
         val expected = JSONObject("""{"id":1234567890123456789,"points":[1,2],"layer":"ink","optional":null}""")
         assertTrue(equivalentFormatJSON(expected, JSONObject("""{"optional":null,"layer":"ink","points":[1.0,2.0],"id":1234567890123456789}""")))

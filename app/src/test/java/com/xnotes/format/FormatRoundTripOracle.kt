@@ -31,7 +31,12 @@ object FormatRoundTripOracle {
                 check(actual.pages.first().items.size == expected.pages.first().items.size + added)
                 for (stroke in actual.pages.first().items.takeLast(added)) {
                     check(stroke is Stroke && stroke.config == persistedAndroidConfig(Tool.PEN))
-                    check(stroke.samples.first().x == 12.35 && stroke.samples.first().pressure == 0.556)
+                    // Android Stroke 用 FloatArray 保存压力，再转回 Double 暴露。
+                    // 按冻结实现的精确表示比较，不放宽为任意误差门槛。
+                    val sample = stroke.samples.first()
+                    check(sample.x == 12.35 && sample.pressure == 0.556.toFloat().toDouble()) {
+                        "Unexpected persisted sample in ${fixture.name}: $sample"
+                    }
                 }
                 check(actual.flow.plainText() == expected.flow.plainText())
                 if (expected.pdfFile != null) check(expected.pdfFile!!.readBytes().contentEquals(actual.pdfFile!!.readBytes()))
