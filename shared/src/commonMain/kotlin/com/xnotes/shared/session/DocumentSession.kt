@@ -47,6 +47,15 @@ class DocumentSession @Throws(SessionException::class) constructor(
     @Throws(SessionException::class)
     fun itemToken(page: Int, item: Int): String = sessionBoundary { state.tokens[page][item] }
 
+    @Throws(SessionException::class)
+    fun appendBlankPage(width: Double, height: Double): Int = sessionBoundary {
+        ensureOpen()
+        val page = state.document.pageCount
+        val document = state.document.appendBlankPage(width, height)
+        commit(State(document, state.tokens + listOf(emptyList())))
+        page
+    }
+
     /** 一次完整笔画（或其他对象）对应一次撤销；预测点不能传到此接口。 */
     @Throws(SessionException::class)
     fun append(page: Int, itemJSON: String, acceptsCorrections: Boolean = false): String = sessionBoundary {
