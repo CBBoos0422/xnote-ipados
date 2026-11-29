@@ -8,12 +8,15 @@ let package = Package(
         .library(name: "InputProbe", targets: ["InputProbe"]),
         .library(name: "LocalStorage", targets: ["LocalStorage"]),
         .library(name: "PDFPlatform", targets: ["PDFPlatform"]),
-        .library(name: "NoteArchive", targets: ["NoteArchive"])
+        .library(name: "NoteArchive", targets: ["NoteArchive"]),
+        .library(name: "DocumentStore", targets: ["DocumentStore"])
     ],
     targets: [
         .systemLibrary(name: "CZlib"),
         .target(name: "NoteArchive", dependencies: ["CZlib"]),
         .testTarget(name: "NoteArchiveTests", dependencies: ["NoteArchive"]),
+        .target(name: "DocumentStore", dependencies: ["NoteArchive"]),
+        .testTarget(name: "DocumentStoreTests", dependencies: ["DocumentStore", "NoteArchive"]),
         .target(name: "PDFPlatform", dependencies: ["LocalStorage"]),
         .testTarget(name: "PDFPlatformTests", dependencies: ["PDFPlatform", "LocalStorage"]),
         .target(name: "LocalStorage"),

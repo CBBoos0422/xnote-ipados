@@ -9,7 +9,7 @@ export function selectChecks(paths, {full = false, milestone = false} = {}) {
   const code = infrastructure || shared || apple;
   const all = milestone || (full && code) || infrastructure || shared;
   // Android 功能冻结；只在格式输入变化或阶段验收时运行独立格式对照。
-  const reference = paths.some(p => /^(shared\/|compatibility-tests\/|app\/|probes\/kmp\/|gradle\/|[^/]*\.gradle\.kts$|gradle\.properties$|scripts\/ipados\/prepare-format-probe\.rb$)/.test(p));
+  const reference = paths.some(p => /^(shared\/|compatibility-tests\/|app\/|probes\/kmp\/|gradle\/|[^/]*\.gradle\.kts$|gradle\.properties$|ios\/Sources\/(NoteArchive|DocumentStore|LocalStorage)\/|scripts\/ci\/|\.github\/workflows\/ipados\.yml$|scripts\/ipados\/(prepare-format-probe\.rb|check-format-roundtrip\.sh|check-shared-ios\.sh|check-shared-core\.sh|check-document-store\.sh)$)/.test(p));
   return {android: milestone || reference, kmp: all || apple, ios: all || apple,
     mode: milestone ? 'milestone' : full ? 'full' : 'development'};
 }

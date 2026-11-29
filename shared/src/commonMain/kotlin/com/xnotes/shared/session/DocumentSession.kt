@@ -1,0 +1,149 @@
+package com.xnotes.shared.session
+
+import com.xnotes.shared.format.NoteManifest
+
+class SessionException(message: String) : Exception(message)
+
+/** 保存任务持有不可变快照，后续编辑和估计值修正不会修改这个对象。 */
+class DocumentSnapshot internal constructor(
+    val document: NoteManifest,
+    val sessionId: String,
+    val revision: Long,
+)
+
+/**
+ * 一个已打开文档对应一个会话，多个窗口共享同一实例。
+ * 平台在 UI 主线程串行调用；后台存储/渲染只接收 snapshot，不调用可变会话。
+ * token 是本次会话的编辑身份，不替换文件中的对象、文档或图层身份。
+ */
+class DocumentSession @Throws(SessionException::class) constructor(
+    document: NoteManifest,
+    val sessionId: String,
+    initiallySaved: Boolean = true,
+    private val historyLimit: Int = 100,
+) {
+    private data class State(val document: NoteManifest, val tokens: List<List<String>>)
+    private data class Edit(val before: State, val after: State)
+    private var tokenSequence = 0L
+    private var state: State = sessionBoundary {
+        require(sessionId.isNotBlank() && document.documentId != null) { "Session and document identity required" }
+        require(document.format == "xnote") { "Paged session required" }
+        require(historyLimit in 1..10_000)
+        State(document, (0 until document.pageCount).map { page ->
+            (0 until document.page(page).itemCount).map { nextToken() }
+        })
+    }
+    private val undo = mutableListOf<Edit>()
+    private val redo = mutableListOf<Edit>()
+    private val correctable = mutableSetOf<String>()
+    private var persistedRevision = if (initiallySaved) 0L else -1L
+    var revision: Long = 0; private set
+    var isClosed: Boolean = false; private set
+    val isDirty: Boolean get() = revision != persistedRevision
+    val canUndo: Boolean get() = !isClosed && undo.isNotEmpty()
+    val canRedo: Boolean get() = !isClosed && redo.isNotEmpty()
+    val snapshot: DocumentSnapshot get() = DocumentSnapshot(state.document, sessionId, revision)
+
+    @Throws(SessionException::class)
+    fun itemToken(page: Int, item: Int): String = sessionBoundary { state.tokens[page][item] }
+
+    /** 一次完整笔画（或其他对象）对应一次撤销；预测点不能传到此接口。 */
+    @Throws(SessionException::class)
+    fun append(page: Int, itemJSON: String, acceptsCorrections: Boolean = false): String = sessionBoundary {
+        ensureOpen()
+        val document = state.document.appendItem(page, itemJSON)
+        val token = nextToken()
+        val tokens = state.tokens.toMutableList().apply { this[page] = this[page] + token }
+        commit(State(document, tokens))
+        if (acceptsCorrections) correctable.add(token)
+        token
+    }
+
+    @Throws(SessionException::class)
+    fun erase(token: String): Boolean = sessionBoundary {
+        ensureOpen()
+        val location = locate(state, token) ?: return@sessionBoundary false
+        val (page, item) = location
+        val document = state.document.removeItem(page, item)
+        val tokens = state.tokens.toMutableList().apply { this[page] = this[page].toMutableList().apply { removeAt(item) } }
+        commit(State(document, tokens))
+        correctable.remove(token)
+        true
+    }
+
+    @Throws(SessionException::class)
+    fun undo(): Boolean = sessionBoundary {
+        ensureOpen()
+        if (undo.isEmpty()) return@sessionBoundary false
+        val edit = undo.removeAt(undo.lastIndex)
+        invalidateRemoved(state, edit.before)
+        state = edit.before; redo.add(edit); advance()
+        true
+    }
+
+    @Throws(SessionException::class)
+    fun redo(): Boolean = sessionBoundary {
+        ensureOpen()
+        if (redo.isEmpty()) return@sessionBoundary false
+        val edit = redo.removeAt(redo.lastIndex)
+        invalidateRemoved(state, edit.after)
+        state = edit.after; undo.add(edit); advance()
+        true
+    }
+
+    /** 迟到修正发布新 revision，但不新增撤销步骤；被删/撤销的身份不再接受旧回调。 */
+    @Throws(SessionException::class)
+    fun correct(token: String, itemJSON: String): Boolean = sessionBoundary {
+        if (isClosed || token !in correctable || locate(state, token) == null) return@sessionBoundary false
+        val updated = replacing(state, token, itemJSON)
+        // 先构造所有新快照，验证失败时不能只修改一部分历史。
+        val nextUndo = undo.map { Edit(replacing(it.before, token, itemJSON), replacing(it.after, token, itemJSON)) }
+        val nextRedo = redo.map { Edit(replacing(it.before, token, itemJSON), replacing(it.after, token, itemJSON)) }
+        state = updated
+        undo.clear(); undo.addAll(nextUndo); redo.clear(); redo.addAll(nextRedo)
+        advance()
+        true
+    }
+
+    /** UIKit 不再等待此笔画的估计值更新后释放回调许可，避免长时间编辑积累身份。 */
+    fun finishCorrections(token: String) { correctable.remove(token) }
+
+    /** 存储仅在校验并原子发布成功后调用；完成旧快照不会把更新的编辑标成已保存。 */
+    @Throws(SessionException::class)
+    fun markSaved(saved: DocumentSnapshot) = sessionBoundary {
+        require(saved.sessionId == sessionId && saved.document.documentId == state.document.documentId) { "Snapshot belongs to another document session" }
+        require(saved.revision in 0..revision) { "Invalid saved revision" }
+        persistedRevision = maxOf(persistedRevision, saved.revision)
+    }
+
+    fun close() { isClosed = true; correctable.clear(); undo.clear(); redo.clear() }
+
+    private fun replacing(value: State, token: String, itemJSON: String): State {
+        val location = locate(value, token) ?: return value
+        val (page, item) = location
+        return State(value.document.replaceItem(page, item, itemJSON), value.tokens)
+    }
+    private fun locate(value: State, token: String): Pair<Int, Int>? {
+        for ((page, tokens) in value.tokens.withIndex()) {
+            val item = tokens.indexOf(token)
+            if (item >= 0) return page to item
+        }
+        return null
+    }
+    private fun commit(next: State) {
+        undo.add(Edit(state, next))
+        if (undo.size > historyLimit) undo.removeAt(0)
+        redo.clear(); state = next; advance()
+    }
+    private fun invalidateRemoved(before: State, after: State) {
+        val remaining = after.tokens.flatten().toSet()
+        before.tokens.flatten().filterNot { it in remaining }.forEach { correctable.remove(it) }
+    }
+    private fun nextToken(): String = "$sessionId:${tokenSequence++}"
+    private fun advance() { revision += 1 }
+    private fun ensureOpen() { check(!isClosed) { "Document session is closed" } }
+}
+
+private inline fun <T> sessionBoundary(block: () -> T): T = try { block() }
+catch (error: SessionException) { throw error }
+catch (error: Exception) { throw SessionException(error.message ?: "Document operation failed") }

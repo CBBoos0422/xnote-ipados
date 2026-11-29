@@ -113,6 +113,22 @@ class NoteManifest private constructor(private val data: ManifestData, private v
         items.removeAt(itemIndex)
         replacingPage(pageIndex, page.replacing(items))
     }
+    @Throws(NoteFormatException::class)
+    fun replaceItem(pageIndex: Int, itemIndex: Int, itemJSON: String): NoteManifest = boundary {
+        val page = pages[pageIndex]
+        val replacement = NoteItem(JsonSlice.parse(itemJSON))
+        val previous = page.item(itemIndex)
+        require(replacement.kind == previous.kind && replacement.wireIdentity == previous.wireIdentity && replacement.layerId == previous.layerId) {
+            "Correction must preserve object kind, identity and layer"
+        }
+        require(previous.kind == "stroke" && previous.payload.fields().filterKeys { it != "samples" }.mapValues { it.value.raw } ==
+            replacement.payload.fields().filterKeys { it != "samples" }.mapValues { it.value.raw }) {
+            "Estimated input correction may only replace stroke samples"
+        }
+        val items = page.itemsCopy().toMutableList()
+        items[itemIndex] = replacement
+        replacingPage(pageIndex, page.replacing(items))
+    }
     private fun replacingPage(index: Int, page: NotePage): NoteManifest {
         val updated = pages.toMutableList(); updated[index] = page
         // 编辑只复制页面/对象引用，完整 JSON 编码留给保存任务，不在每笔提交时重扫全篇。
