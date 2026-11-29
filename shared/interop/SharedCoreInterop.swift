@@ -15,6 +15,22 @@ struct SharedCoreInterop {
             values.set(index: Int32(index), value: value)
         }
         let samples = try SampleBatch(packed: values)
+        let bridge = AppleInkBuffer()
+        var nativeValues = [12.345, 20.0, 0.5555, 0.0, 55.0, 80.0, 0.75, 12.0]
+        let packedData = nativeValues.withUnsafeBytes { Data($0) }
+        let bridged = try bridge.samples(data: packedData)
+        nativeValues[0] = -999 // Swift 后续改动不得修改 Kotlin 所持样本。
+        let geometry = try bridge.finishedGeometry(samples: bridged, width: 3, highlighter: false, smoothScale: 1)
+        precondition(geometry.count == 2 * 3 * MemoryLayout<Float>.size)
+        var coordinates = [Float](repeating: 0, count: 6)
+        coordinates.withUnsafeMutableBytes { target in geometry.copyBytes(to: target) }
+        precondition(abs(coordinates[0] - 12.345) < 0.0001 && coordinates[2] > 0)
+        var malformedRejected = false
+        do { _ = try bridge.samples(data: Data([0])) } catch { malformedRejected = true }
+        precondition(malformedRejected)
+        let empty = try bridge.samples(data: Data())
+        let emptyGeometry = try bridge.finishedGeometry(samples: empty, width: 3, highlighter: false, smoothScale: 1)
+        precondition(emptyGeometry.isEmpty)
         let ink = try codec.strokeJSON(samples: samples, width: 3, highlighter: false, layerId: "default", argb: -16718218)
         let edited = try note.appendItem(pageIndex: 0, itemJSON: ink)
         let before = try note.page(index: 0)
