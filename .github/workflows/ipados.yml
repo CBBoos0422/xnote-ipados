@@ -151,7 +151,7 @@ jobs:
           xcodebuild -project ios/XNotes.xcodeproj -scheme XNotes -sdk iphoneos -destination 'generic/platform=iOS' -configuration Debug -derivedDataPath tmp/ipados-device CODE_SIGNING_ALLOWED=NO build 2>&1 | tee tmp/ci/device-build.log
       - name: Boot iPad simulator
         id: simulator
-        timeout-minutes: 8
+        timeout-minutes: 10
         if: ${{ !cancelled() }}
         run: ruby scripts/ipados/ci-simulator.rb
       - name: Run storage and PDF probes
