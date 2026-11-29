@@ -172,6 +172,8 @@ jobs:
           grep -q '^PASS:' tmp/ci/ios-interop.log
           sh scripts/ipados/check-shared-ios.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/shared-ios-interop.log
           grep -q '^PASS:' tmp/ci/shared-ios-interop.log
+          bash scripts/ipados/check-document-store.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/document-store.log
+          grep -q '^PASS:' tmp/ci/document-store.log
       - name: Two archive rounds against frozen Android codecs
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.android.result == 'success' }}
         timeout-minutes: 8

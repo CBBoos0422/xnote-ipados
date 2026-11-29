@@ -121,6 +121,10 @@ class NoteManifest private constructor(private val data: ManifestData, private v
         require(replacement.kind == previous.kind && replacement.wireIdentity == previous.wireIdentity && replacement.layerId == previous.layerId) {
             "Correction must preserve object kind, identity and layer"
         }
+        require(previous.kind == "stroke" && previous.payload.fields().filterKeys { it != "samples" }.mapValues { it.value.raw } ==
+            replacement.payload.fields().filterKeys { it != "samples" }.mapValues { it.value.raw }) {
+            "Estimated input correction may only replace stroke samples"
+        }
         val items = page.itemsCopy().toMutableList()
         items[itemIndex] = replacement
         replacingPage(pageIndex, page.replacing(items))

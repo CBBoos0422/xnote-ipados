@@ -28,7 +28,23 @@ struct SharedCoreInterop {
         var rejected = false
         do { _ = try codec.open(manifestJSON: "{}", identityJSON: nil) } catch { rejected = true }
         precondition(rejected)
+        let session = try DocumentSession(document: note, sessionId: "swift-session", initiallySaved: true, historyLimit: 100)
+        let token = try session.append(page: 0, itemJSON: ink, acceptsCorrections: true)
+        let saving = session.snapshot
+        _ = try session.append(page: 0, itemJSON: ink, acceptsCorrections: false)
+        try session.markSaved(saved: saving)
+        precondition(session.isDirty && session.revision == 2)
+        _ = try session.correct(token: token, itemJSON: ink)
+        precondition(session.revision == 3)
+        _ = try session.undo()
+        let frozenPage = try saving.document.page(index: 0)
+        let latestPage = try session.snapshot.document.page(index: 0)
+        precondition(frozenPage.itemCount == 1 && latestPage.itemCount == 1)
+        session.close()
+        let ignored = try session.correct(token: token, itemJSON: ink)
+        precondition(!ignored)
         print("PASS: formal shared note creation, immutable edit, format reopening and Swift error boundary")
+        print("PASS: document session save ordering, bounded history and correction invalidation")
     }
 
     static func rewrite(input: URL, output: URL) throws {

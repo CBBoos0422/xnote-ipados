@@ -54,6 +54,7 @@ class DocumentSessionTest {
         assertEquals(2, session.snapshot.document.page(0).itemCount)
         assertEquals(first, session.itemToken(0, 0))
         assertFailsWith<SessionException> { session.correct(first, """{"kind":"stroke","id":999,"samples":[]}""") }
+        assertFailsWith<SessionException> { session.correct(first, ink(7.0).replace("\"base_width\":3", "\"base_width\":9")) }
         assertEquals(5L, session.revision)
     }
 
