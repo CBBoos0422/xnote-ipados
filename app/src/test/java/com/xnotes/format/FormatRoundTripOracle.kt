@@ -4,7 +4,6 @@ import com.xnotes.core.FakeImageCodec
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.tools.Tool
-import com.xnotes.core.tools.ToolDefaults
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -31,7 +30,7 @@ object FormatRoundTripOracle {
                 check(actual.pages.size == expected.pages.size)
                 check(actual.pages.first().items.size == expected.pages.first().items.size + added)
                 for (stroke in actual.pages.first().items.takeLast(added)) {
-                    check(stroke is Stroke && stroke.config == ToolDefaults.configFor(Tool.PEN))
+                    check(stroke is Stroke && stroke.config == persistedAndroidConfig(Tool.PEN))
                     check(stroke.samples.first().x == 12.35 && stroke.samples.first().pressure == 0.556)
                 }
                 check(actual.flow.plainText() == expected.flow.plainText())
