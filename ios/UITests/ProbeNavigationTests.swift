@@ -8,7 +8,7 @@ final class ProbeNavigationTests: XCTestCase {
         let app = XCUIApplication()
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         let landscape = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape"
-        app.launchArguments += ["-AppleLanguages", "(\(language))"]
+        app.launchArguments += ["--probe-ui", "-AppleLanguages", "(\(language))"]
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         app.launch()
         XCTAssertTrue(app.staticTexts["probe.input.title"].waitForExistence(timeout: 20))

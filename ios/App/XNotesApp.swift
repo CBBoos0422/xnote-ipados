@@ -72,15 +72,24 @@ struct CaptureSurface: UIViewRepresentable {
 }
 
 struct ProbeRootScreen: View {
-    @State private var pdf = false
+    private enum Screen { case library, input, pdf }
+    @State private var screen: Screen = ProcessInfo.processInfo.arguments.contains("--probe-ui") ? .input : .library
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         VStack(spacing: Space.none) {
             HStack(spacing: Space.s16) {
-                Button("probe.inputTab") { pdf = false }.buttonStyle(ProbeButtonStyle(selected: !pdf)).accessibilityIdentifier("probe.tab.input")
-                Button("probe.pdfTab") { pdf = true }.buttonStyle(ProbeButtonStyle(selected: pdf)).accessibilityIdentifier("probe.tab.pdf")
+                Button("library.title") { screen = .library }.buttonStyle(ProbeButtonStyle(selected: screen == .library)).accessibilityIdentifier("app.tab.library")
+                #if DEBUG
+                Button("probe.inputTab") { screen = .input }.buttonStyle(ProbeButtonStyle(selected: screen == .input)).accessibilityIdentifier("probe.tab.input")
+                Button("probe.pdfTab") { screen = .pdf }.buttonStyle(ProbeButtonStyle(selected: screen == .pdf)).accessibilityIdentifier("probe.tab.pdf")
+                #endif
             }
-            if pdf { PDFPreviewScreen() } else { InputProbeScreen() }
+            ZStack {
+                DocumentLibraryScreen().opacity(screen == .library ? 1 : 0)
+                    .allowsHitTesting(screen == .library).accessibilityHidden(screen != .library)
+                if screen == .pdf { PDFPreviewScreen() }
+                if screen == .input { InputProbeScreen() }
+            }
         }.background(scheme == .dark ? Color.black : Color.white)
     }
 }
