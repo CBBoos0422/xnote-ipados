@@ -24,7 +24,7 @@ device = devices.fetch(runtime.fetch('identifier'), []).find { |item| item['name
 abort "No available iPad for #{runtime['name']}" unless device
 udid = device.fetch('udid')
 capture!('xcrun', 'simctl', 'boot', udid) unless device['state'] == 'Booted'
-capture!('xcrun', 'simctl', 'bootstatus', udid, '-b')
+abort 'Simulator boot failed' unless system('xcrun', 'simctl', 'bootstatus', udid, '-b')
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 puts "Booted #{device['name']} / #{runtime['version']}: #{udid}"
 File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |file| file.puts "udid=#{udid}" } if ENV['GITHUB_OUTPUT']
