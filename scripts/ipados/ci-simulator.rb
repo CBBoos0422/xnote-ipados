@@ -38,6 +38,20 @@ def boot_diagnostics(udid)
   diagnostic(['xcrun', 'simctl', 'io', udid, 'screenshot', 'tmp/ci/simulator-timeout.png'], 'tmp/ci/simulator-timeout-screenshot.log')
   diagnostic(['log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
     'subsystem CONTAINS "CoreSimulator" OR process == "SpringBoard" OR process == "simctl"'], 'tmp/ci/simulator-system.log')
+  diagnostic(['df', '-h'], 'tmp/ci/simulator-disk.log')
+  diagnostic(['vm_stat'], 'tmp/ci/simulator-memory.log')
+  diagnostic(['xcrun', 'simctl', 'spawn', udid, 'log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
+    'process == "SpringBoard" OR process == "backboardd"'], 'tmp/ci/simulator-guest.log')
+  # 主机日志不能替代模拟器内部日志；只采样本次设备的两个启动服务。
+  rows = File.readlines('tmp/ci/simulator-processes.log').map { |line| line.strip.split(/\s+/, 5) }
+  parent = rows.find { |row| row.length == 5 && row[4].include?('launchd_sim ') && row[4].include?(udid) }
+  if parent
+    rows.select { |row| row.length == 5 && row[1] == parent[0] }.each do |row|
+      service = File.basename(row[4])
+      next unless ['SpringBoard', 'backboardd'].include?(service)
+      diagnostic(['sample', row[0], '3', '-file', "tmp/ci/#{service}-sample.txt"], "tmp/ci/#{service}-sample.log", seconds: 10)
+    end
+  end
 end
 
 def run_bounded!(*command, timeout:, device:, terminal: false)
@@ -107,10 +121,10 @@ if ENV['GITHUB_ACTIONS'] == 'true'
 end
 udid = device.fetch('udid')
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
-run_bounded!('xcrun', 'simctl', 'boot', udid, timeout: 120, device: udid) unless device['state'] == 'Booted'
 # iOS 26 冷启动中，bootstatus 客户端本身曾耗时 32–50 秒才开始监视。
 # 给环境初始化一个有界的 300 秒预算；成功仍必须由 bootstatus 与后续真实 UI 操作确认。
 # 这是 runner 启动预算，不是应用性能或真机验收阈值。
+# -b 负责启动与等待，避免先 boot、再注册就绪监听的两次调用间隙。
 run_bounded!('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout: 300, device: udid, terminal: true)
 device['state'] = 'Booted'
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))

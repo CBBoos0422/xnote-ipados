@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import NoteArchive
 import DocumentStore
 import XNotesCore
@@ -17,6 +18,22 @@ private final class FrozenCoreSnapshot: @unchecked Sendable {
 private final class LoadedCoreNote: @unchecked Sendable {
     let value: NoteManifest
     init(_ value: NoteManifest) { self.value = value }
+}
+
+/// 系统只提供有限后台时间；到期后结束租约，未完成发布仍由事务恢复保护。
+@MainActor
+private final class BackgroundSaveLease {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+    init() {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Save notes") { [weak self] in
+            Task { @MainActor in self?.end() }
+        }
+    }
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
 }
 
 @MainActor
@@ -81,6 +98,10 @@ final class EditingDocument: ObservableObject {
     private func changed() throws {
         try refresh(); failed = false; saveKey = "document.modified"
         autosave?.cancel()
+        #if XNOTES_UI_TESTING
+        // 后台保存用例关闭定时入口，确保只能由真实 Scene 事件触发保存。
+        if ProcessInfo.processInfo.arguments.contains("--disable-debounce-testing") { return }
+        #endif
         autosave = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: 700_000_000)
@@ -174,6 +195,8 @@ final class DocumentLibraryModel: ObservableObject {
         try await refresh()
     }
     func saveAll() async {
+        let lease = BackgroundSaveLease()
+        defer { lease.end() }
         for editor in Array(editors.values) { try? await editor.save() }
     }
 }

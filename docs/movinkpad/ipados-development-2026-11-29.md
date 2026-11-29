@@ -66,6 +66,8 @@
 - 创建进程在事务日志写入前退出时，未发布目录保留但不进入文档列表，防止一份未确认文档阻断整个库。已发布或有恢复意图的损坏记录仍明确报错，不静默丢弃。
 - 保存分支 `0ecdba1c` 的 [46271146077](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46271146077) 通过 Swift 26 项和模拟器/设备应用构建，但 bootstatus 仍超过 300 秒，未执行 UI 流程。下一次 job 创建同型号、同 runtime 的独立设备，排除镜像预置设备数据状态这一变量；保持启动预算、工具链和真实就绪断言不变，不宣称根因已确定或修复。`simctl create` 用法依据 [Apple Simulator 会话](https://devstreaming-cdn.apple.com/videos/wwdc/2019/418o9bbtoe880sauh/418/418_getting_the_most_out_of_simulator.pdf)。
 - 格式对照范围补充 iPad NoteArchive/DocumentStore 和格式/CI 脚本；只改普通界面或模拟器诊断仍无需 Android 产品回归。
+- 新建设备的 `1217beca` 运行 [46272575811](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46272575811) 仍在 bootstatus 300 秒超时，截图失败；仅预置设备状态异常的解释不成立。后续用单次 `bootstatus -b` 负责启动和监听，补充 guest 日志、SpringBoard/backboardd 栈、磁盘和内存诊断；仍不能证明通知间隙就是根因。没有跳过就绪检查或提高门槛。
+- 后台保存申请系统有限执行时间，截止后保留事务恢复语义。新增 UI 用例仅在测试构建关闭 debounce，通过真实 Home/前后台切换触发保存，终止重开验证对象；待 runner 验证，不当作真机后台策略验收。
 
 ## macOS 本地复现保存分支
 
