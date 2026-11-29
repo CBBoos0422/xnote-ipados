@@ -19,6 +19,7 @@ struct SharedCoreInterop {
         var nativeValues = [12.345, 20.0, 0.5555, 0.0, 55.0, 80.0, 0.75, 12.0]
         let packedData = nativeValues.withUnsafeBytes { Data($0) }
         let bridged = try bridge.samples(data: packedData)
+        precondition(bridge.packed(samples: bridged) == packedData)
         nativeValues[0] = -999 // Swift 后续改动不得修改 Kotlin 所持样本。
         let geometry = try bridge.finishedGeometry(samples: bridged, width: 3, highlighter: false, smoothScale: 1)
         precondition(geometry.count == 2 * 3 * MemoryLayout<Float>.size)

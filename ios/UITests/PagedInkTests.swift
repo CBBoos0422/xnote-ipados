@@ -1,0 +1,52 @@
+import XCTest
+
+/// 确定性输入回放经过正式处理器；这些断言不替代真实 Pencil、防误触或延迟验收。
+final class PagedInkTests: XCTestCase {
+    @MainActor
+    func testInkEraseUndoSaveAndReopen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        app.launchArguments += ["--ink-ui-testing", "-AppleLanguages", "(\(language))"]
+        XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
+        app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20))
+        app.buttons["library.create"].tap()
+        XCTAssertTrue(app.staticTexts["document.title"].waitForExistence(timeout: 15))
+        let title = app.staticTexts["document.title"].label
+        let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
+        func count(_ value: String) {
+            expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: page)
+            waitForExpectations(timeout: 15)
+        }
+        count("0")
+        app.buttons["test.inkCancel"].tap()
+        XCTAssertEqual(app.staticTexts["test.inkEvidence"].label, "0:0:0")
+        app.buttons["test.inkReplay"].tap()
+        count("1")
+        XCTAssertEqual(app.staticTexts["test.inkEvidence"].label, "1:4:0")
+        app.buttons["tool.highlighter"].tap()
+        app.buttons["test.inkReplay"].tap()
+        count("2")
+        XCTAssertEqual(app.staticTexts["test.inkEvidence"].label, "2:8:0")
+        app.buttons["tool.eraser"].tap()
+        app.buttons["test.inkCancel"].tap()
+        XCTAssertEqual(app.staticTexts["test.inkEvidence"].label, "2:8:0")
+        app.buttons["test.inkReplay"].tap()
+        count("0")
+        app.buttons["document.undo"].tap()
+        count("2") // 一次撤销恢复整个擦除手势命中的两笔。
+        app.buttons["document.save"].tap()
+        expectation(for: NSPredicate(format: "label == %@", language == "zh-Hans" ? "已保存" : "Saved"), evaluatedWith: app.staticTexts["document.saveStatus"])
+        waitForExpectations(timeout: 15)
+        app.terminate(); app.launch()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "library.document.", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 15))
+        count("2")
+        XCTAssertEqual(app.staticTexts["test.inkEvidence"].label, "2:8:0")
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "06-paged-ink-reopened"; attachment.lifetime = .keepAlways; add(attachment)
+    }
+}

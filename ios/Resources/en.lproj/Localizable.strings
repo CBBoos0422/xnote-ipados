@@ -43,3 +43,6 @@
 "document.undo" = "Undo";
 "document.redo" = "Redo";
 "document.canvasHint" = "Pinch to zoom. Drag to move the page.";
+"tool.pen" = "Pen";
+"tool.highlighter" = "Highlighter";
+"tool.eraser" = "Stroke eraser";

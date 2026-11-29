@@ -44,6 +44,18 @@ class AppleInkBuffer {
         return SampleBatch(packed)
     }
 
+    /** 修正后重置实时几何时按整批复制，不让 Swift 逐点读取 Kotlin 对象。 */
+    fun packed(samples: SampleBatch): NSData {
+        val output = DoubleArray(samples.count * 4)
+        for (i in 0 until samples.count) {
+            output[i * 4] = samples.x(i); output[i * 4 + 1] = samples.y(i)
+            output[i * 4 + 2] = samples.pressure(i); output[i * 4 + 3] = samples.time(i)
+        }
+        return if (output.isEmpty()) NSData() else output.usePinned {
+            NSData.create(bytes = it.addressOf(0), length = (output.size * 8).toULong())
+        }
+    }
+
     /** 仅用于不可变、已完成笔画的后台重建；实时输入采用 WetRibbon 增量路径。 */
     @Throws(IllegalArgumentException::class)
     fun finishedGeometry(samples: SampleBatch, width: Double, highlighter: Boolean, smoothScale: Double): NSData =
