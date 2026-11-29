@@ -89,7 +89,7 @@ private struct DocumentSessionScreen: View {
             }
             HStack(spacing: Space.s8) {
                 ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
-                    Button(LocalizedStringKey("tool.\(tool.rawValue)")) { editor.tool = tool }
+                    Button { editor.tool = tool } label: { Text(NSLocalizedString("tool." + tool.rawValue, comment: "")) }
                         .buttonStyle(ProbeButtonStyle(selected: editor.tool == tool))
                         .accessibilityIdentifier("tool.\(tool.rawValue)")
                 }

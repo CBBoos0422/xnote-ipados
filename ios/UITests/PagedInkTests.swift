@@ -14,6 +14,9 @@ final class PagedInkTests: XCTestCase {
         app.buttons["library.create"].tap()
         XCTAssertTrue(app.staticTexts["document.title"].waitForExistence(timeout: 15))
         let title = app.staticTexts["document.title"].label
+        XCTAssertEqual(app.buttons["tool.pen"].label, language == "zh-Hans" ? "笔" : "Pen")
+        XCTAssertEqual(app.buttons["tool.highlighter"].label, language == "zh-Hans" ? "荧光笔" : "Highlighter")
+        XCTAssertEqual(app.buttons["tool.eraser"].label, language == "zh-Hans" ? "整笔橡皮" : "Stroke eraser")
         let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
         func count(_ value: String) {
             expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: page)
