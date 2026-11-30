@@ -98,4 +98,47 @@ final class NoteArchiveTests: XCTestCase {
             XCTAssertThrowsError(try NoteArchive(source: source))
         }
     }
+
+    func testPortableResourceStreamsAndExplicitRemovalPreservesOtherPayloads() throws {
+        try temporary { folder in
+            let resource = Data((0..<(5 * 65_536 + 7)).map { UInt8(truncatingIfNeeded: $0 * 17) })
+            let pdf = folder.appendingPathComponent("source.pdf")
+            try resource.write(to: pdf)
+            let portable = folder.appendingPathComponent("portable.xnote")
+            let unknown = Data("future-format-payload".utf8)
+            try NoteArchive.create(at: portable, entries: ["manifest.json": Data("{}".utf8), "future/blob": unknown],
+                resourceFiles: ["assets/source.pdf": pdf])
+            let archive = try NoteArchive(source: portable)
+            XCTAssertEqual(try archive.data(named: "assets/source.pdf"), resource)
+            let referenced = folder.appendingPathComponent("referenced.xnote")
+            try archive.rewrite(to: referenced, replacements: [:], removing: ["assets/source.pdf"])
+            let reference = try NoteArchive(source: referenced)
+            XCTAssertFalse(reference.entries.contains { $0.name == "assets/source.pdf" })
+            XCTAssertEqual(try reference.data(named: "future/blob"), unknown)
+            let exported = folder.appendingPathComponent("exported.xnote")
+            try reference.rewrite(to: exported, replacements: [:], resourceFiles: ["assets/source.pdf": pdf])
+            let final = try NoteArchive(source: exported)
+            XCTAssertEqual(try final.data(named: "assets/source.pdf"), resource)
+            XCTAssertEqual(try final.data(named: "future/blob"), unknown)
+            XCTAssertEqual(try Data(contentsOf: pdf), resource)
+        }
+    }
+
+    func testFileResourceLimitsAndAmbiguousReplacementLeaveNoCandidate() throws {
+        try temporary { folder in
+            let resource = folder.appendingPathComponent("resource.bin")
+            try Data(repeating: 1, count: 70_000).write(to: resource)
+            let destination = folder.appendingPathComponent("candidate.xnote")
+            var limits = NoteArchive.Limits(); limits.totalBytes = 65_536
+            XCTAssertThrowsError(try NoteArchive.create(at: destination, entries: [:],
+                resourceFiles: ["assets/source.pdf": resource], limits: limits)) { XCTAssertEqual($0 as? ArchiveError, .limitExceeded) }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            XCTAssertThrowsError(try NoteArchive.create(at: destination, entries: ["same": Data()],
+                resourceFiles: ["same": resource])) { XCTAssertEqual($0 as? ArchiveError, .duplicateName) }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            XCTAssertThrowsError(try NoteArchive.create(at: destination, entries: [:],
+                resourceFiles: ["self": destination])) { XCTAssertEqual($0 as? ArchiveError, .unsupported) }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        }
+    }
 }

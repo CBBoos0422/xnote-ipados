@@ -94,6 +94,18 @@ class NoteManifest private constructor(private val data: ManifestData, private v
     @Throws(NoteFormatException::class)
     fun manifestJSON(): String = boundary { if (changedPages == null) data.payload.raw else data.payload.with("pages", encodedPages()).raw }
     fun identityJSON(): String? = data.identity?.raw
+    /** 只改变资源存储方式；不改变底稿、文档身份、已编辑页面或未知负载。 */
+    @Throws(NoteFormatException::class)
+    fun withPDFStorage(resourceId: String, external: Boolean): NoteManifest = boundary {
+        require(format == "xnote" && data.fields["has_pdf"]?.boolean() == true && pages.any { it.pdfPage != null }) { "Document has no PDF pages" }
+        require(RESOURCE_PATTERN.matches(resourceId)) { "Invalid PDF resource identity" }
+        require(pdfResourceId == null || pdfResourceId == resourceId) { "PDF resource identity conflict" }
+        val identity = requireNotNull(data.identity) { "Missing document identity" }
+            .with("version", JsonSlice.parse(if (external) "2" else "1"))
+            .with("pdfResource", JsonSlice.text(resourceId))
+        // 存储迁移不在笔输入热路径执行。重新验证完整模型，保留 changedPages 的修改。
+        NoteManifest(JsonSlice.parse(manifestJSON()), identity)
+    }
     @Throws(NoteFormatException::class)
     fun propertyJSON(name: String): String? = boundary { if (name == "pages" && changedPages != null) encodedPages().raw else data.fields[name]?.raw }
     private fun encodedPages() = JsonSlice.arrayOf(pages.map { it.encoded() })
@@ -144,11 +156,30 @@ class NoteManifest private constructor(private val data: ManifestData, private v
     }
     companion object {
         internal val UUID_PATTERN = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+        internal val RESOURCE_PATTERN = Regex("[a-f0-9]{64}")
     }
 }
 
 /** 所有可能失败的跨 Swift 边界调用都声明同一种可捕获的格式错误。 */
 class NoteCodec {
+    /** 页面尺寸为 PDFKit 裁切、旋转后的 72 dpi 显示尺寸，每页连续传入 width/height。 */
+    @Throws(NoteFormatException::class)
+    fun createPDF(documentId: String, resourceId: String, pageDimensions: DoubleArray, dpi: Double): NoteManifest = boundary {
+        require(NoteManifest.UUID_PATTERN.matches(documentId)) { "Invalid document UUID" }
+        require(NoteManifest.RESOURCE_PATTERN.matches(resourceId)) { "Invalid PDF resource identity" }
+        require(dpi.isFinite() && dpi > 0)
+        val dimensions = pageDimensions.copyOf()
+        require(dimensions.isNotEmpty() && dimensions.size % 2 == 0) { "Expected PDF page width/height pairs" }
+        val pages = (dimensions.indices step 2).map { index ->
+            val width = dimensions[index] * (dpi / 72.0)
+            val height = dimensions[index + 1] * (dpi / 72.0)
+            require(width.isFinite() && height.isFinite() && width > 0 && height > 0) { "Invalid PDF page dimensions" }
+            """{"width":$width,"height":$height,"pdf_page":${index / 2},"items":[]}"""
+        }.joinToString(",", "[", "]")
+        open("""{"format":"xnote","version":1,"writer":67,"dpi":$dpi,"has_pdf":true,"bookmarks":[],"pages":$pages}""",
+            """{"version":2,"documentId":"$documentId","pdfResource":"$resourceId"}""")
+    }
+
     @Throws(NoteFormatException::class)
     fun strokeJSONAtScale(samples: SampleBatch, width: Double, highlighter: Boolean, layerId: String, argb: Int, smoothScale: Double): String = boundary {
         require(smoothScale.isFinite() && smoothScale > 0)

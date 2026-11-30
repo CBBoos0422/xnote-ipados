@@ -9,6 +9,22 @@ struct SharedCoreInterop {
             return
         }
         let codec = NoteCodec()
+        let pdfSizes = KotlinDoubleArray(size: 4)
+        for (index, value) in [200.0, 300.0, 300.0, 200.0].enumerated() { pdfSizes.set(index: Int32(index), value: value) }
+        let pdfResource = String(repeating: "a", count: 64)
+        let pdf = try codec.createPDF(documentId: "8a5894d4-5696-40ab-bbf7-b0dd458b4265", resourceId: pdfResource, pageDimensions: pdfSizes, dpi: 300)
+        let pdfPage = try pdf.page(index: 1)
+        precondition(pdf.pageCount == 2 && pdfPage.pdfPage?.intValue == 1 && pdfPage.width == 1250)
+        let portablePDF = try pdf.withPDFStorage(resourceId: pdfResource, external: false)
+        let referencedPDF = try portablePDF.withPDFStorage(resourceId: pdfResource, external: true)
+        let unchangedPDF = try referencedPDF.manifestJSON()
+        let originalPDF = try pdf.manifestJSON()
+        precondition(!portablePDF.externalPDF && referencedPDF.externalPDF && unchangedPDF == originalPDF)
+        var resourceConflict = false
+        do { _ = try pdf.withPDFStorage(resourceId: String(repeating: "b", count: 64), external: false) }
+        catch { resourceConflict = true }
+        precondition(resourceConflict)
+        print("PASS: PDF page units, portable/reference identity conversion and declared resource-conflict errors")
         let note = try codec.create(documentId: "8a5894d4-5696-40ab-bbf7-b0dd458b4265", width: 800, height: 1000, dpi: 300)
         let values = KotlinDoubleArray(size: 8)
         for (index, value) in [12.345, 20.0, 0.5555, 0.0, 55.0, 80.0, 0.75, 12.0].enumerated() {
