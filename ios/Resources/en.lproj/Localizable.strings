@@ -78,6 +78,7 @@
 "selection.moveLayer" = "Move to %@";
 "library.untitledCanvas" = "Canvas %d";
 "layers.title" = "Layers";
+"common.cancel" = "Cancel";
 "layers.close" = "Close layers";
 "layers.add" = "Add layer";
 "layers.previewNone" = "No thumbnails";
