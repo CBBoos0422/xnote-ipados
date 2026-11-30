@@ -216,6 +216,7 @@ private struct DocumentSessionScreen: View {
     @State private var exported: URL?
     @State private var exporting = false
     @State private var layersVisible = false
+    @State private var brushSettings = false
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
     #endif
@@ -226,7 +227,7 @@ private struct DocumentSessionScreen: View {
         VStack(spacing: Space.none) {
             header
             GeometryReader { area in
-                let vertical = area.size.width < WorkspaceMetrics.compactWidth && area.size.height > minTouchTarget * 6 + Space.s16
+                let vertical = area.size.width < WorkspaceMetrics.compactWidth && area.size.height > minTouchTarget * 8 + Space.s16
                 PagedCanvas(editor: editor)
                     .id(editor.id)
                     .overlay {
@@ -296,6 +297,22 @@ private struct DocumentSessionScreen: View {
                 .accessibilityLabel(Text(LocalizedStringKey("tool." + tool.rawValue)))
                 .accessibilityIdentifier("tool.\(tool.rawValue)")
         }
+        Button { brushSettings.toggle() } label: { WorkspaceIcon(key: "brush.settings", symbol: "slider.horizontal.3") }
+            .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("brush.settings")
+            .popover(isPresented: $brushSettings) { BrushSettings(editor: editor) }
+        if editor.tool == .lasso {
+            Menu {
+                Button("selection.delete") { perform { try editor.deleteSelection() } }
+                    .accessibilityIdentifier("selection.delete")
+                ForEach(editor.layers.filter { $0.id != editor.activeLayer && $0.visible && !$0.locked }) { layer in
+                    Button(String(format: NSLocalizedString("selection.moveLayer", comment: ""), layer.name.isEmpty ? NSLocalizedString("layers.default", comment: "") : layer.name)) {
+                        perform { try editor.moveSelection(to: layer.id) }
+                    }
+                }
+                Button("selection.clear") { editor.select(tokens: [], bounds: nil) }
+            } label: { WorkspaceIcon(key: "selection.actions", symbol: "ellipsis") }
+                .disabled(editor.selectedTokens.isEmpty).accessibilityIdentifier("selection.actions")
+        }
         Button { perform { try editor.undo() } } label: { WorkspaceIcon(key: "document.undo", symbol: "arrow.uturn.backward") }
             .disabled(!editor.canUndo).buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.undo")
         Button { perform { try editor.redo() } } label: { WorkspaceIcon(key: "document.redo", symbol: "arrow.uturn.forward") }
@@ -332,6 +349,10 @@ private struct DocumentSessionScreen: View {
                 Button("test.replay") { editor.testInkReplay += 1 }.accessibilityIdentifier("test.inkReplay")
                 Button("Cancel replay") { editor.testInkCancel += 1 }.accessibilityIdentifier("test.inkCancel")
                 Text(editor.testInkEvidence()).accessibilityIdentifier("test.inkEvidence")
+                if ProcessInfo.processInfo.arguments.contains("--tools-ui-testing") {
+                    Text(editor.testStyleEvidence()).accessibilityIdentifier("test.styleEvidence")
+                    Text("\(editor.selectedTokens.count)").accessibilityIdentifier("test.selectionEvidence")
+                }
             }
             if ProcessInfo.processInfo.arguments.contains("--document-ui-testing") {
                 Button("test.replay") { perform { try editor.replayStorageSample() } }.accessibilityIdentifier("test.storageReplay")
@@ -345,6 +366,7 @@ private struct DocumentSessionScreen: View {
         switch tool {
         case .pen: return "pencil.tip"
         case .highlighter: return "highlighter"
+        case .lasso: return "lasso"
         case .eraser:
             if #available(iOS 16, *) { return "eraser" }
             return "pencil.slash"

@@ -24,7 +24,8 @@ class SharedManifestCompatibilityTest {
         val canvasCodec = CanvasCodec(FakeImageCodec(), FakeTextMeasurer())
         val session = com.xnotes.shared.session.DocumentSession(shared.createCanvas("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 300.0), "canvas-reference")
         session.addLayer(0, "top", "中文图层")
-        session.append(0, shared.strokeJSON(SampleBatch(doubleArrayOf(-100000.0, 200000.0, 0.5, 0.0, -99980.0, 200010.0, 0.7, 20.0)), 3.0, false, "top", -16777216))
+        val token = session.append(0, shared.strokeJSON(SampleBatch(doubleArrayOf(-100000.0, 200000.0, 0.5, 0.0, -99980.0, 200010.0, 0.7, 20.0)), 3.0, false, "top", -16777216))
+        session.translateStrokes(listOf(token), 100.0, 0.0)
         session.updateLayer(0, "top", "中文图层", false, true)
         var note = session.snapshot.document
         repeat(2) {
@@ -32,7 +33,7 @@ class SharedManifestCompatibilityTest {
             val decoded = canvasCodec.read(ByteArrayInputStream(input))
             assertEquals(note.documentId, decoded.identity.documentId)
             val stroke = decoded.items.single() as Stroke
-            assertEquals(-100000.0, stroke.samples.first().x, 0.0001)
+            assertEquals(-99900.0, stroke.samples.first().x, 0.0001)
             assertEquals("top", stroke.layerId)
             val output = entries(ByteArrayOutputStream().also { canvasCodec.write(decoded, it) }.toByteArray())
             note = shared.open(output.getValue("manifest.json").decodeToString(), output.getValue(BundleIdentity.ENTRY).decodeToString())

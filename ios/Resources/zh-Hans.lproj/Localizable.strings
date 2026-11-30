@@ -61,6 +61,21 @@
 
 "library.import" = "导入 PDF 或笔记";
 "library.createCanvas" = "新建画布";
+"tool.lasso" = "套索";
+"brush.settings" = "工具设置";
+"brush.width" = "笔迹粗细";
+"brush.eraserSize" = "橡皮直径";
+"brush.color" = "笔迹颜色";
+"color.black" = "黑色";
+"color.gray" = "灰色";
+"color.red" = "红色";
+"color.blue" = "蓝色";
+"color.yellow" = "黄色";
+"selection.hint" = "用 Pencil 圈选当前层的笔迹，在选区内拖动可移动。轮廓显示目标位置，抬笔后提交；手指仍用于平移画布。";
+"selection.actions" = "选区操作";
+"selection.delete" = "删除选中笔迹";
+"selection.clear" = "取消选择";
+"selection.moveLayer" = "移至%@";
 "library.untitledCanvas" = "画布 %d";
 "layers.title" = "图层";
 "common.cancel" = "取消";

@@ -27,7 +27,7 @@ iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑�
 
 当前 UI 开发分支增加笔记主页搜索、可收起的左侧笔记栏、圆角可拖动的绘图和翻页工具栏，位置在重启后保留。编辑时只保留紧凑文档栏，扩大纸面区域；开发探针导航改为显式诊断启动时显示。真实交互验收与已发现的问题见[工作区 UI 记录](docs/movinkpad/ipados-workspace-ui-2026-11-30.md)，未通过检查的提交不视为可用版本。
 
-后续开发分支正在接入 PDF 导入、原页与笔迹合成、可编辑便携包分享，并继续无限画布、图层和工具设置。保持同一主页/侧栏和浮动工具栏；实现、runner 结果及未完成项见[编辑器扩展记录](docs/movinkpad/ipados-editor-expansion-2026-11-30.md)。未运行的编译和真实文件提供者/Pencil 测试不记为通过。
+后续开发分支已接入 PDF 导入、原页与笔迹合成、可编辑便携包分享、无限画布、可撤销图层侧栏、笔刷粗细/颜色及套索平移/删除/跨层移动，正在请求 runner 验证。保持同一主页/侧栏和圆角浮动工具栏；实现、runner 结果及未完成项见[编辑器扩展记录](docs/movinkpad/ipados-editor-expansion-2026-11-30.md)。PDF 文字标注、部分擦除和其余复杂工具仍待开发；未运行的编译和真实文件提供者/Pencil 测试不记为通过。
 
 已开始 P0 输入状态探针，Swift 单元测试 3 项通过，见 [起步记录](docs/movinkpad/ipados-input-probe-2026-11-05.md)。已建立最低支持 iPadOS 15.6 的 Xcode 输入探针工程，无签名模拟器构建及启动通过，Swift/Kotlin 采样模型修改与编解码已在 iOS 模拟器执行验证；尚无可日常使用的 iPad 笔记应用，见 [P0 环境与工程记录](docs/movinkpad/ipados-p0-environment-2026-11-05.md)。范围、架构、实施阶段和验收门槛见 [iPadOS 第一版移植计划](docs/movinkpad/ipados-port-plan-2026-11-05.md)。
 

@@ -61,6 +61,21 @@
 
 "library.import" = "Import PDF or note";
 "library.createCanvas" = "New canvas";
+"tool.lasso" = "Lasso";
+"brush.settings" = "Tool settings";
+"brush.width" = "Stroke width";
+"brush.eraserSize" = "Eraser diameter";
+"brush.color" = "Ink color";
+"color.black" = "Black";
+"color.gray" = "Gray";
+"color.red" = "Red";
+"color.blue" = "Blue";
+"color.yellow" = "Yellow";
+"selection.hint" = "Circle strokes on the current layer with Pencil. Drag inside the selection to move them. The outline previews the destination; lifting Pencil commits the move.";
+"selection.actions" = "Selection actions";
+"selection.delete" = "Delete selected strokes";
+"selection.clear" = "Clear selection";
+"selection.moveLayer" = "Move to %@";
 "library.untitledCanvas" = "Canvas %d";
 "layers.title" = "Layers";
 "common.cancel" = "Cancel";

@@ -94,6 +94,7 @@ struct SharedCoreInterop {
         try canvasSession.addLayer(page: 0, id: "top", name: "上层")
         try canvasSession.selectLayer(page: 0, id: "default")
         try canvasSession.moveToLayer(page: 0, tokens: [canvasToken], layer: "top")
+        try canvasSession.translateStrokes(tokens: [canvasToken], dx: 100, dy: -200)
         try canvasSession.reorderLayer(page: 0, id: "top", index: 0)
         try canvasSession.updateLayer(page: 0, id: "top", name: "隐藏层", visible: false, locked: true)
         let savedCanvas = canvasSession.snapshot.document

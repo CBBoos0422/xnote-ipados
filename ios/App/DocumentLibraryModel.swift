@@ -55,6 +55,29 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var canRedo = false
     @Published private(set) var failed = false
     @Published var tool: DrawingTool = .pen
+    @Published var penWidth: Double = UserDefaults.standard.double(forKey: "brush.penWidth").clampedBrush(fallback: 6)
+    @Published var markerWidth: Double = UserDefaults.standard.double(forKey: "brush.markerWidth").clampedBrush(fallback: 24)
+    @Published var eraserWidth: Double = UserDefaults.standard.double(forKey: "brush.eraserWidth").clampedBrush(fallback: 24)
+    @Published var penColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.penColor") ?? "") ?? .black
+    @Published var markerColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.markerColor") ?? "") ?? .black
+    @Published private(set) var selectedTokens = Set<String>()
+    @Published private(set) var selectionBounds: CGRect?
+    var brushWidth: Double {
+        get { tool == .eraser ? eraserWidth : tool == .highlighter ? markerWidth : penWidth }
+        set {
+            let value = newValue.clampedBrush(fallback: 6)
+            if tool == .eraser { eraserWidth = value; UserDefaults.standard.set(value, forKey: "brush.eraserWidth") }
+            else if tool == .highlighter { markerWidth = value; UserDefaults.standard.set(value, forKey: "brush.markerWidth") }
+            else { penWidth = value; UserDefaults.standard.set(value, forKey: "brush.penWidth") }
+        }
+    }
+    var brushColor: InkColor {
+        get { tool == .highlighter ? markerColor : penColor }
+        set {
+            if tool == .highlighter { markerColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.markerColor") }
+            else { penColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.penColor") }
+        }
+    }
     @Published private(set) var inputEpoch = 0
     private let session: DocumentSession
     private let repository: DocumentRepository
@@ -114,6 +137,7 @@ final class EditingDocument: ObservableObject {
         if let pdfRenderer { try? await pdfRenderer.close() }
     }
     private func refresh() throws {
+        selectedTokens.removeAll(); selectionBounds = nil
         pageCount = session.snapshot.document.pageCount
         pageIndex = min(pageIndex, pageCount - 1)
         let page = try session.snapshot.document.page(index: pageIndex)
@@ -172,13 +196,21 @@ final class EditingDocument: ObservableObject {
         }
         return nil
     }
-    func appendInk(samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, page: Int32, layer: String) throws -> String {
-        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: -16777216, smoothScale: smoothScale)
+    func select(tokens: Set<String>, bounds: CGRect?) { selectedTokens = tokens; selectionBounds = bounds }
+    func deleteSelection() throws { try erase(tokens: Array(selectedTokens)) }
+    func translateSelection(dx: Double, dy: Double) throws {
+        try session.translateStrokes(tokens: Array(selectedTokens), dx: dx, dy: dy); try changed()
+    }
+    func moveSelection(to layer: String) throws {
+        suspendInput(); try session.moveToLayer(page: pageIndex, tokens: Array(selectedTokens), layer: layer); try changed()
+    }
+    func appendInk(samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216) throws -> String {
+        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: argb, smoothScale: smoothScale)
         let token = try session.append(page: page, itemJSON: json, acceptsCorrections: true)
         try changed(); return token
     }
-    func correctInk(token: String, samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, layer: String) throws {
-        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: -16777216, smoothScale: smoothScale)
+    func correctInk(token: String, samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, layer: String, argb: Int32 = -16777216) throws {
+        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: argb, smoothScale: smoothScale)
         if try session.correct(token: token, itemJSON: json) { try changed() }
     }
     func finishCorrections(token: String) { session.finishCorrections(token: token) }
@@ -212,6 +244,14 @@ final class EditingDocument: ObservableObject {
             correctedPoints += points.filter { $0.count >= 3 && $0[0].doubleValue == 320 && $0[2].doubleValue == 1 }.count
         }
         return "\(page.itemCount):\(samples):\(predictionPoints):\(correctedPoints)"
+    }
+    func testStyleEvidence() -> String {
+        guard let page = try? session.snapshot.document.page(index: pageIndex), page.itemCount > 0,
+              let item = try? page.item(index: page.itemCount - 1),
+              let object = try? JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
+              let config = object["config"] as? [String: Any], let width = config["base_width"] as? NSNumber,
+              let color = config["rgba"] as? [NSNumber], let samples = object["samples"] as? [[NSNumber]], let first = samples.first else { return "empty" }
+        return "\(width.intValue):\(color.map { $0.stringValue }.joined(separator: ",")):\(first[0].intValue)"
     }
     func replayStorageSample() throws {
         let points = KotlinDoubleArray(size: 8)

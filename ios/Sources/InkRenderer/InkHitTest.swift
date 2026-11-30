@@ -1,6 +1,22 @@
 import simd
 
 public enum InkHitTest {
+    /// 套索选择完整笔画：检查内部点与边界相交，长线段不会从顶点间穿过而漏选。
+    public static func lasso(ribbon: [Float], polygon: [SIMD2<Float>]) -> Bool {
+        guard polygon.count >= 3, polygon.allSatisfy({ $0.x.isFinite && $0.y.isFinite }),
+              ribbon.count >= 3, ribbon.count % 3 == 0, ribbon.allSatisfy(\.isFinite) else { return false }
+        for edge in polygon.indices {
+            if swept(ribbon: ribbon, from: polygon[edge], to: polygon[(edge + 1) % polygon.count], radius: 0) { return true }
+        }
+        let x = Double(ribbon[0]), y = Double(ribbon[1])
+        var inside = false
+        for edge in polygon.indices {
+            let a = polygon[edge], b = polygon[(edge + 1) % polygon.count]
+            if (Double(a.y) > y) != (Double(b.y) > y),
+               x < (Double(b.x) - Double(a.x)) * (y - Double(a.y)) / (Double(b.y) - Double(a.y)) + Double(a.x) { inside.toggle() }
+        }
+        return inside
+    }
     /// 连续圆形橡皮扫过变宽笔迹。检查整个移动线段，避免快速移动时从两次采样之间漏过笔画。
     public static func swept(ribbon: [Float], from start: SIMD2<Float>, to end: SIMD2<Float>, radius: Float) -> Bool {
         guard ribbon.count >= 3, ribbon.count % 3 == 0, ribbon.allSatisfy(\.isFinite),

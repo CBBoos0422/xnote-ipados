@@ -1,13 +1,15 @@
 import UIKit
 import InkRenderer
 import XNotesCore
+import simd
 
-enum DrawingTool: String, CaseIterable { case pen, highlighter, eraser }
+enum DrawingTool: String, CaseIterable { case pen, highlighter, eraser, lasso }
 
 private struct InkStyle: Sendable {
     let width: Double
     let highlighter: Bool
     let scale: Double
+    let argb: Int32
 }
 
 private struct LiveRequest: Sendable {
@@ -45,7 +47,9 @@ private actor LiveInkBuilder {
                 width: request.style.width, highlighter: request.style.highlighter, smoothScale: request.style.scale))
             ribbon.append(contentsOf: tail.dropFirst(3))
         }
-        return try InkMesh(ribbon: ribbon, color: SIMD4(0, 0, 0, request.style.highlighter ? 0.9 : 1),
+        let bits = UInt32(bitPattern: request.style.argb)
+        let color = SIMD4<Float>(Float((bits >> 16) & 255) / 255, Float((bits >> 8) & 255) / 255, Float(bits & 255) / 255, request.style.highlighter ? 0.9 : 1)
+        return try InkMesh(ribbon: ribbon, color: color,
                            blend: request.style.highlighter ? .multiply : .sourceOver)
     }
 }
@@ -67,15 +71,18 @@ final class InkInputController {
         var erased = Set<String>()
         var eraserPosition: SIMD2<Float>?
         var token: String?
-        init(id: UUID, viewport: CanvasViewport, page: Int32, layer: String, tool: DrawingTool, origin: TimeInterval) {
+        var polygon: [SIMD2<Float>] = []
+        var moveBounds: CGRect?
+        init(id: UUID, viewport: CanvasViewport, page: Int32, layer: String, tool: DrawingTool, origin: TimeInterval, width: Double, argb: Int32) {
             self.id = id; self.viewport = viewport; self.page = page; self.layer = layer; self.tool = tool; self.origin = origin
-            style = InkStyle(width: tool == .highlighter ? 24 : 6, highlighter: tool == .highlighter, scale: viewport.scale)
+            style = InkStyle(width: width, highlighter: tool == .highlighter, scale: viewport.scale, argb: argb)
         }
     }
     weak var editor: EditingDocument?
     var display: ((InkMesh?, Set<String>) -> Void)?
     var failed: (() -> Void)?
     var retire: ((UUID) -> Void)?
+    var selectionPreview: (([CGPoint]?) -> Void)?
     private let bridge = AppleInkBuffer()
     private let builder = LiveInkBuilder()
     private var active: Stroke?
@@ -83,6 +90,7 @@ final class InkInputController {
     private var completedOrder: [UUID] = []
     private var pending: LiveRequest?
     private var drawing: Task<Void, Never>?
+    private var selecting: Task<Void, Never>?
     var isActive: Bool { active != nil }
 
     func receive(_ event: PencilCaptureView.Event, viewport: CanvasViewport, frame: CanvasFrame) {
@@ -96,7 +104,10 @@ final class InkInputController {
                 let page = try editor.canvasSnapshot().page
                 guard editor.isCanvas || (point.x >= 0 && point.y >= 0 && point.x <= page.width && point.y <= page.height) else { return }
                 let stroke = Stroke(id: id, viewport: viewport, page: editor.pageIndex, layer: layer,
-                                    tool: editor.tool, origin: sample.timestamp)
+                                    tool: editor.tool, origin: sample.timestamp, width: editor.brushWidth, argb: editor.brushColor.argb)
+                if stroke.tool == .lasso, let bounds = editor.selectionBounds, bounds.insetBy(dx: -8 / viewport.scale, dy: -8 / viewport.scale).contains(point) {
+                    stroke.moveBounds = bounds
+                }
                 active = stroke
                 try append([sample], to: stroke, frame: frame)
             case let .moved(id, actual, predicted):
@@ -105,11 +116,36 @@ final class InkInputController {
             case let .ended(id, samples):
                 guard let stroke = active, stroke.id == id else { return }
                 try append(samples, to: stroke, frame: frame)
-                if stroke.tool == .eraser {
+                if stroke.tool == .lasso {
+                    if stroke.moveBounds != nil, let first = stroke.polygon.first, let last = stroke.polygon.last {
+                        try editor.translateSelection(dx: Double(last.x - first.x), dy: Double(last.y - first.y))
+                    } else {
+                        let polygon = stroke.polygon, revision = editor.revision, page = editor.pageIndex, epoch = editor.inputEpoch
+                        let worker = Task.detached(priority: .userInitiated) { () throws -> [CanvasStroke] in
+                            var selected: [CanvasStroke] = []
+                            for item in frame.strokes where !item.locked {
+                                try Task.checkCancellation()
+                                if InkHitTest.lasso(ribbon: item.ribbon, polygon: polygon) { selected.append(item) }
+                            }
+                            return selected
+                        }
+                        selecting = Task { [weak self, weak editor] in
+                            do {
+                                let selected = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                                guard !Task.isCancelled, let self, let editor, editor.revision == revision, editor.pageIndex == page,
+                                      editor.inputEpoch == epoch, editor.tool == .lasso else { return }
+                                let bounds = selected.reduce(CGRect.null) { $0.union($1.bounds) }
+                                editor.select(tokens: Set(selected.map(\.token)), bounds: bounds.isNull ? nil : bounds)
+                                self.selectionPreview?(nil)
+                            } catch { /* 取消或过期选区不写入文档。 */ }
+                        }
+                    }
+                    selectionPreview?(nil)
+                } else if stroke.tool == .eraser {
                     try editor.erase(tokens: Array(stroke.erased))
                 } else {
                     stroke.token = try editor.appendInk(samples: stroke.capture.finish(), width: stroke.style.width,
-                        highlighter: stroke.style.highlighter, smoothScale: stroke.style.scale, page: stroke.page, layer: stroke.layer)
+                        highlighter: stroke.style.highlighter, smoothScale: stroke.style.scale, page: stroke.page, layer: stroke.layer, argb: stroke.style.argb)
                     if stroke.estimates.isEmpty, let token = stroke.token { editor.finishCorrections(token: token) }
                     else { completed[id] = stroke; completedOrder.append(id); trimCompleted() }
                 }
@@ -118,7 +154,7 @@ final class InkInputController {
                 if active?.id == id { cancelActive() }
                 discardCompleted(id)
             case let .corrected(id, samples):
-                guard let stroke = active?.id == id ? active : completed[id], stroke.tool != .eraser else { return }
+                guard let stroke = active?.id == id ? active : completed[id], stroke.tool != .eraser && stroke.tool != .lasso else { return }
                 for sample in samples {
                     guard let estimate = sample.estimationIndex, let target = stroke.estimates[estimate] else { continue }
                     let data = pack([sample], stroke: stroke, fixedTime: target.timestamp)
@@ -127,7 +163,7 @@ final class InkInputController {
                 }
                 if let token = stroke.token {
                     try editor.correctInk(token: token, samples: stroke.capture.completedSamples(), width: stroke.style.width,
-                        highlighter: stroke.style.highlighter, smoothScale: stroke.style.scale, layer: stroke.layer)
+                        highlighter: stroke.style.highlighter, smoothScale: stroke.style.scale, layer: stroke.layer, argb: stroke.style.argb)
                     if stroke.estimates.isEmpty { discardCompleted(id) }
                 } else {
                     enqueue(stroke, data: bridge.packed(samples: stroke.capture.previewSamples()), predicted: Data(), reset: true)
@@ -138,6 +174,20 @@ final class InkInputController {
 
     private func append(_ samples: [PencilCaptureView.Sample], to stroke: Stroke, frame: CanvasFrame,
                         predicted: [PencilCaptureView.Sample] = []) throws {
+        if stroke.tool == .lasso {
+            for sample in samples {
+                let point = stroke.viewport.pagePoint(sample.location)
+                let p = SIMD2<Float>(Float(point.x), Float(point.y))
+                if let last = stroke.polygon.last, simd_distance(last, p) < Float(2 / stroke.viewport.scale) { continue }
+                if stroke.moveBounds != nil, stroke.polygon.count > 1 { stroke.polygon.removeLast() }
+                stroke.polygon.append(p)
+                if stroke.polygon.count > 4096 { stroke.polygon = stroke.polygon.enumerated().filter { $0.offset % 2 == 0 || $0.offset == 4096 }.map(\.element) }
+            }
+            if let bounds = stroke.moveBounds, let first = stroke.polygon.first, let last = stroke.polygon.last {
+                selectionPreview?(Self.corners(bounds.offsetBy(dx: CGFloat(last.x - first.x), dy: CGFloat(last.y - first.y))))
+            } else { selectionPreview?(stroke.polygon.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }) }
+            return
+        }
         if stroke.tool == .eraser {
             // 整笔橡皮：只预览命中集合，抬笔时一次提交。锁定笔画不参与命中。
             for sample in samples {
@@ -145,7 +195,7 @@ final class InkInputController {
                 let point = SIMD2<Float>(Float(p.x), Float(p.y))
                 let previous = stroke.eraserPosition ?? point
                 for item in frame.strokes where !item.locked && InkHitTest.swept(ribbon: item.ribbon, from: previous,
-                    to: point, radius: Float(12 / stroke.viewport.scale)) {
+                    to: point, radius: Float(stroke.style.width / 2 / stroke.viewport.scale)) {
                     stroke.erased.insert(item.token)
                 }
                 stroke.eraserPosition = point
@@ -197,8 +247,12 @@ final class InkInputController {
         }
     }
     func cancelActive() {
+        selecting?.cancel(); selecting = nil
         if let active { retire?(active.id) }
-        active?.capture.cancel(); active = nil; pending = nil; display?(nil, [])
+        active?.capture.cancel(); active = nil; pending = nil; display?(nil, []); selectionPreview?(nil)
+    }
+    static func corners(_ bounds: CGRect) -> [CGPoint] {
+        [CGPoint(x: bounds.minX, y: bounds.minY), CGPoint(x: bounds.maxX, y: bounds.minY), CGPoint(x: bounds.maxX, y: bounds.maxY), CGPoint(x: bounds.minX, y: bounds.maxY)]
     }
     func invalidate() {
         cancelActive()
