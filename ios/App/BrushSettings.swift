@@ -30,7 +30,7 @@ struct BrushSettings: View {
             Text(LocalizedStringKey("tool." + editor.tool.rawValue)).font(.system(size: TextSize.heading, weight: .semibold))
             if editor.tool == .lasso { Text("selection.hint") }
             else {
-                Text(editor.tool == .eraser ? "brush.eraserSize" : "brush.width")
+                Text(LocalizedStringKey(editor.tool == .eraser ? "brush.eraserSize" : "brush.width"))
                 HStack(spacing: Space.none) {
                     ForEach(editor.tool == .pen ? [3.0, 6, 12, 24] : [12.0, 24, 48, 72], id: \.self) { width in
                         Button("\(Int(width))") { editor.brushWidth = width }
@@ -44,6 +44,7 @@ struct BrushSettings: View {
                         ForEach(InkColor.allCases, id: \.rawValue) { color in
                             Button { editor.brushColor = color } label: {
                                 Circle().fill(color.color).frame(width: WorkspaceMetrics.inkSwatch, height: WorkspaceMetrics.inkSwatch)
+                                    .overlay(Circle().stroke(editor.brushColor == color ? palette.paper : palette.ink, lineWidth: 1))
                             }.buttonStyle(WorkspaceButtonStyle(selected: editor.brushColor == color))
                                 .accessibilityLabel(Text(LocalizedStringKey("color." + color.rawValue)))
                                 .accessibilityIdentifier("brush.color." + color.rawValue)
