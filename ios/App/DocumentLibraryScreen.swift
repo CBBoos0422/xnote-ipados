@@ -193,7 +193,7 @@ private struct DocumentSessionScreen: View {
         VStack(spacing: Space.none) {
             header
             GeometryReader { area in
-                let vertical = area.size.width < WorkspaceMetrics.compactWidth
+                let vertical = area.size.width < WorkspaceMetrics.compactWidth && area.size.height > minTouchTarget * 6 + Space.s16
                 PagedCanvas(editor: editor)
                     .id(editor.id)
                     .overlay {

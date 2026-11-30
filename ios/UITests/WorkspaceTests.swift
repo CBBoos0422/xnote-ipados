@@ -31,7 +31,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(handle.exists)
         handle.doubleTap()
         let before = handle.frame
-        handle.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.40)))
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.40)))
         XCTAssertGreaterThan(handle.frame.midY, before.midY + 40)
         let moved = handle.frame
         XCTAssertTrue(app.buttons["tool.pen"].isHittable)

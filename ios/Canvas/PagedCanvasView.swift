@@ -13,6 +13,8 @@ struct PagedCanvas: UIViewRepresentable {
     @ObservedObject var editor: EditingDocument
     func makeUIView(context: Context) -> PagedCanvasView { PagedCanvasView() }
     func updateUIView(_ view: PagedCanvasView, context: Context) {
+        view.isUserInteractionEnabled = context.environment.isEnabled
+        view.setWorkspaceAppearance(dark: context.environment.colorScheme == .dark)
         view.bind(editor)
         do { try view.show(editor.canvasSnapshot()) } catch { view.showFailure() }
     }
@@ -90,6 +92,12 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    func setWorkspaceAppearance(dark: Bool) {
+        let grey = dark ? 0.10 : 0.96
+        guard metal.clearColor.red != grey else { return }
+        metal.clearColor = MTLClearColorMake(grey, grey, grey, 1)
+        metal.setNeedsDisplay()
+    }
     override func layoutSubviews() {
         super.layoutSubviews(); metal.frame = bounds; capture.frame = bounds
         if lastViewSize != bounds.size || viewport == nil {

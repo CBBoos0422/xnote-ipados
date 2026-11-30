@@ -87,8 +87,8 @@ struct FloatingWorkspacePanel<Content: View>: View {
     }
     private func clamp(_ value: CGFloat, to limit: CGFloat) -> CGFloat { max(0, min(limit, value)) }
     private func handle(_ span: CGSize) -> some View {
-        Image(systemName: vertical ? "line.3.horizontal" : "ellipsis")
-            .font(.system(size: TextSize.icon))
+        Image(systemName: "circle.grid.2x3.fill")
+            .font(.system(size: TextSize.body))
             .frame(width: minTouchTarget, height: minTouchTarget)
             .contentShape(Rectangle())
             .accessibilityLabel(Text("workspace.movePanel"))
