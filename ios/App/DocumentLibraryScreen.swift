@@ -243,6 +243,7 @@ private struct DocumentSessionScreen: View {
                             LayersSidebar(editor: editor) { layersVisible = false }
                                 .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
                                 .padding(Space.s8)
+                                .padding(.top, minTouchTarget + Space.s8)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) { testControls }
