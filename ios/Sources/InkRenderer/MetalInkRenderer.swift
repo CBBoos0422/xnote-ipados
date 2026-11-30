@@ -6,6 +6,7 @@ public final class MetalInkRenderer: @unchecked Sendable {
     private let device: MTLDevice
     private let ink: [MTLRenderPipelineState]
     private let reset: MTLRenderPipelineState
+    private let imagePipeline: MTLRenderPipelineState
     private let markStencil: MTLDepthStencilState
     private let resetStencil: MTLDepthStencilState
 
@@ -18,6 +19,14 @@ public final class MetalInkRenderer: @unchecked Sendable {
             return float4(positions[id] * view.xy + view.zw, 0, 1);
         }
         fragment float4 inkFragment(constant float4 &color [[buffer(0)]]) { return float4(color.rgb * color.a, color.a); }
+        struct PageVertex { float4 position [[position]]; float2 uv; };
+        vertex PageVertex pageVertex(uint id [[vertex_id]], device const float4 *points [[buffer(0)]], constant float4 &view [[buffer(1)]]) {
+            PageVertex out; out.position = float4(points[id].xy * view.xy + view.zw, 0, 1); out.uv = points[id].zw; return out;
+        }
+        fragment float4 pageFragment(PageVertex in [[stage_in]], texture2d<float> page [[texture(0)]]) {
+            constexpr sampler sampling(filter::linear, address::clamp_to_edge);
+            return page.sample(sampling, in.uv);
+        }
         """
         let library = try device.makeLibrary(source: source, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -39,6 +48,10 @@ public final class MetalInkRenderer: @unchecked Sendable {
         }
         color.writeMask = []
         reset = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.vertexFunction = library.makeFunction(name: "pageVertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "pageFragment")
+        color.writeMask = .all; color.isBlendingEnabled = false
+        imagePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         func stencil(compare: MTLCompareFunction, pass: MTLStencilOperation) throws -> MTLDepthStencilState {
             let face = MTLStencilDescriptor()
             face.stencilCompareFunction = compare; face.depthStencilPassOperation = pass
@@ -50,6 +63,19 @@ public final class MetalInkRenderer: @unchecked Sendable {
         }
         markStencil = try stencil(compare: .notEqual, pass: .replace)
         resetStencil = try stencil(compare: .always, pass: .zero)
+    }
+
+    /// PDF 底稿与笔迹使用同一个文档到视口变换，缩放/平移不经过第二套坐标系统。
+    public func encodePage(texture: MTLTexture, width: Float, height: Float, transform: SIMD4<Float>, into encoder: MTLRenderCommandEncoder) throws {
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { throw InkRenderError.invalidGeometry }
+        let points: [SIMD4<Float>] = [SIMD4(0,0,0,0), SIMD4(width,0,1,0), SIMD4(0,height,0,1),
+            SIMD4(width,0,1,0), SIMD4(width,height,1,1), SIMD4(0,height,0,1)]
+        var transform = transform
+        encoder.setRenderPipelineState(imagePipeline); encoder.setDepthStencilState(nil)
+        points.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
+        encoder.setVertexBytes(&transform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+        encoder.setFragmentTexture(texture, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
     }
 
     /// transform = (2*scale/viewWidth, -2*scale/viewHeight, 2*offsetX/viewWidth-1, 1-2*offsetY/viewHeight)。

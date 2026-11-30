@@ -16,7 +16,7 @@ compile_module() {
     -emit-module-path "$module_dir/$module_name.swiftmodule" -o "$module_dir/lib$module_name.dylib"
 }
 compile_module LocalStorage ios/Sources/LocalStorage/PDFObjectStore.swift
-compile_module PDFPlatform ios/Sources/PDFPlatform/PDFReadSession.swift -lLocalStorage
+compile_module PDFPlatform ios/Sources/PDFPlatform/PDFReadSession.swift ios/Sources/PDFPlatform/PDFRenderSession.swift -lLocalStorage
 xcrun --sdk iphonesimulator swiftc -parse-as-library -swift-version 6 -target arm64-apple-ios15.6-simulator \
   -sdk "$simulator_sdk" -module-cache-path tmp/swift-ios-module-cache \
   -I "$module_dir" -L "$module_dir" -lLocalStorage -lPDFPlatform \

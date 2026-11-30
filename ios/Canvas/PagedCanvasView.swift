@@ -29,6 +29,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private var renderer: MetalInkRenderer?
     private var commands: MTLCommandQueue?
     private var frameData: CanvasFrame?
+    private var pdfTexture: MTLTexture?
+    private var pdfTexturePage: Int32?
     private var pageSize = CGSize(width: 1, height: 1)
     private var viewport: CanvasViewport?
     private var lastViewSize = CGSize.zero
@@ -143,15 +145,27 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         pageSize = CGSize(width: snapshot.page.width, height: snapshot.page.height)
         if newPage { viewport = nil; setNeedsLayout() }
         accessibilityValue = "loading"
-        if newPage { frameData = nil }
+        if newPage { frameData = nil; pdfTexture = nil; pdfTexturePage = nil }
         loading?.cancel()
         loading = Task {
             do {
                 // 第一版纸张保留白底及原色；应用外壳仍遵循黑白主题。夜间纸张反色另做一致性验证。
                 let prepared = try await builder.build(snapshot)
+                if let page = snapshot.page.pdfPage, pdfTexturePage != page.int32Value,
+                   let pdf = input.editor?.pdfRenderer, let device = metal.device {
+                    let geometry = try await pdf.geometry(page: page.intValue)
+                    let factor = min(2048 / geometry.displaySize.width, 2048 / geometry.displaySize.height)
+                    let raster = try await pdf.preview(page: page.intValue,
+                        width: max(1, Int(geometry.displaySize.width * factor)), height: max(1, Int(geometry.displaySize.height * factor)))
+                    let texture = try await Task.detached(priority: .userInitiated) {
+                        try MTKTextureLoader(device: device).newTexture(cgImage: raster.image, options: [.SRGB: false, .origin: MTKTextureLoader.Origin.topLeft.rawValue])
+                    }.value
+                    guard !Task.isCancelled, ticket == serial else { return }
+                    pdfTexture = texture; pdfTexturePage = page.int32Value
+                }
                 guard !Task.isCancelled, ticket == serial else { return }
                 frameData = prepared; failure.isHidden = true
-                warning.isHidden = prepared.unsupported == 0 && snapshot.page.pdfPage == nil
+                warning.isHidden = prepared.unsupported == 0 && (snapshot.page.pdfPage == nil || pdfTexture != nil)
                 metal.setNeedsDisplay()
             } catch { if ticket == serial { showFailure() } }
         }
@@ -174,7 +188,11 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 let height = min(Int(view.drawableSize.height) - y, Int(ceil(visible.maxY * pixelScale)) - y)
                 encoder.setScissorRect(MTLScissorRect(x: x, y: y, width: width, height: height))
                 let paper = try InkMesh.paper(width: Float(pageSize.width), height: Float(pageSize.height), dark: false)
-                var meshes = [paper] + frameData.strokes.filter { !erased.contains($0.token) }.map(\.mesh)
+                try renderer.encode(meshes: [paper], transform: transform, into: encoder)
+                if let pdfTexture {
+                    try renderer.encodePage(texture: pdfTexture, width: Float(pageSize.width), height: Float(pageSize.height), transform: transform, into: encoder)
+                }
+                var meshes = frameData.strokes.filter { !erased.contains($0.token) }.map(\.mesh)
                 if let wet { meshes.append(wet) }
                 try renderer.encode(meshes: meshes, transform: transform, into: encoder)
             }
@@ -192,8 +210,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                     else {
                         self.accessibilityValue = "\(frameData.totalItems)"
                         #if XNOTES_UI_TESTING
-                        self.accessibilityLabel = "Page;zoom:\(Int(viewport.scale / viewport.fitScale * 100));x:\(Int(viewport.offset.x));y:\(Int(viewport.offset.y))"
-                        self.accessibilityHint = "rendered:\(frameData.strokes.count);unsupported:\(frameData.unsupported);zoom:\(Int(viewport.scale / viewport.fitScale * 100))"
+                        self.accessibilityLabel = "Page;zoom:\(Int(viewport.scale / viewport.fitScale * 100));x:\(Int(viewport.offset.x));y:\(Int(viewport.offset.y));pdf:\(self.pdfTexture != nil)"
+                        self.accessibilityHint = "rendered:\(frameData.strokes.count);unsupported:\(frameData.unsupported);zoom:\(Int(viewport.scale / viewport.fitScale * 100));pdf:\(self.pdfTexture != nil)"
                         #else
                         self.accessibilityHint = NSLocalizedString("document.canvasHint", comment: "")
                         #endif

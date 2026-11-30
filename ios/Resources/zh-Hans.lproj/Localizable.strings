@@ -58,3 +58,8 @@
 "workspace.movePanel" = "移动工具栏";
 "workspace.moveHint" = "拖动可移动，双击可恢复默认位置。";
 "workspace.resetTools" = "重置工具栏位置";
+
+"library.import" = "导入 PDF 或笔记";
+"document.export" = "分享可编辑笔记";
+"document.duplicate" = "这份笔记已经存在，请打开已有笔记以保留修改。";
+"document.missingPDF" = "缺少 PDF 原件，请导入包含原件的便携笔记。";

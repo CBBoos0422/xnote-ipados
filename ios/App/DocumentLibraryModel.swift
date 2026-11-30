@@ -5,6 +5,7 @@ import NoteArchive
 import DocumentStore
 import LocalStorage
 import XNotesCore
+import PDFPlatform
 
 /// 仅包装 KMP 不可变快照；可变 DocumentSession 始终留在主线程。
 /// 编码在后台执行，后续编辑只生成新快照，不修改这里的对象图。
@@ -58,9 +59,11 @@ final class EditingDocument: ObservableObject {
     private var saving: Task<Void, Error>?
     private var closed = false
     private let pdf: DocumentPDFLease?
+    let pdfRenderer: PDFRenderSession?
 
-    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository, pdf: DocumentPDFLease? = nil) throws {
+    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository, pdf: DocumentPDFLease? = nil, renderer: PDFRenderSession? = nil) throws {
         self.pdf = pdf
+        pdfRenderer = renderer
         self.opened = opened; self.repository = repository
         id = opened.record.id; title = opened.record.title
         session = try DocumentSession(document: note, sessionId: opened.sessionID, initiallySaved: true, historyLimit: 100)
@@ -103,6 +106,7 @@ final class EditingDocument: ObservableObject {
         await repository.close(sessionID: opened.sessionID)
         // 释放失败只延长资源保护，不能把已成功保存/关闭的文档伪装成保存失败。
         if let pdf { try? await pdf.close() }
+        if let pdfRenderer { try? await pdfRenderer.close() }
     }
     private func refresh() throws {
         pageCount = session.snapshot.document.pageCount
@@ -184,7 +188,7 @@ final class EditingDocument: ObservableObject {
             points.set(index: Int32(index), value: value)
         }
         let ink = try NoteCodec().strokeJSON(samples: SampleBatch(packed: points), width: 3, highlighter: false, layerId: "default", argb: -16777216)
-        _ = try session.append(page: 0, itemJSON: ink, acceptsCorrections: false)
+        _ = try session.append(page: pageIndex, itemJSON: ink, acceptsCorrections: false)
         try changed()
     }
     #endif
@@ -198,6 +202,8 @@ final class DocumentLibraryModel: ObservableObject {
     private var editors: [String: EditingDocument] = [:]
     private var owners: [String: Set<UUID>] = [:]
     private var closing: [String: Task<Void, Error>] = [:]
+    private var transfer: DocumentTransfer?
+    private var recovery: Task<Void, Error>?
 
     private init() {
         do {
@@ -211,8 +217,30 @@ final class DocumentLibraryModel: ObservableObject {
     }
     func refresh() async throws {
         guard let repository else { throw DocumentStoreError.missingDocument }
+        if recovery == nil {
+            let transfer = try transfers()
+            recovery = Task { try await transfer.recover() }
+        }
+        do { try await recovery?.value } catch { recovery = nil; throw error }
         documents = try await repository.list()
     }
+    private func transfers() throws -> DocumentTransfer {
+        if let transfer { return transfer }
+        guard let repository else { throw DocumentStoreError.missingDocument }
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let created = try DocumentTransfer(repository: repository, store: AppServices.shared.pdfStore(), directory: support)
+        transfer = created; return created
+    }
+    func importFile(_ source: URL, owner: UUID) async throws -> EditingDocument {
+        let id = try await transfers().importFile(source, title: source.deletingPathExtension().lastPathComponent)
+        try await refresh()
+        return try await open(id, owner: owner)
+    }
+    func exportDocument(_ editor: EditingDocument) async throws -> URL {
+        try await editor.save()
+        return try await transfers().exportDocument(editor.id)
+    }
+    func releaseExport(_ url: URL) async { try? await transfers().releaseExport(url) }
     func create(owner: UUID) async throws -> EditingDocument {
         guard let repository else { throw DocumentStoreError.missingDocument }
         let note = try NoteCodec().create(documentId: UUID().uuidString.lowercased(), width: 2480, height: 3508, dpi: 300)
@@ -252,7 +280,20 @@ final class DocumentLibraryModel: ObservableObject {
                 owners[id, default: []].insert(owner)
                 return existing
             }
-            let editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository, pdf: pdf)
+            let renderer: PDFRenderSession?
+            do {
+                if let pdf { renderer = try await PDFRenderSession.open(store: AppServices.shared.pdfStore(), id: pdf.resourceID) }
+                else { renderer = nil }
+            } catch { if let pdf { try? await pdf.close() }; throw error }
+            if let existing = editors[id] {
+                if let renderer { try? await renderer.close() }
+                if let pdf { try? await pdf.close() }
+                await repository.release(opened.leaseID)
+                owners[id, default: []].insert(owner); return existing
+            }
+            let editor: EditingDocument
+            do { editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository, pdf: pdf, renderer: renderer) }
+            catch { if let renderer { try? await renderer.close() }; if let pdf { try? await pdf.close() }; throw error }
             editors[id] = editor; owners[id] = [owner]
             return editor
         } catch { await repository.release(opened.leaseID); throw error }
