@@ -118,10 +118,12 @@ struct DocumentLibraryScreen: View {
         .padding(.horizontal, Space.s8).frame(minHeight: minTouchTarget)
         .background(palette.surface).clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
     }
-    private var createButton: some View {
+    @ViewBuilder private var createButton: some View {
         Button { replace(with: nil) } label: {
             Label("library.create", systemImage: "plus").padding(.horizontal, Space.s16)
         }.buttonStyle(WorkspaceButtonStyle(selected: true)).accessibilityIdentifier("library.create")
+        Button { replace(with: nil, canvas: true) } label: { WorkspaceIcon(key: "library.createCanvas", symbol: "infinity") }
+            .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.createCanvas")
     }
     @ViewBuilder private var importButton: some View {
         Button { importing = true } label: { WorkspaceIcon(key: "library.import", symbol: "square.and.arrow.down") }
@@ -167,7 +169,7 @@ struct DocumentLibraryScreen: View {
 
     /// 新文档先取得独立 owner，旧文档保存且关闭成功才替换界面。
     /// 打开失败保留旧会话；busy 阻止并发切换和等待期间继续书写。
-    private func replace(with id: String?, source: URL? = nil) {
+    private func replace(with id: String?, source: URL? = nil, canvas: Bool = false) {
         guard !busy else { return }
         if let id, id == editor?.id { sidebar = false; return }
         busy = true
@@ -182,7 +184,7 @@ struct DocumentLibraryScreen: View {
                 try await previous?.save()
                 if let source { candidate = try await library.importFile(source, owner: candidateOwner) }
                 else if let id { candidate = try await library.open(id, owner: candidateOwner) }
-                else { candidate = try await library.create(owner: candidateOwner) }
+                else { candidate = try await library.create(owner: candidateOwner, canvas: canvas) }
                 if let previous { try await library.release(previous.id, owner: previousOwner) }
                 editor = candidate; owner = candidateOwner; sidebar = false; query = ""
             } catch {
@@ -213,6 +215,7 @@ private struct DocumentSessionScreen: View {
     @State private var sharing: SharedArchive?
     @State private var exported: URL?
     @State private var exporting = false
+    @State private var layersVisible = false
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
     #endif
@@ -233,7 +236,15 @@ private struct DocumentSessionScreen: View {
                         }
                     }
                     .overlay {
-                        FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages }
+                        if !editor.isCanvas { FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages } }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if layersVisible {
+                            LayersSidebar(editor: editor) { layersVisible = false }
+                                .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
+                                .padding(Space.s8)
+                                .padding(.top, minTouchTarget + Space.s8)
+                        }
                     }
                     .overlay(alignment: .bottomTrailing) { testControls }
             }
@@ -255,6 +266,9 @@ private struct DocumentSessionScreen: View {
             Text(editor.title).font(.system(size: TextSize.body, weight: .semibold)).lineLimit(1)
                 .accessibilityIdentifier("document.title")
             Spacer(minLength: Space.none)
+            Button { layersVisible.toggle() } label: { WorkspaceIcon(key: "layers.title", symbol: "square.3.layers.3d") }
+                .accessibilityIdentifier("document.layers")
+                .buttonStyle(WorkspaceButtonStyle(selected: layersVisible)).accessibilityIdentifier("workspace.layers")
             Button {
                 guard !exporting else { return }
                 exporting = true

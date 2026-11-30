@@ -40,8 +40,12 @@ private final class BackgroundSaveLease {
 
 @MainActor
 final class EditingDocument: ObservableObject {
+    struct Layer: Identifiable { let id: String; let name: String; let visible: Bool; let locked: Bool }
     let id: String
     let title: String
+    let isCanvas: Bool
+    @Published private(set) var layers: [Layer] = []
+    @Published private(set) var activeLayer = "default"
     @Published private(set) var saveKey = "document.saved"
     @Published private(set) var itemCount: Int32 = 0
     @Published private(set) var pageCount: Int32 = 0
@@ -66,6 +70,7 @@ final class EditingDocument: ObservableObject {
         pdfRenderer = renderer
         self.opened = opened; self.repository = repository
         id = opened.record.id; title = opened.record.title
+        isCanvas = note.format == "xcanvas"
         session = try DocumentSession(document: note, sessionId: opened.sessionID, initiallySaved: true, historyLimit: 100)
         try refresh()
     }
@@ -111,13 +116,39 @@ final class EditingDocument: ObservableObject {
     private func refresh() throws {
         pageCount = session.snapshot.document.pageCount
         pageIndex = min(pageIndex, pageCount - 1)
-        itemCount = try session.snapshot.document.page(index: pageIndex).itemCount
+        let page = try session.snapshot.document.page(index: pageIndex)
+        itemCount = page.itemCount; activeLayer = page.activeLayerId
+        layers = try (0..<page.layerCount).map { index in
+            let layer = try page.layer(index: index)
+            return Layer(id: layer.id, name: layer.name, visible: layer.visible, locked: layer.locked)
+        }
         revision = session.revision; canUndo = session.canUndo; canRedo = session.canRedo
     }
     func canvasSnapshot() throws -> DocumentCanvasSnapshot {
         let page = try session.snapshot.document.page(index: pageIndex)
         let tokens = try (0..<page.itemCount).map { try session.itemToken(page: pageIndex, item: $0) }
-        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: pageIndex, sessionID: session.sessionId)
+        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: pageIndex, sessionID: session.sessionId, infinite: isCanvas)
+    }
+    func addLayer() throws {
+        suspendInput()
+        try session.addLayer(page: pageIndex, id: UUID().uuidString.lowercased(), name: String(format: NSLocalizedString("layers.numbered", comment: ""), layers.count + 1))
+        try changed()
+    }
+    func selectLayer(_ id: String) throws { suspendInput(); try session.selectLayer(page: pageIndex, id: id); try changed() }
+    func updateLayer(_ layer: Layer, name: String? = nil, visible: Bool? = nil, locked: Bool? = nil) throws {
+        suspendInput()
+        try session.updateLayer(page: pageIndex, id: layer.id, name: name ?? layer.name, visible: visible ?? layer.visible, locked: locked ?? layer.locked)
+        try changed()
+    }
+    func reorderLayer(_ id: String, index: Int) throws {
+        suspendInput(); try session.reorderLayer(page: pageIndex, id: id, index: Int32(index)); try changed()
+    }
+    func deleteLayer(_ id: String) throws { suspendInput(); try session.deleteLayer(page: pageIndex, id: id); try changed() }
+    func moveLayerContents(to id: String) throws {
+        suspendInput()
+        let page = try session.snapshot.document.page(index: pageIndex)
+        let tokens = try (0..<page.itemCount).filter { try page.item(index: $0).layerId == activeLayer }.map { try session.itemToken(page: pageIndex, item: $0) }
+        try session.moveToLayer(page: pageIndex, tokens: tokens, layer: id); try changed()
     }
     func navigate(by offset: Int32) throws {
         inputEpoch += 1
@@ -187,7 +218,8 @@ final class EditingDocument: ObservableObject {
         for (index, value) in [40.0, 40.0, 0.5, 0.0, 180.0, 100.0, 0.7, 100.0].enumerated() {
             points.set(index: Int32(index), value: value)
         }
-        let ink = try NoteCodec().strokeJSON(samples: SampleBatch(packed: points), width: 3, highlighter: false, layerId: "default", argb: -16777216)
+        guard let layer = try writableLayer() else { return }
+        let ink = try NoteCodec().strokeJSON(samples: SampleBatch(packed: points), width: 3, highlighter: false, layerId: layer, argb: -16777216)
         _ = try session.append(page: pageIndex, itemJSON: ink, acceptsCorrections: false)
         try changed()
     }
@@ -241,10 +273,11 @@ final class DocumentLibraryModel: ObservableObject {
         return try await transfers().exportDocument(editor.id)
     }
     func releaseExport(_ url: URL) async { try? await transfers().releaseExport(url) }
-    func create(owner: UUID) async throws -> EditingDocument {
+    func create(owner: UUID, canvas: Bool = false) async throws -> EditingDocument {
         guard let repository else { throw DocumentStoreError.missingDocument }
-        let note = try NoteCodec().create(documentId: UUID().uuidString.lowercased(), width: 2480, height: 3508, dpi: 300)
-        let title = String(format: NSLocalizedString("library.untitled", comment: ""), documents.count + 1)
+        let id = UUID().uuidString.lowercased()
+        let note = try canvas ? NoteCodec().createCanvas(documentId: id, dpi: 300) : NoteCodec().create(documentId: id, width: 2480, height: 3508, dpi: 300)
+        let title = String(format: NSLocalizedString(canvas ? "library.untitledCanvas" : "library.untitled", comment: ""), documents.count + 1)
         let opened = try await repository.create(title: title, manifest: Data(try note.manifestJSON().utf8), identity: Data(note.identityJSON()!.utf8))
         let editor = try EditingDocument(note: note, opened: opened, repository: repository)
         editors[editor.id] = editor; owners[editor.id] = [owner]

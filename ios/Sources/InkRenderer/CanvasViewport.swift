@@ -5,13 +5,13 @@ public struct CanvasViewport: Sendable {
     public let fitScale: Double
     public private(set) var scale: Double
     public private(set) var offset: CGPoint
-    public init(page: CGSize, view: CGSize) throws {
+    public init(page: CGSize, view: CGSize, infinite: Bool = false) throws {
         guard page.width.isFinite, page.height.isFinite, view.width.isFinite, view.height.isFinite,
               page.width > 0, page.height > 0, view.width > 0, view.height > 0 else { throw InkRenderError.invalidGeometry }
-        let fit = min(view.width / page.width, view.height / page.height)
+        let fit = infinite ? 1 : min(view.width / page.width, view.height / page.height)
         guard fit.isFinite, fit > 0 else { throw InkRenderError.invalidGeometry }
         fitScale = fit; scale = fit
-        offset = CGPoint(x: (view.width - page.width * scale) / 2, y: (view.height - page.height * scale) / 2)
+        offset = infinite ? CGPoint(x: view.width / 2, y: view.height / 2) : CGPoint(x: (view.width - page.width * scale) / 2, y: (view.height - page.height * scale) / 2)
     }
     public func pagePoint(_ view: CGPoint) -> CGPoint { CGPoint(x: (view.x - offset.x) / scale, y: (view.y - offset.y) / scale) }
     public func viewPoint(_ page: CGPoint) -> CGPoint { CGPoint(x: page.x * scale + offset.x, y: page.y * scale + offset.y) }

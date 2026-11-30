@@ -20,6 +20,30 @@ class SharedManifestCompatibilityTest {
         .first { File(it, "settings.gradle.kts").isFile }
     private val android = DocumentCodec(FakeImageCodec(), FakeTextMeasurer())
     private val shared = NoteCodec()
+    @Test fun canvasLayersAndNegativeCoordinatesSurviveTwoAndroidRounds() {
+        val canvasCodec = CanvasCodec(FakeImageCodec(), FakeTextMeasurer())
+        val session = com.xnotes.shared.session.DocumentSession(shared.createCanvas("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 300.0), "canvas-reference")
+        session.addLayer(0, "top", "中文图层")
+        session.append(0, shared.strokeJSON(SampleBatch(doubleArrayOf(-100000.0, 200000.0, 0.5, 0.0, -99980.0, 200010.0, 0.7, 20.0)), 3.0, false, "top", -16777216))
+        session.updateLayer(0, "top", "中文图层", false, true)
+        var note = session.snapshot.document
+        repeat(2) {
+            val input = zip(mapOf("manifest.json" to note.manifestJSON().encodeToByteArray(), BundleIdentity.ENTRY to note.identityJSON()!!.encodeToByteArray()))
+            val decoded = canvasCodec.read(ByteArrayInputStream(input))
+            assertEquals(note.documentId, decoded.identity.documentId)
+            val stroke = decoded.items.single() as Stroke
+            assertEquals(-100000.0, stroke.samples.first().x, 0.0001)
+            assertEquals("top", stroke.layerId)
+            val output = entries(ByteArrayOutputStream().also { canvasCodec.write(decoded, it) }.toByteArray())
+            note = shared.open(output.getValue("manifest.json").decodeToString(), output.getValue(BundleIdentity.ENTRY).decodeToString())
+            assertEquals("xcanvas", note.format)
+            assertEquals(2, note.page(0).layerCount)
+            assertEquals("top", note.page(0).activeLayerId)
+            assertFalse(note.page(0).layer(1).visible)
+            assertTrue(note.page(0).layer(1).locked)
+            assertEquals("中文图层", note.page(0).layer(1).name)
+        }
+    }
     private fun entries(bytes: ByteArray): LinkedHashMap<String, ByteArray> = linkedMapOf<String, ByteArray>().also { result ->
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) { val entry = zip.nextEntry ?: break; check(result.put(entry.name, zip.readBytes()) == null) }

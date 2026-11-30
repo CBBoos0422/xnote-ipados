@@ -1,6 +1,6 @@
 package com.xnotes.shared.session
 
-import com.xnotes.shared.format.NoteManifest
+import com.xnotes.shared.format.*
 
 class SessionException(message: String) : Exception(message)
 
@@ -27,7 +27,6 @@ class DocumentSession @Throws(SessionException::class) constructor(
     private var tokenSequence = 0L
     private var state: State = sessionBoundary {
         require(sessionId.isNotBlank() && document.documentId != null) { "Session and document identity required" }
-        require(document.format == "xnote") { "Paged session required" }
         require(historyLimit in 1..10_000)
         State(document, (0 until document.pageCount).map { page ->
             (0 until document.page(page).itemCount).map { nextToken() }
@@ -46,6 +45,46 @@ class DocumentSession @Throws(SessionException::class) constructor(
 
     @Throws(SessionException::class)
     fun itemToken(page: Int, item: Int): String = sessionBoundary { state.tokens[page][item] }
+
+    @Throws(SessionException::class)
+    fun addLayer(page: Int, id: String, name: String) = sessionBoundary {
+        ensureOpen(); commit(State(state.document.addLayer(page, id, name), state.tokens))
+    }
+    /** 选层改变持久化视图状态，不占用内容撤销。 */
+    @Throws(SessionException::class)
+    fun selectLayer(page: Int, id: String) = sessionBoundary {
+        ensureOpen()
+        if (state.document.page(page).activeLayerId != id) {
+            state = State(state.document.selectLayer(page, id), state.tokens); advance()
+        }
+    }
+    @Throws(SessionException::class)
+    fun updateLayer(page: Int, id: String, name: String, visible: Boolean, locked: Boolean) = sessionBoundary {
+        ensureOpen(); commit(State(state.document.updateLayer(page, id, name, visible, locked), state.tokens))
+    }
+    @Throws(SessionException::class)
+    fun reorderLayer(page: Int, id: String, index: Int) = sessionBoundary {
+        ensureOpen(); commit(State(state.document.reorderLayer(page, id, index), state.tokens))
+    }
+    @Throws(SessionException::class)
+    fun deleteLayer(page: Int, id: String) = sessionBoundary {
+        ensureOpen()
+        val current = state.document.page(page)
+        val document = state.document.deleteLayer(page, id)
+        val removed = state.tokens[page].filterIndexed { index, _ -> current.item(index).layerId == id }.toSet()
+        val tokens = state.tokens.toMutableList().apply { this[page] = this[page].filterNot { it in removed } }
+        commit(State(document, tokens)); correctable.removeAll(removed)
+    }
+    @Throws(SessionException::class)
+    fun moveToLayer(page: Int, tokens: List<String>, layer: String) = sessionBoundary {
+        ensureOpen()
+        val selected = tokens.toSet()
+        val indices = state.tokens[page].indices.filter { state.tokens[page][it] in selected }.toSet()
+        if (indices.isNotEmpty()) {
+            commit(State(state.document.moveItemsToLayer(page, indices, layer), state.tokens))
+            correctable.removeAll(selected)
+        }
+    }
 
     @Throws(SessionException::class)
     fun appendBlankPage(width: Double, height: Double): Int = sessionBoundary {

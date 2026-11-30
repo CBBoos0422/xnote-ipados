@@ -50,6 +50,7 @@ class NotePage private constructor(private val data: PageData, private val chang
     @Throws(NoteFormatException::class)
     fun layer(index: Int): NoteLayer = boundary { data.layers[index] }
     internal fun replacing(items: List<NoteItem>) = NotePage(data, items.toList())
+    internal fun replacingLayers(layers: JsonSlice) = NotePage(encoded().with("layers", layers))
     internal fun itemsCopy(): List<NoteItem> = contents.toList()
     internal fun encoded(): JsonSlice = if (changedItems == null) data.payload else data.payload.with("items", JsonSlice.arrayOf(contents.map { it.payload }))
     @Throws(NoteFormatException::class)
@@ -74,7 +75,9 @@ internal class ManifestData(val payload: JsonSlice, val identity: JsonSlice?) {
             require(documentId != null && NoteManifest.UUID_PATTERN.matches(documentId)) { "Invalid document UUID" }
             if (externalPDF) require(pdfResourceId != null && Regex("[a-f0-9]{64}").matches(pdfResourceId)) { "Invalid PDF resource identity" }
         }
-        pages = if (format == "xnote") fields.getValue("pages").elements().map(::NotePage) else emptyList()
+        // 画布只在会话内部呈现为单一编辑表面，序列化仍使用原 xcanvas 根 items/layers。
+        pages = if (format == "xnote") fields.getValue("pages").elements().map(::NotePage)
+        else listOf(NotePage(payload.with("width", JsonSlice.number(1000.0)).with("height", JsonSlice.number(1000.0))))
         if (format == "xnote") require(pages.isNotEmpty()) { "Paged note has no pages" }
         else fields.getValue("items").elements().forEach { NoteItem(it) }
     }
@@ -92,7 +95,15 @@ class NoteManifest private constructor(private val data: ManifestData, private v
     @Throws(NoteFormatException::class)
     fun page(index: Int): NotePage = boundary { pages[index] }
     @Throws(NoteFormatException::class)
-    fun manifestJSON(): String = boundary { if (changedPages == null) data.payload.raw else data.payload.with("pages", encodedPages()).raw }
+    fun manifestJSON(): String = boundary {
+        if (changedPages == null) data.payload.raw
+        else if (format == "xnote") data.payload.with("pages", encodedPages()).raw
+        else {
+            var root = data.payload.with("items", JsonSlice.arrayOf(pages.single().itemsCopy().map { it.payload }))
+            pages.single().propertyJSON("layers")?.let { root = root.with("layers", JsonSlice.parse(it)) }
+            root.raw
+        }
+    }
     fun identityJSON(): String? = data.identity?.raw
     /** 只改变资源存储方式；不改变底稿、文档身份、已编辑页面或未知负载。 */
     @Throws(NoteFormatException::class)
@@ -107,7 +118,10 @@ class NoteManifest private constructor(private val data: ManifestData, private v
         NoteManifest(JsonSlice.parse(manifestJSON()), identity)
     }
     @Throws(NoteFormatException::class)
-    fun propertyJSON(name: String): String? = boundary { if (name == "pages" && changedPages != null) encodedPages().raw else data.fields[name]?.raw }
+    fun propertyJSON(name: String): String? = boundary {
+        if (changedPages != null && format == "xcanvas" && name in listOf("items", "layers")) pages.single().propertyJSON(name)
+        else if (name == "pages" && changedPages != null && format == "xnote") encodedPages().raw else data.fields[name]?.raw
+    }
     private fun encodedPages() = JsonSlice.arrayOf(pages.map { it.encoded() })
 
     /** 追加普通空白页，不复制 PDF 绑定、资源或旧页面内容。已有页面及未知属性原样保留。 */
@@ -149,7 +163,7 @@ class NoteManifest private constructor(private val data: ManifestData, private v
         items[itemIndex] = replacement
         replacingPage(pageIndex, page.replacing(items))
     }
-    private fun replacingPage(index: Int, page: NotePage): NoteManifest {
+    internal fun replacingPage(index: Int, page: NotePage): NoteManifest {
         val updated = pages.toMutableList(); updated[index] = page
         // 编辑只复制页面/对象引用，完整 JSON 编码留给保存任务，不在每笔提交时重扫全篇。
         return NoteManifest(data, updated.toList())
@@ -162,6 +176,12 @@ class NoteManifest private constructor(private val data: ManifestData, private v
 
 /** 所有可能失败的跨 Swift 边界调用都声明同一种可捕获的格式错误。 */
 class NoteCodec {
+    @Throws(NoteFormatException::class)
+    fun createCanvas(documentId: String, dpi: Double): NoteManifest = boundary {
+        require(NoteManifest.UUID_PATTERN.matches(documentId) && dpi.isFinite() && dpi > 0)
+        open("""{"format":"xcanvas","version":1,"writer":67,"dpi":$dpi,"background":{"pattern":"none","pattern_color":[200,200,200,255],"spacing":100},"items":[]}""",
+            """{"version":1,"documentId":"$documentId","pdfResource":null}""")
+    }
     /** 页面尺寸为 PDFKit 裁切、旋转后的 72 dpi 显示尺寸，每页连续传入 width/height。 */
     @Throws(NoteFormatException::class)
     fun createPDF(documentId: String, resourceId: String, pageDimensions: DoubleArray, dpi: Double): NoteManifest = boundary {
