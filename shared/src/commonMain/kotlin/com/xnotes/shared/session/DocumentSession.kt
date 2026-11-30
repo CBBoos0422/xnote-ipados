@@ -139,6 +139,34 @@ class DocumentSession @Throws(SessionException::class) constructor(
         removed
     }
 
+    /** 整组平移一次提交；保持原对象身份、样式及未知字段，旧估计值不能把对象移回原位。 */
+    @Throws(SessionException::class)
+    fun translateStrokes(tokens: List<String>, dx: Double, dy: Double) = sessionBoundary {
+        ensureOpen(); require(dx.isFinite() && dy.isFinite())
+        if (dx == 0.0 && dy == 0.0) return@sessionBoundary
+        var next = state
+        val selected = tokens.toSet()
+        for (token in selected) {
+            val (pageIndex, index) = locate(state, token) ?: continue
+            val page = state.document.page(pageIndex)
+            val item = page.item(index)
+            val layer = (0 until page.layerCount).map { page.layer(it) }.single { it.id == item.layerId }
+            require(layer.visible && !layer.locked && item.propertyJSON("locked") != "true")
+            require(item.kind == "stroke" && (item.propertyJSON("cuts") == null || item.propertyJSON("cuts") == "[]"))
+            val payload = item.payload
+            val samples = payload.fields().getValue("samples").elements().map { sample ->
+                val values = sample.elements().toMutableList()
+                require(values.size in 3..4)
+                val x = values[0].number() + dx; val y = values[1].number() + dy
+                require(x.isFinite() && y.isFinite())
+                values[0] = JsonSlice.number(x); values[1] = JsonSlice.number(y)
+                JsonSlice.arrayOf(values)
+            }
+            next = replacing(next, token, payload.with("samples", JsonSlice.arrayOf(samples)).raw)
+        }
+        if (next !== state) { commit(next); correctable.removeAll(selected) }
+    }
+
     @Throws(SessionException::class)
     fun undo(): Boolean = sessionBoundary {
         ensureOpen()

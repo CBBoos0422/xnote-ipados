@@ -41,6 +41,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private let builder = CanvasFrameBuilder()
     private let capture = PencilCaptureView()
     private let input = InkInputController()
+    private let selectionUnderlay = CAShapeLayer()
+    private let selectionOutline = CAShapeLayer()
+    private var selectionPreview: [CGPoint]?
     private var inputEpoch = -1
     private var wet: InkMesh?
     private var erased = Set<String>()
@@ -70,6 +73,13 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         }
         input.failed = { [weak self] in self?.showFailure() }
         input.retire = { [weak self] id in self?.capture.forgetEstimates(for: id) }
+        for outline in [selectionUnderlay, selectionOutline] {
+            outline.fillColor = UIColor.clear.cgColor; outline.lineDashPattern = [6, 4]
+            layer.addSublayer(outline)
+        }
+        selectionUnderlay.strokeColor = UIColor.white.cgColor; selectionUnderlay.lineWidth = 3
+        selectionOutline.strokeColor = UIColor.black.cgColor; selectionOutline.lineWidth = 1
+        input.selectionPreview = { [weak self] points in self?.selectionPreview = points; self?.updateSelection() }
         NotificationCenter.default.addObserver(self, selector: #selector(deactivate), name: UIApplication.willResignActiveNotification, object: nil)
         failure.text = NSLocalizedString("document.renderFailed", comment: "")
         failure.textColor = .black; failure.backgroundColor = .white
@@ -102,6 +112,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         guard metal.clearColor.red != grey else { return }
         metal.clearColor = MTLClearColorMake(grey, grey, grey, 1)
         metal.setNeedsDisplay()
+        updateSelection()
     }
     override func layoutSubviews() {
         super.layoutSubviews(); metal.frame = bounds; capture.frame = bounds
@@ -119,6 +130,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             capture.invalidate(); input.invalidate()
             input.editor = editor; inputEpoch = editor.inputEpoch
         }
+        updateSelection()
         #if XNOTES_UI_TESTING
         if editor.testInkReplay != replaySerial {
             replaySerial = editor.testInkReplay
@@ -136,11 +148,24 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         if case .began = event, frameData.activeLayer != input.editor?.activeLayer { return }
         // 书写提交不依赖旧帧的几何；后台重建期间也必须接收下一笔。
         // 橡皮命中依赖帧中的对象/位置，仍需等待当前 revision 的几何。
-        if case .began = event, input.editor?.tool == .eraser,
+        if case .began = event, (input.editor?.tool == .eraser || input.editor?.tool == .lasso),
            frameData.revision != input.editor?.revision { return }
         input.receive(event, viewport: viewport, frame: frameData)
     }
     @objc private func deactivate() { capture.invalidate(); input.invalidate() }
+    private func updateSelection() {
+        let bounds = input.editor?.selectionBounds
+        let points = selectionPreview ?? (input.editor?.tool == .lasso ? bounds.map(InkInputController.corners) : nil)
+        let path = UIBezierPath()
+        if let points, let viewport, let first = points.first {
+            path.move(to: viewport.viewPoint(first))
+            for point in points.dropFirst() { path.addLine(to: viewport.viewPoint(point)) }
+            if points.count > 2 { path.close() }
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        selectionUnderlay.path = path.cgPath; selectionOutline.path = path.cgPath
+        CATransaction.commit()
+    }
     func show(_ snapshot: DocumentCanvasSnapshot) throws {
         guard requested?.0 != snapshot.revision || requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID else { return }
         let newPage = requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID
@@ -241,12 +266,12 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     @objc private func panPage(_ gesture: UIPanGestureRecognizer) {
         guard gesture.state == .changed, !input.isActive else { return }
-        do { try viewport?.pan(by: gesture.translation(in: self)); gesture.setTranslation(.zero, in: self); metal.setNeedsDisplay() }
+        do { try viewport?.pan(by: gesture.translation(in: self)); gesture.setTranslation(.zero, in: self); metal.setNeedsDisplay(); updateSelection() }
         catch { showFailure() }
     }
     @objc private func zoomPage(_ gesture: UIPinchGestureRecognizer) {
         guard gesture.state == .changed, !input.isActive else { return }
-        do { try viewport?.zoom(by: gesture.scale, at: gesture.location(in: self)); gesture.scale = 1; metal.setNeedsDisplay() }
+        do { try viewport?.zoom(by: gesture.scale, at: gesture.location(in: self)); gesture.scale = 1; metal.setNeedsDisplay(); updateSelection() }
         catch { showFailure() }
     }
     #if XNOTES_UI_TESTING
@@ -258,6 +283,14 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             PencilCaptureView.Sample(timestamp: t, location: viewport.viewPoint(CGPoint(x: x, y: y)), force: pressure,
                 maximumForce: 1, altitude: .pi / 2, azimuth: 0, roll: nil, estimationIndex: estimate,
                 estimated: pending ? [.force, .location] : [], awaitingUpdate: pending ? [.force, .location] : [])
+        }
+        if input.editor?.tool == .lasso {
+            let moving = input.editor?.selectedTokens.isEmpty == false
+            receive(.began(id, moving ? sample(500, 500, 1) : sample(250, 350, 1)))
+            receive(.moved(id, actual: moving ? [sample(600, 550, 1.01)] : [sample(950, 350, 1.01), sample(950, 650, 1.02), sample(250, 650, 1.03)], predicted: []))
+            if cancelled { receive(.cancelled(id)) }
+            else { receive(.ended(id, moving ? [sample(600, 550, 1.04)] : [sample(250, 350, 1.04)])) }
+            return
         }
         receive(.began(id, sample(300, 400, 1, estimate: 42, pending: true)))
         receive(.moved(id, actual: [sample(500, 600, 1.01), sample(700, 400, 1.02)],
