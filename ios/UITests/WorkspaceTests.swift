@@ -1,0 +1,83 @@
+import XCTest
+
+final class WorkspaceTests: XCTestCase {
+    @MainActor
+    func testFloatingToolsAndSidebarSwitchPreserveNotes() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        let landscape = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape"
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        app.launchArguments += ["--document-ui-testing", "--disable-debounce-testing", "-AppleLanguages", "(\(language))"]
+        app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20))
+        capture("07-workspace-home")
+        XCTAssertFalse(app.buttons["probe.tab.input"].exists)
+        app.buttons["library.create"].tap()
+        let title = app.staticTexts["document.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        let first = title.label
+        let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
+        func count(_ value: String) {
+            expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: page)
+            waitForExpectations(timeout: 15)
+        }
+        count("0")
+        // 除紧凑文档栏和系统安全区外，画布不再被三行工具与底栏挤占。
+        XCTAssertGreaterThan(page.frame.height / app.frame.height, 0.85)
+        app.buttons["test.storageReplay"].tap()
+        count("1")
+        let handle = app.descendants(matching: .any).matching(identifier: "workspace.drag.tools").firstMatch
+        XCTAssertTrue(handle.exists)
+        handle.doubleTap()
+        let before = handle.frame
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.40)))
+        XCTAssertGreaterThan(handle.frame.midY, before.midY + 40)
+        let moved = handle.frame
+        XCTAssertTrue(app.buttons["tool.pen"].isHittable)
+        capture("08-workspace-floating-tools")
+        app.buttons["workspace.sidebarToggle"].tap()
+        capture("09-workspace-sidebar")
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["workspace.hideSidebar"].exists)
+        XCTAssertTrue(app.textFields["library.search"].exists)
+        app.buttons["library.create"].tap()
+        expectation(for: NSPredicate(format: "label != %@", first), evaluatedWith: title)
+        waitForExpectations(timeout: 15)
+        let second = title.label
+        count("0")
+        app.buttons["test.storageReplay"].tap()
+        count("1")
+        app.buttons["workspace.sidebarToggle"].tap()
+        let firstRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.document.", first)).firstMatch
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 5))
+        firstRow.tap()
+        expectation(for: NSPredicate(format: "label == %@", first), evaluatedWith: title)
+        waitForExpectations(timeout: 15)
+        count("1")
+        XCTAssertFalse(app.buttons["library.create"].exists)
+        XCTAssertEqual(handle.frame.midY, moved.midY, accuracy: 4)
+        app.terminate(); app.launch()
+        let secondRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.document.", second)).firstMatch
+        XCTAssertTrue(secondRow.waitForExistence(timeout: 20))
+        secondRow.tap()
+        count("1") // 关闭定时保存后，侧栏切换仍必须把第二份笔记落盘。
+        XCTAssertEqual(handle.frame.midY, moved.midY, accuracy: 4)
+        XCUIDevice.shared.orientation = landscape ? .portrait : .landscapeLeft
+        expectation(for: NSPredicate { _, _ in (app.frame.width > app.frame.height) == !landscape }, evaluatedWith: app)
+        waitForExpectations(timeout: 10)
+        // 直接等待可触达控件，旋转后的几何由系统重新布局。
+        XCTAssertTrue(app.buttons["tool.pen"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["tool.pen"].isHittable)
+        XCTAssertTrue(app.buttons["document.addPage"].isHittable)
+        XCTAssertTrue(app.frame.contains(handle.frame))
+        capture("10-workspace-rotated")
+        handle.doubleTap()
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+    }
+    @MainActor private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+    }
+}

@@ -46,3 +46,15 @@
 "tool.pen" = "笔";
 "tool.highlighter" = "荧光笔";
 "tool.eraser" = "整笔橡皮";
+"workspace.local" = "保存在此 iPad";
+"workspace.resume" = "选择一份笔记，或开始新的一页。";
+"workspace.emptyHint" = "笔记会自动保存在此 iPad 上。";
+"workspace.search" = "查找笔记";
+"workspace.noResults" = "没有找到匹配的笔记。";
+"workspace.clearSearch" = "清除搜索";
+"workspace.toggleSidebar" = "显示或收起笔记栏";
+"workspace.hideSidebar" = "收起笔记栏";
+"workspace.home" = "返回笔记主页";
+"workspace.movePanel" = "移动工具栏";
+"workspace.moveHint" = "拖动可移动，双击可恢复默认位置。";
+"workspace.resetTools" = "重置工具栏位置";

@@ -94,6 +94,7 @@ final class EditingDocument: ObservableObject {
             throw error
         }
     }
+    func suspendInput() { inputEpoch += 1 }
     func close() async throws {
         inputEpoch += 1
         try await save()
@@ -268,7 +269,8 @@ final class DocumentLibraryModel: ObservableObject {
             do { try await task.value; closing.removeValue(forKey: id) }
             catch { closing.removeValue(forKey: id); editors[id] = editor; owners[id] = [owner]; throw error }
         }
-        try await refresh()
+        // 会话已成功关闭后，列表刷新失败不能把 UI 留在已关闭的编辑器上。
+        try? await refresh()
     }
     func saveAll() async {
         let lease = BackgroundSaveLease()

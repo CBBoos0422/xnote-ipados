@@ -25,6 +25,8 @@ iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑�
 
 本 Fork 后续只推进 iPadOS，Android 功能源码保持冻结，用作功能参考与独立格式兼容对照。正式 KMP 核心位于 `shared/`，不接入 Android 生产运行路径。
 
+当前 UI 开发分支增加笔记主页搜索、可收起的左侧笔记栏、圆角可拖动的绘图和翻页工具栏，位置在重启后保留。编辑时只保留紧凑文档栏，扩大纸面区域；开发探针导航改为显式诊断启动时显示。真实交互验收与已发现的问题见[工作区 UI 记录](docs/movinkpad/ipados-workspace-ui-2026-11-30.md)，未通过检查的提交不视为可用版本。
+
 已开始 P0 输入状态探针，Swift 单元测试 3 项通过，见 [起步记录](docs/movinkpad/ipados-input-probe-2026-11-05.md)。已建立最低支持 iPadOS 15.6 的 Xcode 输入探针工程，无签名模拟器构建及启动通过，Swift/Kotlin 采样模型修改与编解码已在 iOS 模拟器执行验证；尚无可日常使用的 iPad 笔记应用，见 [P0 环境与工程记录](docs/movinkpad/ipados-p0-environment-2026-11-05.md)。范围、架构、实施阶段和验收门槛见 [iPadOS 第一版移植计划](docs/movinkpad/ipados-port-plan-2026-11-05.md)。
 
 ## PDF 保存与备份
