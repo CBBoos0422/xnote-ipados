@@ -20,6 +20,23 @@ class SharedManifestCompatibilityTest {
         .first { File(it, "settings.gradle.kts").isFile }
     private val android = DocumentCodec(FakeImageCodec(), FakeTextMeasurer())
     private val shared = NoteCodec()
+    @Test fun transformedStrokeAndPageOrderRemainEditableByAndroid() {
+        val session = com.xnotes.shared.session.DocumentSession(shared.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 100.0, 200.0, 300.0), "transform-reference")
+        val token = session.append(0, shared.strokeJSON(SampleBatch(doubleArrayOf(10.0, 0.0, 0.5, 0.0, 20.0, 0.0, 0.7, 1.0)), 4.0, false, "default", -16777216))
+        session.transformStrokes(listOf(token), 0.0, 0.0, 2.0, Math.PI / 2)
+        session.appendBlankPage(300.0, 400.0); session.reorderPage(0, 1)
+        var note = session.snapshot.document
+        repeat(2) {
+            val decoded = read(zip(mapOf("manifest.json" to note.manifestJSON().encodeToByteArray(), BundleIdentity.ENTRY to note.identityJSON()!!.encodeToByteArray())))
+            assertEquals(300.0, decoded.pages[0].width, 0.0001)
+            val stroke = decoded.pages[1].items.single() as Stroke
+            assertEquals(0.0, stroke.samples.first().x, 0.0001)
+            assertEquals(20.0, stroke.samples.first().y, 0.0001)
+            val archive = entries(write(decoded))
+            note = shared.open(archive.getValue("manifest.json").decodeToString(), archive.getValue(BundleIdentity.ENTRY).decodeToString())
+            assertEquals(8.0, JSONObject(note.page(1).item(0).propertyJSON("config")!!).getDouble("base_width"), 0.0001)
+        }
+    }
     @Test fun canvasLayersAndNegativeCoordinatesSurviveTwoAndroidRounds() {
         val canvasCodec = CanvasCodec(FakeImageCodec(), FakeTextMeasurer())
         val session = com.xnotes.shared.session.DocumentSession(shared.createCanvas("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 300.0), "canvas-reference")

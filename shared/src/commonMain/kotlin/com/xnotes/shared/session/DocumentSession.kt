@@ -95,6 +95,23 @@ class DocumentSession @Throws(SessionException::class) constructor(
         page
     }
 
+    @Throws(SessionException::class)
+    fun removePage(page: Int) = sessionBoundary {
+        ensureOpen()
+        val document = state.document.removePage(page)
+        val removed = state.tokens[page].toSet()
+        commit(State(document, state.tokens.filterIndexed { index, _ -> index != page }))
+        correctable.removeAll(removed)
+    }
+    @Throws(SessionException::class)
+    fun reorderPage(from: Int, to: Int) = sessionBoundary {
+        ensureOpen()
+        if (from == to) return@sessionBoundary
+        val document = state.document.reorderPage(from, to)
+        val tokens = state.tokens.toMutableList(); tokens.add(to, tokens.removeAt(from))
+        commit(State(document, tokens))
+    }
+
     /** 一次完整笔画（或其他对象）对应一次撤销；预测点不能传到此接口。 */
     @Throws(SessionException::class)
     fun append(page: Int, itemJSON: String, acceptsCorrections: Boolean = false): String = sessionBoundary {
@@ -163,6 +180,23 @@ class DocumentSession @Throws(SessionException::class) constructor(
                 JsonSlice.arrayOf(values)
             }
             next = replacing(next, token, payload.with("samples", JsonSlice.arrayOf(samples)).raw)
+        }
+        if (next !== state) { commit(next); correctable.removeAll(selected) }
+    }
+
+    @Throws(SessionException::class)
+    fun transformStrokes(tokens: List<String>, centerX: Double, centerY: Double, scale: Double, radians: Double) = sessionBoundary {
+        ensureOpen()
+        require(centerX.isFinite() && centerY.isFinite() && scale.isFinite() && scale in 0.01..100.0 && radians.isFinite())
+        var next = state
+        val selected = tokens.toSet()
+        for (token in selected) {
+            val (pageIndex, index) = locate(state, token) ?: continue
+            val page = state.document.page(pageIndex)
+            val item = page.item(index)
+            val layer = (0 until page.layerCount).map { page.layer(it) }.single { it.id == item.layerId }
+            require(layer.visible && !layer.locked && item.propertyJSON("locked") != "true")
+            next = State(next.document.transformStroke(pageIndex, index, centerX, centerY, scale, radians), next.tokens)
         }
         if (next !== state) { commit(next); correctable.removeAll(selected) }
     }
