@@ -1,4 +1,5 @@
 import SwiftUI
+import DocumentStore
 
 struct DocumentLibraryScreen: View {
     @StateObject private var library = DocumentLibraryModel.shared
@@ -6,125 +7,277 @@ struct DocumentLibraryScreen: View {
     @State private var editor: EditingDocument?
     @State private var busy = false
     @State private var failure = false
+    @State private var sidebar = false
+    @State private var query = ""
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
+    private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.s16) {
-            if let editor {
-                DocumentSessionScreen(editor: editor, close: close)
-            } else {
-                HStack {
-                    Text("library.title").font(.system(size: TextSize.heading)).accessibilityIdentifier("library.title")
-                    Spacer()
-                    Button("library.create", action: create).buttonStyle(ProbeButtonStyle(selected: true))
-                        .accessibilityIdentifier("library.create")
-                }
-                if library.documents.isEmpty {
-                    Text("library.empty").font(.system(size: TextSize.body))
-                    Spacer()
-                } else {
-                    ScrollView {
-                        VStack(spacing: Space.s8) {
-                            ForEach(library.documents, id: \.id) { record in
-                                Button { open(record.id) } label: {
-                                    HStack {
-                                        Text(record.title)
-                                        Spacer()
-                                        Text(record.modified, style: .date)
-                                    }.frame(minHeight: minTouchTarget)
-                                        // 行中间是 Spacer；整行都必须命中，不能只点到文字时才打开。
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(ProbeButtonStyle(selected: false))
-                                    .accessibilityIdentifier("library.document.\(record.id)")
+        GeometryReader { area in
+            Group {
+                if let editor {
+                    DocumentSessionScreen(editor: editor, sidebar: $sidebar, close: close)
+                        .overlay(alignment: .topLeading) {
+                            if sidebar {
+                                noteSidebar
+                                    .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
+                                    .padding(Space.s8).padding(.top, WorkspaceMetrics.header)
                             }
                         }
-                    }
+                } else {
+                    home
                 }
             }
-            if busy { ProgressView().tint(scheme == .dark ? .white : .black).accessibilityIdentifier("library.busy") }
+            .disabled(busy)
+            .overlay {
+                if busy {
+                    ProgressView().tint(palette.ink).padding(Space.s24)
+                        .background(palette.paper).clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
+                        .accessibilityIdentifier("library.busy")
+                }
+            }
         }
-        .padding(Space.s16)
-        .foregroundColor(scheme == .dark ? .white : .black)
-        .background(scheme == .dark ? Color.black : Color.white)
-        .disabled(busy)
+        .foregroundColor(palette.ink).background(palette.surface)
         .task { do { try await library.refresh() } catch { failure = true } }
         .onChange(of: phase) { value in if value == .background { Task { await library.saveAll() } } }
         .alert("document.operationFailed", isPresented: $failure) {
             Button("common.ok", role: .cancel) { }
         } message: { Text("document.preserved") }
     }
-    private func create() {
-        busy = true
-        Task { defer { busy = false }; do { editor = try await library.create(owner: owner) } catch { failure = true } }
+
+    private var home: some View {
+        VStack(alignment: .leading, spacing: Space.s24) {
+            HStack {
+                Image(systemName: "book.closed").font(.system(size: TextSize.heading))
+                Text("XNotes").font(.system(size: TextSize.heading, weight: .semibold))
+                Spacer()
+                Text("workspace.local").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: Space.s8) {
+                    Text("library.title").font(.system(size: TextSize.title, weight: .semibold))
+                        .accessibilityIdentifier("library.title")
+                    Text("workspace.resume").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+                }
+                Spacer()
+                createButton
+            }
+            search
+            if library.documents.isEmpty {
+                VStack(spacing: Space.s16) {
+                    Image(systemName: "doc.text").font(.system(size: TextSize.title))
+                    Text("library.empty").font(.system(size: TextSize.heading))
+                    Text("workspace.emptyHint").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                documentRows
+            }
+        }
+        .padding(Space.s24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.paper)
     }
-    private func open(_ id: String) {
-        busy = true
-        Task { defer { busy = false }; do { editor = try await library.open(id, owner: owner) } catch { failure = true } }
+    private var noteSidebar: some View {
+        VStack(alignment: .leading, spacing: Space.s8) {
+            HStack {
+                Text("library.title").font(.system(size: TextSize.heading, weight: .semibold))
+                Spacer()
+                Button { sidebar = false } label: { WorkspaceIcon(key: "workspace.hideSidebar", symbol: "sidebar.left") }
+                    .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("workspace.hideSidebar")
+            }
+            search
+            createButton
+            documentRows
+        }
+        .padding(Space.s8).background(palette.paper)
+        .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
+        .overlay(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius).stroke(palette.line))
+        .accessibilityIdentifier("workspace.sidebar")
     }
-    private func close() {
-        guard let current = editor else { return }
+    private var search: some View {
+        HStack(spacing: Space.s8) {
+            Image(systemName: "magnifyingglass").foregroundColor(palette.secondary)
+            TextField("workspace.search", text: $query)
+                .textFieldStyle(.plain).font(.system(size: TextSize.body))
+                .accessibilityIdentifier("library.search")
+            if !query.isEmpty {
+                Button { query = "" } label: { WorkspaceIcon(key: "workspace.clearSearch", symbol: "xmark") }
+                    .buttonStyle(WorkspaceButtonStyle())
+            }
+        }
+        .padding(.horizontal, Space.s8).frame(minHeight: minTouchTarget)
+        .background(palette.surface).clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
+    }
+    private var createButton: some View {
+        Button { replace(with: nil) } label: {
+            Label("library.create", systemImage: "plus").padding(.horizontal, Space.s16)
+        }.buttonStyle(WorkspaceButtonStyle(selected: true)).accessibilityIdentifier("library.create")
+    }
+    private var filtered: [DocumentRecord] {
+        library.documents.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+    }
+    private var documentRows: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Space.s4) {
+                if filtered.isEmpty {
+                    Text("workspace.noResults").font(.system(size: TextSize.body)).foregroundColor(palette.secondary).padding(Space.s16)
+                }
+                ForEach(filtered, id: \.id) { record in
+                    Button { replace(with: record.id) } label: {
+                        HStack(spacing: Space.s8) {
+                            Image(systemName: "doc.text")
+                            VStack(alignment: .leading, spacing: Space.s4) {
+                                Text(record.title).lineLimit(1)
+                                Text(record.modified, style: .date).font(.system(size: TextSize.body))
+                                    .opacity(0.65)
+                            }
+                            Spacer(minLength: Space.s8)
+                            if editor?.id == record.id { Image(systemName: "checkmark") }
+                        }.padding(.horizontal, Space.s8).frame(maxWidth: .infinity, minHeight: minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(WorkspaceButtonStyle(selected: editor?.id == record.id))
+                    .accessibilityLabel(Text(record.title))
+                    .accessibilityIdentifier("library.document.\(record.id)")
+                }
+            }
+        }
+    }
+
+    /// 新文档先取得独立 owner，旧文档保存且关闭成功才替换界面。
+    /// 打开失败保留旧会话；busy 阻止并发切换和等待期间继续书写。
+    private func replace(with id: String?) {
+        guard !busy else { return }
+        if let id, id == editor?.id { sidebar = false; return }
         busy = true
+        let previous = editor
+        previous?.suspendInput()
+        let previousOwner = owner
+        let candidateOwner = UUID()
         Task {
             defer { busy = false }
-            do { try await library.release(current.id, owner: owner); editor = nil } catch { failure = true }
+            var candidate: EditingDocument?
+            do {
+                try await previous?.save()
+                if let id { candidate = try await library.open(id, owner: candidateOwner) }
+                else { candidate = try await library.create(owner: candidateOwner) }
+                if let previous { try await library.release(previous.id, owner: previousOwner) }
+                editor = candidate; owner = candidateOwner; sidebar = false; query = ""
+            } catch {
+                if let candidate { try? await library.release(candidate.id, owner: candidateOwner) }
+                failure = true
+            }
+        }
+    }
+    private func close() {
+        guard !busy, let current = editor else { return }
+        busy = true; current.suspendInput()
+        Task {
+            defer { busy = false }
+            do { try await library.release(current.id, owner: owner); editor = nil; sidebar = false; query = "" }
+            catch { failure = true }
         }
     }
 }
 
 private struct DocumentSessionScreen: View {
     @ObservedObject var editor: EditingDocument
+    @Binding var sidebar: Bool
     let close: () -> Void
-    @Environment(\.colorScheme) private var scheme
     @State private var failure = false
+    @Environment(\.colorScheme) private var scheme
+    private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
+
     var body: some View {
-        VStack(spacing: Space.s16) {
-            HStack(spacing: Space.s16) {
-                Button("document.close", action: close).buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("document.close")
-                Text(editor.title).font(.system(size: TextSize.heading)).accessibilityIdentifier("document.title")
-                Spacer()
-                Text(LocalizedStringKey(editor.saveKey)).accessibilityIdentifier("document.saveStatus")
-                Button("document.save") { Task { do { try await editor.save() } catch { failure = true } } }
-                    .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("document.save")
+        VStack(spacing: Space.none) {
+            header
+            GeometryReader { area in
+                let vertical = area.size.width < WorkspaceMetrics.compactWidth
+                PagedCanvas(editor: editor)
+                    .id(editor.id)
+                    .overlay {
+                        FloatingWorkspacePanel(name: "tools", vertical: vertical, x: 0.5, y: 0) {
+                            if vertical { VStack(spacing: Space.none) { tools } }
+                            else { HStack(spacing: Space.none) { tools } }
+                        }
+                    }
+                    .overlay {
+                        FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages }
+                    }
+                    .overlay(alignment: .bottomTrailing) { testControls }
             }
-            HStack(spacing: Space.s8) {
-                ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
-                    Button { editor.tool = tool } label: { Text(NSLocalizedString("tool." + tool.rawValue, comment: "")) }
-                        .buttonStyle(ProbeButtonStyle(selected: editor.tool == tool))
-                        .accessibilityIdentifier("tool.\(tool.rawValue)")
-                }
-                Spacer()
-                #if XNOTES_UI_TESTING
-                if ProcessInfo.processInfo.arguments.contains("--ink-ui-testing") {
-                    Button("test.replay") { editor.testInkReplay += 1 }
-                        .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("test.inkReplay")
-                    Button("Cancel replay") { editor.testInkCancel += 1 }
-                        .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("test.inkCancel")
-                    Text(editor.testInkEvidence()).accessibilityIdentifier("test.inkEvidence")
-                }
-                #endif
-            }
-            PagedCanvas(editor: editor).frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack {
-                Button("document.previousPage") { perform { try editor.navigate(by: -1) } }
-                    .disabled(editor.pageIndex == 0).accessibilityIdentifier("document.previousPage")
-                Text("\(editor.pageIndex + 1)/\(editor.pageCount)").accessibilityIdentifier("document.pageNumber")
-                Button("document.nextPage") { perform { try editor.navigate(by: 1) } }
-                    .disabled(editor.pageIndex + 1 == editor.pageCount).accessibilityIdentifier("document.nextPage")
-                Button("document.addPage") { perform { try editor.appendPage() } }.accessibilityIdentifier("document.addPage")
-                Button("document.undo") { perform { try editor.undo() } }.disabled(!editor.canUndo).accessibilityIdentifier("document.undo")
-                Button("document.redo") { perform { try editor.redo() } }.disabled(!editor.canRedo).accessibilityIdentifier("document.redo")
-                Spacer()
-                #if XNOTES_UI_TESTING
-                if ProcessInfo.processInfo.arguments.contains("--document-ui-testing") {
-                    Button("test.replay") { do { try editor.replayStorageSample() } catch { failure = true } }
-                        .buttonStyle(ProbeButtonStyle(selected: false)).accessibilityIdentifier("test.storageReplay")
-                }
-                #endif
-            }.font(.system(size: TextSize.body)).buttonStyle(ProbeButtonStyle(selected: false))
-        }.alert("document.operationFailed", isPresented: $failure) {
+        }
+        .background(palette.surface)
+        .alert("document.operationFailed", isPresented: $failure) {
             Button("common.ok", role: .cancel) { }
         } message: { Text("document.preserved") }
+    }
+    private var header: some View {
+        HStack(spacing: Space.s8) {
+            Button { sidebar.toggle() } label: { WorkspaceIcon(key: "workspace.toggleSidebar", symbol: "sidebar.left") }
+                .buttonStyle(WorkspaceButtonStyle(selected: sidebar)).accessibilityIdentifier("workspace.sidebarToggle")
+            Button(action: close) { WorkspaceIcon(key: "workspace.home", symbol: "house") }
+                .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.close")
+            Text(editor.title).font(.system(size: TextSize.body, weight: .semibold)).lineLimit(1)
+                .accessibilityIdentifier("document.title")
+            Spacer(minLength: Space.none)
+            Text(LocalizedStringKey(editor.saveKey)).font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+                .lineLimit(1).accessibilityIdentifier("document.saveStatus")
+            Button { Task { do { try await editor.save() } catch { failure = true } } } label: {
+                WorkspaceIcon(key: "document.save", symbol: "checkmark.circle")
+            }.buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.save")
+        }
+        .padding(.horizontal, Space.s8).frame(height: WorkspaceMetrics.header).background(palette.paper)
+    }
+    @ViewBuilder private var tools: some View {
+        ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
+            Button { editor.tool = tool } label: { WorkspaceIcon(key: "tool." + tool.rawValue, symbol: symbol(tool)) }
+                .buttonStyle(WorkspaceButtonStyle(selected: editor.tool == tool))
+                .accessibilityLabel(Text(LocalizedStringKey("tool." + tool.rawValue)))
+                .accessibilityIdentifier("tool.\(tool.rawValue)")
+        }
+        Button { perform { try editor.undo() } } label: { WorkspaceIcon(key: "document.undo", symbol: "arrow.uturn.backward") }
+            .disabled(!editor.canUndo).buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.undo")
+        Button { perform { try editor.redo() } } label: { WorkspaceIcon(key: "document.redo", symbol: "arrow.uturn.forward") }
+            .disabled(!editor.canRedo).buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.redo")
+    }
+    private var pages: some View {
+        HStack(spacing: Space.none) {
+            Button { perform { try editor.navigate(by: -1) } } label: { WorkspaceIcon(key: "document.previousPage", symbol: "chevron.left") }
+                .disabled(editor.pageIndex == 0).accessibilityIdentifier("document.previousPage")
+            Text("\(editor.pageIndex + 1)/\(editor.pageCount)").font(.system(size: TextSize.body)).monospacedDigit()
+                .frame(minWidth: minTouchTarget).accessibilityIdentifier("document.pageNumber")
+            Button { perform { try editor.navigate(by: 1) } } label: { WorkspaceIcon(key: "document.nextPage", symbol: "chevron.right") }
+                .disabled(editor.pageIndex + 1 == editor.pageCount).accessibilityIdentifier("document.nextPage")
+            Button { perform { try editor.appendPage() } } label: { WorkspaceIcon(key: "document.addPage", symbol: "plus") }
+                .accessibilityIdentifier("document.addPage")
+        }.buttonStyle(WorkspaceButtonStyle())
+    }
+    @ViewBuilder private var testControls: some View {
+        #if XNOTES_UI_TESTING
+        VStack(spacing: Space.none) {
+            if ProcessInfo.processInfo.arguments.contains("--ink-ui-testing") {
+                Button("test.replay") { editor.testInkReplay += 1 }.accessibilityIdentifier("test.inkReplay")
+                Button("Cancel replay") { editor.testInkCancel += 1 }.accessibilityIdentifier("test.inkCancel")
+                Text(editor.testInkEvidence()).accessibilityIdentifier("test.inkEvidence")
+            }
+            if ProcessInfo.processInfo.arguments.contains("--document-ui-testing") {
+                Button("test.replay") { perform { try editor.replayStorageSample() } }.accessibilityIdentifier("test.storageReplay")
+            }
+        }.font(.system(size: TextSize.body)).buttonStyle(WorkspaceButtonStyle())
+            .background(palette.paper).clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
+            .padding(Space.s8).padding(.bottom, minTouchTarget + Space.s16)
+        #endif
+    }
+    private func symbol(_ tool: DrawingTool) -> String {
+        switch tool {
+        case .pen: return "pencil.tip"
+        case .highlighter: return "highlighter"
+        case .eraser:
+            if #available(iOS 16, *) { return "eraser" }
+            return "pencil.slash"
+        }
     }
     private func perform(_ action: () throws -> Void) { do { try action() } catch { failure = true } }
 }

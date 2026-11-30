@@ -46,3 +46,15 @@
 "tool.pen" = "Pen";
 "tool.highlighter" = "Highlighter";
 "tool.eraser" = "Stroke eraser";
+"workspace.local" = "On this iPad";
+"workspace.resume" = "Choose a note or start a new page.";
+"workspace.emptyHint" = "Your notes are saved automatically on this iPad.";
+"workspace.search" = "Find a note";
+"workspace.noResults" = "No matching notes.";
+"workspace.clearSearch" = "Clear search";
+"workspace.toggleSidebar" = "Show or hide notes";
+"workspace.hideSidebar" = "Hide notes";
+"workspace.home" = "Back to notes";
+"workspace.movePanel" = "Move toolbar";
+"workspace.moveHint" = "Drag to move. Double-tap to reset its position.";
+"workspace.resetTools" = "Reset toolbar position";

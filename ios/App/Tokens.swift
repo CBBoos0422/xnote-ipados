@@ -4,10 +4,23 @@ import SwiftUI
 enum TextSize {
     static let body: CGFloat = 13
     static let heading: CGFloat = 18
+    static let title: CGFloat = 28
+    static let icon: CGFloat = 19
 }
 enum Space {
     static let none: CGFloat = 0
     static let s8: CGFloat = 8
     static let s16: CGFloat = 16
+    static let s4: CGFloat = 4
+    static let s24: CGFloat = 24
 }
 let minTouchTarget: CGFloat = 48
+
+/// 工作区统一尺寸；浮动面板使用边线区分层次，不给纸张添加装饰阴影。
+enum WorkspaceMetrics {
+    static let radius: CGFloat = 16
+    static let controlRadius: CGFloat = 10
+    static let sidebar: CGFloat = 264
+    static let header: CGFloat = 56
+    static let compactWidth: CGFloat = 520
+}
