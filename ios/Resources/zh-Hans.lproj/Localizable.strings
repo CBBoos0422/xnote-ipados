@@ -63,6 +63,7 @@
 "library.createCanvas" = "新建画布";
 "library.untitledCanvas" = "画布 %d";
 "layers.title" = "图层";
+"common.cancel" = "取消";
 "layers.close" = "关闭图层";
 "layers.add" = "添加图层";
 "layers.previewNone" = "不显示缩略图";

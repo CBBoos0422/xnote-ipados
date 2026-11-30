@@ -63,6 +63,7 @@
 "library.createCanvas" = "New canvas";
 "library.untitledCanvas" = "Canvas %d";
 "layers.title" = "Layers";
+"common.cancel" = "Cancel";
 "layers.close" = "Close layers";
 "layers.add" = "Add layer";
 "layers.previewNone" = "No thumbnails";
