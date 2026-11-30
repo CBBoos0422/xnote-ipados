@@ -35,6 +35,8 @@ class PageTransformTest {
     @Test fun rotationAndScalePreservePressureLayerAndSingleUndo() {
         val session = DocumentSession(codec.createCanvas(id, 300.0), "transform")
         val token = session.append(0, ink(), true); val frozen = session.snapshot
+        assertFailsWith<SessionException> { session.correct(token, ink().replace("\"base_width\":4", "\"base_width\":8")) }
+        assertEquals(frozen.revision, session.revision)
         session.transformStrokes(listOf(token), 0.0, 0.0, 2.0, kotlin.math.PI / 2)
         val item = session.snapshot.document.page(0).item(0)
         assertTrue(item.propertyJSON("config")!!.contains("\"base_width\":8.0"))

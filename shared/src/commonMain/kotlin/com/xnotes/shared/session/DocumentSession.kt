@@ -196,7 +196,7 @@ class DocumentSession @Throws(SessionException::class) constructor(
             val item = page.item(index)
             val layer = (0 until page.layerCount).map { page.layer(it) }.single { it.id == item.layerId }
             require(layer.visible && !layer.locked && item.propertyJSON("locked") != "true")
-            next = replacing(next, token, item.transformedStroke(centerX, centerY, scale, radians))
+            next = State(next.document.transformStroke(pageIndex, index, centerX, centerY, scale, radians), next.tokens)
         }
         if (next !== state) { commit(next); correctable.removeAll(selected) }
     }
