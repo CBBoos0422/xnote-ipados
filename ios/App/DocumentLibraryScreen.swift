@@ -1,5 +1,7 @@
 import SwiftUI
 import DocumentStore
+import UniformTypeIdentifiers
+import LocalStorage
 
 struct DocumentLibraryScreen: View {
     @StateObject private var library = DocumentLibraryModel.shared
@@ -9,6 +11,8 @@ struct DocumentLibraryScreen: View {
     @State private var failure = false
     @State private var sidebar = false
     @State private var query = ""
+    @State private var importing = false
+    @State private var errorKey = "document.preserved"
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
@@ -40,10 +44,13 @@ struct DocumentLibraryScreen: View {
         }
         .foregroundColor(palette.ink).background(palette.surface)
         .task { do { try await library.refresh() } catch { failure = true } }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, UTType(filenameExtension: "xnote") ?? .data, UTType(filenameExtension: "xcanvas") ?? .data]) { result in
+            if case let .success(url) = result { replace(with: nil, source: url) }
+        }
         .onChange(of: phase) { value in if value == .background { Task { await library.saveAll() } } }
         .alert("document.operationFailed", isPresented: $failure) {
             Button("common.ok", role: .cancel) { }
-        } message: { Text("document.preserved") }
+        } message: { Text(LocalizedStringKey(errorKey)) }
     }
 
     private var home: some View {
@@ -61,6 +68,7 @@ struct DocumentLibraryScreen: View {
                     Text("workspace.resume").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
                 }
                 Spacer()
+                importButton
                 createButton
             }
             search
@@ -88,6 +96,7 @@ struct DocumentLibraryScreen: View {
             }
             search
             createButton
+            importButton
             documentRows
         }
         .padding(Space.s8).background(palette.paper)
@@ -113,6 +122,17 @@ struct DocumentLibraryScreen: View {
         Button { replace(with: nil) } label: {
             Label("library.create", systemImage: "plus").padding(.horizontal, Space.s16)
         }.buttonStyle(WorkspaceButtonStyle(selected: true)).accessibilityIdentifier("library.create")
+    }
+    @ViewBuilder private var importButton: some View {
+        Button { importing = true } label: { WorkspaceIcon(key: "library.import", symbol: "square.and.arrow.down") }
+            .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.import")
+        #if XNOTES_UI_TESTING
+        if ProcessInfo.processInfo.arguments.contains("--pdf-ui-testing") {
+            Button("Import test PDF") {
+                do { replace(with: nil, source: try EditorTestFixtures.pdf()) } catch { failure = true }
+            }.accessibilityIdentifier("test.importPDF")
+        }
+        #endif
     }
     private var filtered: [DocumentRecord] {
         library.documents.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
@@ -147,7 +167,7 @@ struct DocumentLibraryScreen: View {
 
     /// 新文档先取得独立 owner，旧文档保存且关闭成功才替换界面。
     /// 打开失败保留旧会话；busy 阻止并发切换和等待期间继续书写。
-    private func replace(with id: String?) {
+    private func replace(with id: String?, source: URL? = nil) {
         guard !busy else { return }
         if let id, id == editor?.id { sidebar = false; return }
         busy = true
@@ -160,12 +180,16 @@ struct DocumentLibraryScreen: View {
             var candidate: EditingDocument?
             do {
                 try await previous?.save()
-                if let id { candidate = try await library.open(id, owner: candidateOwner) }
+                if let source { candidate = try await library.importFile(source, owner: candidateOwner) }
+                else if let id { candidate = try await library.open(id, owner: candidateOwner) }
                 else { candidate = try await library.create(owner: candidateOwner) }
                 if let previous { try await library.release(previous.id, owner: previousOwner) }
                 editor = candidate; owner = candidateOwner; sidebar = false; query = ""
             } catch {
                 if let candidate { try? await library.release(candidate.id, owner: candidateOwner) }
+                if error as? DocumentStoreError == .duplicateDocument { errorKey = "document.duplicate" }
+                else if error as? PDFStoreError == .missingObject { errorKey = "document.missingPDF" }
+                else { errorKey = "document.preserved" }
                 failure = true
             }
         }
@@ -186,6 +210,12 @@ private struct DocumentSessionScreen: View {
     @Binding var sidebar: Bool
     let close: () -> Void
     @State private var failure = false
+    @State private var sharing: SharedArchive?
+    @State private var exported: URL?
+    @State private var exporting = false
+    #if XNOTES_UI_TESTING
+    @State private var portableEvidence = "pending"
+    #endif
     @Environment(\.colorScheme) private var scheme
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
 
@@ -209,6 +239,9 @@ private struct DocumentSessionScreen: View {
             }
         }
         .background(palette.surface)
+        .sheet(item: $sharing, onDismiss: {
+            if let exported { Task { await DocumentLibraryModel.shared.releaseExport(exported) }; self.exported = nil }
+        }) { ArchiveShare(url: $0.url) }
         .alert("document.operationFailed", isPresented: $failure) {
             Button("common.ok", role: .cancel) { }
         } message: { Text("document.preserved") }
@@ -222,6 +255,18 @@ private struct DocumentSessionScreen: View {
             Text(editor.title).font(.system(size: TextSize.body, weight: .semibold)).lineLimit(1)
                 .accessibilityIdentifier("document.title")
             Spacer(minLength: Space.none)
+            Button {
+                guard !exporting else { return }
+                exporting = true
+                Task {
+                    defer { exporting = false }
+                    do {
+                        let url = try await DocumentLibraryModel.shared.exportDocument(editor)
+                        exported = url; sharing = SharedArchive(url: url)
+                    } catch { failure = true }
+                }
+            } label: { WorkspaceIcon(key: "document.export", symbol: "square.and.arrow.up") }
+                .disabled(exporting).buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.export")
             Text(LocalizedStringKey(editor.saveKey)).font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
                 .lineLimit(1).accessibilityIdentifier("document.saveStatus")
             Button { Task { do { try await editor.save() } catch { failure = true } } } label: {
@@ -257,6 +302,18 @@ private struct DocumentSessionScreen: View {
     @ViewBuilder private var testControls: some View {
         #if XNOTES_UI_TESTING
         VStack(spacing: Space.none) {
+            if ProcessInfo.processInfo.arguments.contains("--pdf-ui-testing") {
+                Button("Verify portable PDF") {
+                    Task {
+                        do {
+                            let url = try await DocumentLibraryModel.shared.exportDocument(editor)
+                            portableEvidence = try await Task.detached { try EditorTestFixtures.verifyPortable(url) }.value ? "valid" : "invalid"
+                            await DocumentLibraryModel.shared.releaseExport(url)
+                        } catch { portableEvidence = "error" }
+                    }
+                }.accessibilityIdentifier("test.verifyPortable")
+                Text(portableEvidence).accessibilityIdentifier("test.portableEvidence")
+            }
             if ProcessInfo.processInfo.arguments.contains("--ink-ui-testing") {
                 Button("test.replay") { editor.testInkReplay += 1 }.accessibilityIdentifier("test.inkReplay")
                 Button("Cancel replay") { editor.testInkCancel += 1 }.accessibilityIdentifier("test.inkCancel")

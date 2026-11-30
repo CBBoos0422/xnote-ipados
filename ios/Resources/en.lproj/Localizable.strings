@@ -58,3 +58,8 @@
 "workspace.movePanel" = "Move toolbar";
 "workspace.moveHint" = "Drag to move. Double-tap to reset its position.";
 "workspace.resetTools" = "Reset toolbar position";
+
+"library.import" = "Import PDF or note";
+"document.export" = "Share editable note";
+"document.duplicate" = "This note already exists. Open the existing note to keep its edits.";
+"document.missingPDF" = "The original PDF is missing. Import a portable note with its original PDF.";

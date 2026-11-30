@@ -33,7 +33,15 @@ final class MetalInkRendererTests: XCTestCase {
         XCTAssertEqual(Int(screened[pixel + 2]), 128, accuracy: 1)
     }
 
-    private func render(_ meshes: [InkMesh]) throws -> [UInt8] {
+    func testPDFTextureAndInkUseSameViewport() throws {
+        let stroke = try InkMesh(ribbon: [16, 32, 4, 48, 32, 4], color: SIMD4(0, 0, 0, 1))
+        let pixels = try render([stroke], page: true)
+        XCTAssertEqual(pixels[0], 255) // 蓝底稿：BGRA。
+        XCTAssertEqual(pixels[2], 0)
+        XCTAssertEqual(pixels[32 * 64 * 4 + 32 * 4], 0) // 中央正式笔迹覆盖底稿。
+    }
+
+    private func render(_ meshes: [InkMesh], page: Bool = false) throws -> [UInt8] {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Runner must provide Metal for rendering evidence")
         let queue = try XCTUnwrap(device.makeCommandQueue())
         let target = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 64, height: 64, mipmapped: false)
@@ -49,7 +57,17 @@ final class MetalInkRendererTests: XCTestCase {
         pass.stencilAttachment.texture = depth; pass.stencilAttachment.loadAction = .clear; pass.stencilAttachment.clearStencil = 0
         let command = try XCTUnwrap(queue.makeCommandBuffer())
         let encoder = try XCTUnwrap(command.makeRenderCommandEncoder(descriptor: pass))
-        try MetalInkRenderer(device: device).encode(meshes: meshes, transform: SIMD4(2.0 / 64, -2.0 / 64, -1, 1), into: encoder)
+        let renderer = try MetalInkRenderer(device: device)
+        let transform = SIMD4<Float>(2.0 / 64, -2.0 / 64, -1, 1)
+        if page {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
+            descriptor.usage = .shaderRead; descriptor.storageMode = .shared
+            let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+            let pixel: [UInt8] = [255, 0, 0, 255]
+            pixel.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0,0,1,1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 4) }
+            try renderer.encodePage(texture: texture, width: 64, height: 64, transform: transform, into: encoder)
+        }
+        try renderer.encode(meshes: meshes, transform: transform, into: encoder)
         encoder.endEncoding(); command.commit(); command.waitUntilCompleted()
         XCTAssertNil(command.error)
         var bytes = [UInt8](repeating: 0, count: 64 * 64 * 4)
