@@ -8,6 +8,7 @@ struct PagesSidebar: View {
     @State private var start: Int32 = 0
     @State private var pageNumber = ""
     @State private var failure = false
+    @State private var deleting = false
     @FocusState private var enteringPage: Bool
     @Environment(\.colorScheme) private var scheme
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
@@ -18,8 +19,15 @@ struct PagesSidebar: View {
             HStack {
                 Text("pages.title").font(.system(size: TextSize.heading, weight: .semibold))
                 Spacer()
+                Menu {
+                    Button("pages.moveEarlier") { edit { try editor.movePage(by: -1) } }.disabled(editor.pageIndex == 0).accessibilityIdentifier("pages.moveEarlier")
+                    Button("pages.moveLater") { edit { try editor.movePage(by: 1) } }.disabled(editor.pageIndex + 1 == editor.pageCount).accessibilityIdentifier("pages.moveLater")
+                    Button("pages.delete", role: .destructive) { deleting = true }.disabled(editor.pageCount <= 1).accessibilityIdentifier("pages.delete")
+                } label: { WorkspaceIcon(key: "pages.actions", symbol: "ellipsis") }
+                    .disabled(!editor.canManagePages).accessibilityIdentifier("pages.actions")
                 Button(action: close) { WorkspaceIcon(key: "pages.close", symbol: "xmark") }.accessibilityIdentifier("pages.close")
             }
+            if !editor.canManagePages { Text("pages.linkedContent").foregroundColor(palette.secondary) }
             HStack(spacing: Space.s4) {
                 TextField("pages.number", text: $pageNumber).keyboardType(.numberPad)
                     .focused($enteringPage)
@@ -59,6 +67,10 @@ struct PagesSidebar: View {
             .onChange(of: editor.pageIndex) { _ in followPage() }
             .onChange(of: editor.pageCount) { _ in followPage() }
             .alert("pages.invalid", isPresented: $failure) { Button("common.ok", role: .cancel) {} }
+            .confirmationDialog("pages.deleteMessage", isPresented: $deleting, titleVisibility: .visible) {
+                Button("pages.delete", role: .destructive) { edit { try editor.removePage() } }.accessibilityIdentifier("pages.deleteConfirm")
+                Button("common.cancel", role: .cancel) {}
+            }
     }
     private func followPage() { start = editor.pageIndex / 7 * 7; pageNumber = String(editor.pageIndex + 1) }
     private func jump() {
@@ -66,6 +78,7 @@ struct PagesSidebar: View {
         enteringPage = false; navigate(number - 1)
     }
     private func navigate(_ index: Int32) { do { try editor.navigate(to: index) } catch { failure = true } }
+    private func edit(_ action: () throws -> Void) { do { try action() } catch { failure = true } }
 }
 
 private struct PageThumbnail: View {

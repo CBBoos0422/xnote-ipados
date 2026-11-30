@@ -35,12 +35,17 @@ final class CanvasLayersTests: XCTestCase {
         app.buttons["document.undo"].tap(); ready("2", visible: 2)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "12-canvas-layers"; screenshot.lifetime = .keepAlways; add(screenshot)
+        app.buttons["layers.close"].tap()
+        page.pinch(withScale: 1.5, velocity: 1)
+        expectation(for: NSPredicate(format: "NOT label CONTAINS %@", "zoom:100;"), evaluatedWith: page); waitForExpectations(timeout: 15)
+        let restoredZoom = page.label.components(separatedBy: ";")[1]
         app.buttons["document.save"].tap()
         expectation(for: NSPredicate(format: "label == %@", language == "zh-Hans" ? "已保存" : "Saved"), evaluatedWith: app.staticTexts["document.saveStatus"])
         waitForExpectations(timeout: 15)
         app.terminate(); app.launch()
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.document.", title)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20)); row.tap(); ready("2", visible: 2)
+        XCTAssertTrue(page.label.contains(restoredZoom + ";"))
         app.buttons["document.layers"].tap()
         XCTAssertTrue(app.buttons["layers.visibility.\(layerID)"].waitForExistence(timeout: 10))
     }

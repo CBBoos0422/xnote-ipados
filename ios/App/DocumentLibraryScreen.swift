@@ -14,6 +14,9 @@ struct DocumentLibraryScreen: View {
     @State private var importing = false
     @State private var errorKey = "document.preserved"
     @State private var missingPDF: MissingPDF?
+    @State private var folder: String?
+    @State private var browseMode = "folder"
+    @State private var naming: LibraryNameRequest?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
@@ -55,6 +58,12 @@ struct DocumentLibraryScreen: View {
                 missingPDF = nil; replace(with: request.documentID)
             }, cancel: { missingPDF = nil })
         }
+        .sheet(item: $naming) { request in
+            LibraryNameSheet(titleKey: request.documentID == nil ? "files.newFolder" : "files.rename", initial: request.initial) { name in
+                if let id = request.documentID { try await library.rename(id, title: name) }
+                else { try await library.addFolder(name: name, parent: request.parent) }
+            }
+        }
         .alert("document.operationFailed", isPresented: $failure) {
             Button("common.ok", role: .cancel) { }
         } message: { Text(LocalizedStringKey(errorKey)) }
@@ -79,6 +88,7 @@ struct DocumentLibraryScreen: View {
                 createButton
             }
             search
+            browserControls
             if library.documents.isEmpty {
                 VStack(spacing: Space.s16) {
                     Image(systemName: "doc.text").font(.system(size: TextSize.title))
@@ -102,6 +112,7 @@ struct DocumentLibraryScreen: View {
                     .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("workspace.hideSidebar")
             }
             search
+            browserControls
             createButton
             importButton
             documentRows
@@ -152,7 +163,44 @@ struct DocumentLibraryScreen: View {
         #endif
     }
     private var filtered: [DocumentRecord] {
-        library.documents.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+        library.documents.filter { record in
+            let entry = library.catalogState.entries[record.id]
+            guard (entry?.trashedAt != nil) == (browseMode == "trash") else { return false }
+            if !query.isEmpty { return record.title.localizedCaseInsensitiveContains(query) }
+            return browseMode != "folder" || entry?.folder == folder
+        }.sorted { left, right in
+            if browseMode == "recent" { return (library.catalogState.entries[left.id]?.lastOpened ?? left.modified) > (library.catalogState.entries[right.id]?.lastOpened ?? right.modified) }
+            return left.modified > right.modified
+        }
+    }
+    private var browserControls: some View {
+        VStack(alignment: .leading, spacing: Space.s4) {
+            HStack(spacing: Space.none) {
+                Menu {
+                    Button("files.root") { folder = nil; browseMode = "folder"; query = "" }.accessibilityIdentifier("files.scope.root")
+                    Button("files.recent") { browseMode = "recent"; query = "" }.accessibilityIdentifier("files.scope.recent")
+                    Button("files.trash") { browseMode = "trash"; query = "" }.accessibilityIdentifier("files.scope.trash")
+                } label: { WorkspaceIcon(key: "files.location", symbol: browseMode == "trash" ? "trash" : "folder") }.accessibilityIdentifier("files.location")
+                Text(browseMode == "folder" ? folder.map { library.catalogState.path($0) } ?? NSLocalizedString("files.root", comment: "") : NSLocalizedString("files." + browseMode, comment: "")).lineLimit(2)
+                Spacer(minLength: Space.none)
+                Button { naming = LibraryNameRequest(documentID: nil, parent: folder, initial: "") } label: { WorkspaceIcon(key: "files.newFolder", symbol: "folder.badge.plus") }.disabled(browseMode != "folder").accessibilityIdentifier("files.newFolder")
+            }.buttonStyle(WorkspaceButtonStyle())
+            if browseMode == "folder", query.isEmpty {
+                if let folder {
+                    Button { self.folder = library.catalogState.folders[folder]?.parent } label: { Label("files.parent", systemImage: "arrow.up") }.buttonStyle(WorkspaceButtonStyle())
+                }
+                let children = library.catalogState.folders.values.filter { $0.parent == folder }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                ScrollView { LazyVStack(spacing: Space.none) { ForEach(children) { child in
+                    Button { folder = child.id } label: {
+                        HStack {
+                            Image(systemName: "folder"); Text(child.name); Spacer()
+                            if library.catalogState.folders.values.contains(where: { $0.parent == child.id }) { Image(systemName: "chevron.right") }
+                        }.frame(maxWidth: .infinity, minHeight: minTouchTarget)
+                    }.buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("files.folder.\(child.id)")
+                } } }.frame(height: minTouchTarget * min(CGFloat(children.count), 3))
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("files.folders")
+            }
+        }.font(.system(size: TextSize.body))
     }
     private var documentRows: some View {
         ScrollView {
@@ -161,7 +209,10 @@ struct DocumentLibraryScreen: View {
                     Text("workspace.noResults").font(.system(size: TextSize.body)).foregroundColor(palette.secondary).padding(Space.s16)
                 }
                 ForEach(filtered, id: \.id) { record in
-                    Button { replace(with: record.id) } label: {
+                    Button {
+                        if browseMode == "trash" { fileAction { try await library.setTrashed(record.id, trashed: false) } }
+                        else { replace(with: record.id) }
+                    } label: {
                         HStack(spacing: Space.s8) {
                             Image(systemName: "doc.text")
                             VStack(alignment: .leading, spacing: Space.s4) {
@@ -171,12 +222,28 @@ struct DocumentLibraryScreen: View {
                             }
                             Spacer(minLength: Space.s8)
                             if editor?.id == record.id { Image(systemName: "checkmark") }
+                            if browseMode == "trash" { Text("files.restore") }
                         }.padding(.horizontal, Space.s8).frame(maxWidth: .infinity, minHeight: minTouchTarget)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(WorkspaceButtonStyle(selected: editor?.id == record.id))
                     .accessibilityLabel(Text(record.title))
                     .accessibilityIdentifier("library.document.\(record.id)")
+                    .contextMenu {
+                        if browseMode == "trash" {
+                            Button("files.restore") { fileAction { try await library.setTrashed(record.id, trashed: false) } }
+                        } else {
+                            Button("files.rename") { naming = LibraryNameRequest(documentID: record.id, parent: nil, initial: record.title) }.accessibilityIdentifier("files.rename")
+                            Menu("files.move") {
+                                Button("files.root") { fileAction { try await library.move(record.id, folder: nil) } }.accessibilityIdentifier("files.destination.root")
+                                ForEach(library.catalogState.folders.values.sorted { library.catalogState.path($0.id) < library.catalogState.path($1.id) }) { destination in
+                                    Button(library.catalogState.path(destination.id)) { fileAction { try await library.move(record.id, folder: destination.id) } }.accessibilityIdentifier("files.destination.\(destination.id)")
+                                }
+                            }.accessibilityIdentifier("files.move")
+                            Button("files.toTrash", role: .destructive) { fileAction { try await library.setTrashed(record.id, trashed: true) } }
+                                .disabled(editor?.id == record.id).accessibilityIdentifier("files.toTrash")
+                        }
+                    }
                 }
             }
         }
@@ -200,6 +267,8 @@ struct DocumentLibraryScreen: View {
                 if let source { candidate = try await library.importFile(source, owner: candidateOwner) }
                 else if let id { candidate = try await library.open(id, owner: candidateOwner) }
                 else { candidate = try await library.create(owner: candidateOwner, canvas: canvas) }
+                if id == nil, let candidate, let folder, browseMode == "folder" { try await library.move(candidate.id, folder: folder) }
+                if id == nil && browseMode != "folder" { folder = nil; browseMode = "folder" }
                 if let previous { try await library.release(previous.id, owner: previousOwner) }
                 editor = candidate; owner = candidateOwner; sidebar = false; query = ""
             } catch {
@@ -221,6 +290,21 @@ struct DocumentLibraryScreen: View {
             catch { failure = true }
         }
     }
+    private func fileAction(_ action: @escaping () async throws -> Void) {
+        guard !busy else { return }; busy = true
+        Task {
+            defer { busy = false }
+            do { try await action() }
+            catch { errorKey = error as? CatalogError == .documentInUse ? "files.inUse" : "files.operationFailed"; failure = true }
+        }
+    }
+}
+
+private struct LibraryNameRequest: Identifiable {
+    let id = UUID()
+    let documentID: String?
+    let parent: String?
+    let initial: String
 }
 
 private struct DocumentSessionScreen: View {
@@ -326,6 +410,10 @@ private struct DocumentSessionScreen: View {
             Menu {
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
                     .accessibilityIdentifier("selection.delete")
+                Button("selection.enlarge") { perform { try editor.transformSelection(scale: 1.25, radians: 0) } }.accessibilityIdentifier("selection.enlarge")
+                Button("selection.shrink") { perform { try editor.transformSelection(scale: 0.8, radians: 0) } }
+                Button("selection.rotateRight") { perform { try editor.transformSelection(scale: 1, radians: .pi / 2) } }
+                Button("selection.rotateLeft") { perform { try editor.transformSelection(scale: 1, radians: -.pi / 2) } }
                 ForEach(editor.layers.filter { $0.id != editor.activeLayer && $0.visible && !$0.locked }) { layer in
                     Button(String(format: NSLocalizedString("selection.moveLayer", comment: ""), layer.name.isEmpty ? NSLocalizedString("layers.default", comment: "") : layer.name)) {
                         perform { try editor.moveSelection(to: layer.id) }
