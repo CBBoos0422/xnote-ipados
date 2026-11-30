@@ -87,10 +87,19 @@ struct FloatingWorkspacePanel<Content: View>: View {
     }
     private func clamp(_ value: CGFloat, to limit: CGFloat) -> CGFloat { max(0, min(limit, value)) }
     private func handle(_ span: CGSize) -> some View {
-        Image(systemName: "circle.grid.2x3.fill")
-            .font(.system(size: TextSize.body))
+        HStack(spacing: Space.s4) {
+            ForEach(0..<2, id: \.self) { _ in
+                VStack(spacing: Space.s4) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        Circle().frame(width: WorkspaceMetrics.gripDot, height: WorkspaceMetrics.gripDot)
+                    }
+                }
+            }
+        }
+            .foregroundColor(WorkspacePalette(dark: scheme == .dark).secondary)
             .frame(width: minTouchTarget, height: minTouchTarget)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("workspace.movePanel"))
             .accessibilityHint(Text("workspace.moveHint"))
             .accessibilityIdentifier("workspace.drag.\(name)")

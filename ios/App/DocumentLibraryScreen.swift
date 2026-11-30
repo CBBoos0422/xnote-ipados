@@ -93,7 +93,7 @@ struct DocumentLibraryScreen: View {
         .padding(Space.s8).background(palette.paper)
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
         .overlay(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius).stroke(palette.line))
-        .accessibilityIdentifier("workspace.sidebar")
+        // 不在容器设置 identifier：SwiftUI 会把它传播给搜索/新建/关闭按钮，覆盖各自的稳定标识。
     }
     private var search: some View {
         HStack(spacing: Space.s8) {
