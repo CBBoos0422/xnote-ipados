@@ -60,6 +60,25 @@
 "workspace.resetTools" = "Reset toolbar position";
 
 "library.import" = "Import PDF or note";
+"library.createCanvas" = "New canvas";
+"library.untitledCanvas" = "Canvas %d";
+"layers.title" = "Layers";
+"layers.close" = "Close layers";
+"layers.add" = "Add layer";
+"layers.previewNone" = "No thumbnails";
+"layers.previewContent" = "Content thumbnails";
+"layers.previewPage" = "Whole page thumbnails";
+"layers.preview" = "Thumbnail area";
+"layers.moveContents" = "Move all current layer contents";
+"layers.default" = "Default layer";
+"layers.numbered" = "Layer %d";
+"layers.name" = "Layer name";
+"layers.hide" = "Hide layer";
+"layers.show" = "Show layer";
+"layers.lock" = "Lock layer";
+"layers.unlock" = "Unlock layer";
+"layers.delete" = "Delete layer";
+"layers.deleteMessage" = "Delete this layer and its contents? You can undo this change.";
 "document.export" = "Share editable note";
 "document.duplicate" = "This note already exists. Open the existing note to keep its edits.";
 "document.missingPDF" = "The original PDF is missing. Import a portable note with its original PDF.";

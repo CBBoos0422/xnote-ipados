@@ -2,6 +2,18 @@ import XCTest
 @testable import InkRenderer
 
 final class CanvasViewportTests: XCTestCase {
+    func testInfiniteCanvasAllowsNegativeAndLargeCoordinatesAcrossZoom() throws {
+        var viewport = try CanvasViewport(page: CGSize(width: 1000, height: 1000), view: CGSize(width: 800, height: 600), infinite: true)
+        XCTAssertEqual(viewport.pagePoint(CGPoint(x: 400, y: 300)), .zero)
+        try viewport.pan(by: CGPoint(x: 100000, y: -200000))
+        let anchor = CGPoint(x: 200, y: 300), before = viewport.pagePoint(CGPoint(x: 200, y: 300))
+        try viewport.zoom(by: 4, at: anchor)
+        XCTAssertEqual(viewport.pagePoint(anchor).x, before.x, accuracy: 1e-9)
+        XCTAssertEqual(viewport.pagePoint(anchor).y, before.y, accuracy: 1e-9)
+        let point = CGPoint(x: -100000, y: 200000)
+        XCTAssertEqual(viewport.pagePoint(viewport.viewPoint(point)).x, point.x, accuracy: 1e-9)
+        XCTAssertEqual(viewport.pagePoint(viewport.viewPoint(point)).y, point.y, accuracy: 1e-9)
+    }
     func testPinchKeepsAnchorAndRoundTripAfterPan() throws {
         var viewport = try CanvasViewport(page: CGSize(width: 2480, height: 3508), view: CGSize(width: 1000, height: 700))
         let anchor = CGPoint(x: 123, y: 456), original = viewport.pagePoint(CGPoint(x: 123, y: 456))

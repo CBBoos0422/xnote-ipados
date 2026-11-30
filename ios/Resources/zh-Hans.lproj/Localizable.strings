@@ -60,6 +60,25 @@
 "workspace.resetTools" = "重置工具栏位置";
 
 "library.import" = "导入 PDF 或笔记";
+"library.createCanvas" = "新建画布";
+"library.untitledCanvas" = "画布 %d";
+"layers.title" = "图层";
+"layers.close" = "关闭图层";
+"layers.add" = "添加图层";
+"layers.previewNone" = "不显示缩略图";
+"layers.previewContent" = "已有内容缩略图";
+"layers.previewPage" = "整页缩略图";
+"layers.preview" = "缩略图范围";
+"layers.moveContents" = "移动当前层的全部内容";
+"layers.default" = "默认图层";
+"layers.numbered" = "图层 %d";
+"layers.name" = "图层名称";
+"layers.hide" = "隐藏图层";
+"layers.show" = "显示图层";
+"layers.lock" = "锁定图层";
+"layers.unlock" = "解锁图层";
+"layers.delete" = "删除图层";
+"layers.deleteMessage" = "删除此图层及其中内容？此操作可以撤销。";
 "document.export" = "分享可编辑笔记";
 "document.duplicate" = "这份笔记已经存在，请打开已有笔记以保留修改。";
 "document.missingPDF" = "缺少 PDF 原件，请导入包含原件的便携笔记。";

@@ -46,6 +46,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private var erased = Set<String>()
     private var inFlight = 0
     private var drawDeferred = false
+    private var infinite = false
+    private var workspaceDark = false
     #if XNOTES_UI_TESTING
     private var replaySerial = 0
     private var cancelSerial = 0
@@ -95,7 +97,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     func setWorkspaceAppearance(dark: Bool) {
-        let grey = dark ? 0.10 : 0.96
+        workspaceDark = dark
+        let grey = infinite ? 1.0 : dark ? 0.10 : 0.96
         guard metal.clearColor.red != grey else { return }
         metal.clearColor = MTLClearColorMake(grey, grey, grey, 1)
         metal.setNeedsDisplay()
@@ -105,7 +108,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         if lastViewSize != bounds.size || viewport == nil {
             capture.invalidate(); input.invalidate()
             lastViewSize = bounds.size
-            if bounds.width > 0, bounds.height > 0 { viewport = try? CanvasViewport(page: pageSize, view: bounds.size) }
+            if bounds.width > 0, bounds.height > 0 { viewport = try? CanvasViewport(page: pageSize, view: bounds.size, infinite: infinite) }
         }
         failure.frame = bounds.insetBy(dx: Space.s16, dy: Space.s16)
         warning.frame = CGRect(x: Space.s16, y: max(0, bounds.height - minTouchTarget - Space.s16), width: max(0, bounds.width - 2 * Space.s16), height: minTouchTarget)
@@ -130,6 +133,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     private func receive(_ event: PencilCaptureView.Event) {
         guard let viewport, let frameData else { return }
+        if case .began = event, frameData.activeLayer != input.editor?.activeLayer { return }
         // 书写提交不依赖旧帧的几何；后台重建期间也必须接收下一笔。
         // 橡皮命中依赖帧中的对象/位置，仍需等待当前 revision 的几何。
         if case .began = event, input.editor?.tool == .eraser,
@@ -142,6 +146,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let newPage = requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID
         requested = (snapshot.revision, snapshot.index, snapshot.sessionID); lastSnapshot = snapshot
         serial += 1; let ticket = serial
+        infinite = snapshot.infinite; setWorkspaceAppearance(dark: workspaceDark)
         pageSize = CGSize(width: snapshot.page.width, height: snapshot.page.height)
         if newPage { viewport = nil; setNeedsLayout() }
         accessibilityValue = "loading"
@@ -180,20 +185,28 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let scale = viewport.scale, offset = viewport.offset
         let transform = SIMD4<Float>(Float(2 * scale / bounds.width), Float(-2 * scale / bounds.height), Float(2 * offset.x / bounds.width - 1), Float(1 - 2 * offset.y / bounds.height))
         do {
-            let visible = CGRect(origin: offset, size: CGSize(width: pageSize.width * scale, height: pageSize.height * scale)).intersection(bounds)
+            let visible = infinite ? bounds : CGRect(origin: offset, size: CGSize(width: pageSize.width * scale, height: pageSize.height * scale)).intersection(bounds)
             if !visible.isNull, visible.width > 0, visible.height > 0 {
                 let pixelScale = view.drawableSize.width / bounds.width
                 let x = max(0, Int(floor(visible.minX * pixelScale))), y = max(0, Int(floor(visible.minY * pixelScale)))
                 let width = min(Int(view.drawableSize.width) - x, Int(ceil(visible.maxX * pixelScale)) - x)
                 let height = min(Int(view.drawableSize.height) - y, Int(ceil(visible.maxY * pixelScale)) - y)
                 encoder.setScissorRect(MTLScissorRect(x: x, y: y, width: width, height: height))
-                let paper = try InkMesh.paper(width: Float(pageSize.width), height: Float(pageSize.height), dark: false)
-                try renderer.encode(meshes: [paper], transform: transform, into: encoder)
+                if !infinite {
+                    let paper = try InkMesh.paper(width: Float(pageSize.width), height: Float(pageSize.height), dark: false)
+                    try renderer.encode(meshes: [paper], transform: transform, into: encoder)
+                }
                 if let pdfTexture {
                     try renderer.encodePage(texture: pdfTexture, width: Float(pageSize.width), height: Float(pageSize.height), transform: transform, into: encoder)
                 }
-                var meshes = frameData.strokes.filter { !erased.contains($0.token) }.map(\.mesh)
-                if let wet { meshes.append(wet) }
+                let topLeft = viewport.pagePoint(bounds.origin), bottomRight = viewport.pagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
+                let world = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
+                var meshes: [InkMesh] = []
+                for layer in frameData.layerOrder {
+                    meshes += frameData.strokes.filter { $0.layer == layer && !erased.contains($0.token) && $0.bounds.intersects(world) }.map(\.mesh)
+                    // 湿墨只在当前层的位置合成，不能越过更高图层。
+                    if layer == frameData.activeLayer, let wet { meshes.append(wet) }
+                }
                 try renderer.encode(meshes: meshes, transform: transform, into: encoder)
             }
             encoder.endEncoding()
@@ -210,7 +223,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                     else {
                         self.accessibilityValue = "\(frameData.totalItems)"
                         #if XNOTES_UI_TESTING
-                        self.accessibilityLabel = "Page;zoom:\(Int(viewport.scale / viewport.fitScale * 100));x:\(Int(viewport.offset.x));y:\(Int(viewport.offset.y));pdf:\(self.pdfTexture != nil)"
+                        self.accessibilityLabel = "Page;zoom:\(Int(viewport.scale / viewport.fitScale * 100));x:\(Int(viewport.offset.x));y:\(Int(viewport.offset.y));pdf:\(self.pdfTexture != nil);visible:\(frameData.strokes.count);canvas:\(self.infinite);layer:\(frameData.activeLayer)"
                         self.accessibilityHint = "rendered:\(frameData.strokes.count);unsupported:\(frameData.unsupported);zoom:\(Int(viewport.scale / viewport.fitScale * 100));pdf:\(self.pdfTexture != nil)"
                         #else
                         self.accessibilityHint = NSLocalizedString("document.canvasHint", comment: "")

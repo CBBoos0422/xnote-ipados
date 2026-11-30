@@ -94,7 +94,7 @@ final class InkInputController {
                 guard let layer = try editor.writableLayer() else { return }
                 let point = viewport.pagePoint(sample.location)
                 let page = try editor.canvasSnapshot().page
-                guard point.x >= 0, point.y >= 0, point.x <= page.width, point.y <= page.height else { return }
+                guard editor.isCanvas || (point.x >= 0 && point.y >= 0 && point.x <= page.width && point.y <= page.height) else { return }
                 let stroke = Stroke(id: id, viewport: viewport, page: editor.pageIndex, layer: layer,
                                     tool: editor.tool, origin: sample.timestamp)
                 active = stroke
