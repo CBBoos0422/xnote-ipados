@@ -124,6 +124,23 @@ class NoteManifest private constructor(private val data: ManifestData, private v
     }
     private fun encodedPages() = JsonSlice.arrayOf(pages.map { it.encoded() })
 
+    /** 未实现的跨页引用不能随删页/排序静默指向另一页。平台还须检查独立 ZIP 负载。 */
+    val canRestructurePages: Boolean get() = runCatching { format == "xnote" &&
+        data.fields.keys.all { it in setOf("format", "version", "writer", "dpi", "has_pdf", "bookmarks", "pages") } &&
+        (data.fields["bookmarks"]?.elements()?.isEmpty() != false) }.getOrDefault(false)
+
+    @Throws(NoteFormatException::class)
+    fun removePage(index: Int): NoteManifest = boundary {
+        require(canRestructurePages && pages.size > 1 && index in pages.indices)
+        NoteManifest(data, pages.filterIndexed { i, _ -> i != index })
+    }
+    @Throws(NoteFormatException::class)
+    fun reorderPage(from: Int, to: Int): NoteManifest = boundary {
+        require(canRestructurePages && from in pages.indices && to in pages.indices)
+        val updated = pages.toMutableList(); updated.add(to, updated.removeAt(from))
+        NoteManifest(data, updated)
+    }
+
     /** 追加普通空白页，不复制 PDF 绑定、资源或旧页面内容。已有页面及未知属性原样保留。 */
     @Throws(NoteFormatException::class)
     fun appendBlankPage(width: Double, height: Double): NoteManifest = boundary {
