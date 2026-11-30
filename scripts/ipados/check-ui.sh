@@ -32,7 +32,7 @@ const path = require('node:path');
 const directory = path.join('tmp/ci/ui', `${process.argv[2]}-attachments`);
 const tests = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
 const attachments = tests.flatMap(test => test.attachments);
-for (const name of ['01-input_', '02-pdf-empty_', '03-relaunch_', '01-document-created_', '02-document-saved_', '03-document-reopened_', '04-background-save-reopened_', '05-page-history-reopened_', '06-paged-ink-reopened_', '07-workspace-home_', '08-workspace-floating-tools_', '09-workspace-sidebar_', '10-workspace-rotated_', '11-pdf-ink-portable_', '12-canvas-layers_', '13-brush-lasso_', '14-pdf-pages-recovered_']) {
+for (const name of ['01-input_', '02-pdf-empty_', '03-relaunch_', '01-document-created_', '02-document-saved_', '03-document-reopened_', '04-background-save-reopened_', '05-page-history-reopened_', '06-paged-ink-reopened_', '07-workspace-home_', '08-workspace-floating-tools_', '09-workspace-sidebar_', '10-workspace-rotated_', '11-pdf-ink-portable_', '12-canvas-layers_', '13-brush-lasso_', '14-pdf-pages-recovered_', '15-page-management_', '16-library-management_']) {
   const attachment = attachments.find(item => item.suggestedHumanReadableName.startsWith(name));
   if (!attachment || attachment.isAssociatedWithFailure || fs.statSync(path.join(directory, attachment.exportedFileName)).size < 8) {
     throw new Error(`Missing successful UI screenshot: ${name}`);

@@ -25,7 +25,8 @@ private final class FrozenCoreSnapshot: @unchecked Sendable {
 }
 private final class LoadedCoreNote: @unchecked Sendable {
     let value: NoteManifest
-    init(_ value: NoteManifest) { self.value = value }
+    let pageResourcesSupported: Bool
+    init(_ value: NoteManifest, pageResourcesSupported: Bool) { self.value = value; self.pageResourcesSupported = pageResourcesSupported }
 }
 
 /// 系统只提供有限后台时间；到期后结束租约，未完成发布仍由事务恢复保护。
@@ -48,8 +49,9 @@ private final class BackgroundSaveLease {
 final class EditingDocument: ObservableObject {
     struct Layer: Identifiable { let id: String; let name: String; let visible: Bool; let locked: Bool }
     let id: String
-    let title: String
+    @Published private(set) var title: String
     let isCanvas: Bool
+    let canManagePages: Bool
     @Published private(set) var layers: [Layer] = []
     @Published private(set) var activeLayer = "default"
     @Published private(set) var saveKey = "document.saved"
@@ -87,6 +89,9 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var inputEpoch = 0
     private let session: DocumentSession
     private let repository: DocumentRepository
+    private let catalog: DocumentCatalog?
+    private(set) var readingPosition: ReadingPosition?
+    private var savedReadingPosition: ReadingPosition?
     private var opened: OpenedDocument
     private var autosave: Task<Void, Never>?
     private var saving: Task<Void, Error>?
@@ -94,12 +99,15 @@ final class EditingDocument: ObservableObject {
     private let pdf: DocumentPDFLease?
     let pdfRenderer: PDFRenderSession?
 
-    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository, pdf: DocumentPDFLease? = nil, renderer: PDFRenderSession? = nil) throws {
+    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository, pdf: DocumentPDFLease? = nil, renderer: PDFRenderSession? = nil, pageResourcesSupported: Bool = true, catalog: DocumentCatalog? = nil, reading: ReadingPosition? = nil) throws {
+        self.catalog = catalog
+        readingPosition = note.format == "xcanvas" ? reading : nil; savedReadingPosition = readingPosition
         self.pdf = pdf
         pdfRenderer = renderer
         self.opened = opened; self.repository = repository
         id = opened.record.id; title = opened.record.title
         isCanvas = note.format == "xcanvas"
+        canManagePages = pageResourcesSupported && note.canRestructurePages
         session = try DocumentSession(document: note, sessionId: opened.sessionID, initiallySaved: true, historyLimit: 100)
         try refresh()
     }
@@ -114,8 +122,19 @@ final class EditingDocument: ObservableObject {
             saving = task
             try await task.value
         }
-        if session.isDirty { try await save() }
+        if session.isDirty { try await save(); return }
+        // 阅读位置属于库元数据，写入失败不得阻止笔记内容先落盘。
+        do { try await saveReadingPosition() }
+        catch { reportReadingFailure(); throw error }
     }
+    func setDisplayTitle(_ title: String) { self.title = title }
+    func recordReadingPosition(_ position: ReadingPosition) { if isCanvas && position.valid { readingPosition = position } }
+    func saveReadingPosition() async throws {
+        guard let catalog, let position = readingPosition, position != savedReadingPosition else { return }
+        try await catalog.reading(id, position: position); savedReadingPosition = position
+        if saveKey == "document.readingFailed" { failed = false; saveKey = session.isDirty ? "document.modified" : "document.saved" }
+    }
+    func reportReadingFailure() { failed = true; saveKey = "document.readingFailed" }
     private func persist(_ snapshot: FrozenCoreSnapshot) async throws {
         defer { saving = nil }
         saveKey = "document.saving"; failed = false
@@ -197,6 +216,16 @@ final class EditingDocument: ObservableObject {
         pageIndex = try session.appendBlankPage(width: page.width, height: page.height)
         try changed()
     }
+    func removePage() throws {
+        guard canManagePages else { throw DocumentStoreError.recoveryConflict }
+        suspendInput(); try session.removePage(page: pageIndex); try changed()
+    }
+    func movePage(by offset: Int32) throws {
+        guard canManagePages else { throw DocumentStoreError.recoveryConflict }
+        let target = pageIndex + offset
+        guard target >= 0 && target < pageCount else { throw PDFReadError.invalidPage }
+        suspendInput(); try session.reorderPage(from: pageIndex, to: target); pageIndex = target; try changed()
+    }
     func undo() throws { inputEpoch += 1; if try session.undo() { try changed() } }
     func redo() throws { inputEpoch += 1; if try session.redo() { try changed() } }
     func erase(token: String) throws { if try session.erase(token: token) { try changed() } }
@@ -216,6 +245,12 @@ final class EditingDocument: ObservableObject {
     }
     func moveSelection(to layer: String) throws {
         suspendInput(); try session.moveToLayer(page: pageIndex, tokens: Array(selectedTokens), layer: layer); try changed()
+    }
+    func transformSelection(scale: Double, radians: Double) throws {
+        guard let bounds = selectionBounds else { return }
+        suspendInput()
+        try session.transformStrokes(tokens: Array(selectedTokens), centerX: bounds.midX, centerY: bounds.midY, scale: scale, radians: radians)
+        try changed()
     }
     func appendInk(samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216) throws -> String {
         let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: argb, smoothScale: smoothScale)
@@ -283,8 +318,12 @@ final class EditingDocument: ObservableObject {
 final class DocumentLibraryModel: ObservableObject {
     static let shared = DocumentLibraryModel()
     @Published private(set) var documents: [DocumentRecord] = []
+    @Published private(set) var catalogState = CatalogSnapshot()
+    private var catalog: DocumentCatalog?
     private var repository: DocumentRepository?
     private var editors: [String: EditingDocument] = [:]
+    private var opening: [String: Int] = [:]
+    private var trashing = Set<String>()
     private var owners: [String: Set<UUID>] = [:]
     private var closing: [String: Task<Void, Error>] = [:]
     private var transfer: DocumentTransfer?
@@ -293,6 +332,7 @@ final class DocumentLibraryModel: ObservableObject {
     private init() {
         do {
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            catalog = try DocumentCatalog(url: support.appendingPathComponent("XNotesCatalog/catalog.json"))
             repository = try DocumentRepository(directory: support.appendingPathComponent("XNotesDocuments", isDirectory: true)) { manifest, identity in
                 guard let text = String(data: manifest, encoding: .utf8), let metadata = String(data: identity, encoding: .utf8),
                       let id = try NoteCodec().open(manifestJSON: text, identityJSON: metadata).documentId else { throw DocumentStoreError.invalidIdentity }
@@ -301,13 +341,35 @@ final class DocumentLibraryModel: ObservableObject {
         } catch { repository = nil }
     }
     func refresh() async throws {
-        guard let repository else { throw DocumentStoreError.missingDocument }
+        guard let repository, let catalog else { throw DocumentStoreError.missingDocument }
         if recovery == nil {
             let transfer = try transfers()
             recovery = Task { try await transfer.recover() }
         }
         do { try await recovery?.value } catch { recovery = nil; throw error }
-        documents = try await repository.list()
+        catalogState = await catalog.snapshot()
+        documents = try await repository.list().map { record in record.displayTitle(catalogState.entries[record.id]?.title ?? record.title) }
+    }
+    func rename(_ id: String, title: String) async throws {
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        try await catalog.rename(id, title: title); try await refresh()
+        if let name = catalogState.entries[id]?.title { editors[id]?.setDisplayTitle(name) }
+    }
+    func addFolder(name: String, parent: String?) async throws {
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        try await catalog.addFolder(name: name, parent: parent); try await refresh()
+    }
+    func move(_ id: String, folder: String?) async throws {
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        try await catalog.move(id, folder: folder); try await refresh()
+    }
+    func setTrashed(_ id: String, trashed: Bool) async throws {
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        guard editors[id] == nil, opening[id, default: 0] == 0 else { throw CatalogError.documentInUse }
+        guard trashing.insert(id).inserted else { throw CatalogError.documentInUse }
+        defer { trashing.remove(id) }
+        if trashed { try await catalog.trash(id) } else { try await catalog.restore(id) }
+        try await refresh()
     }
     private func transfers() throws -> DocumentTransfer {
         if let transfer { return transfer }
@@ -335,12 +397,15 @@ final class DocumentLibraryModel: ObservableObject {
         let note = try canvas ? NoteCodec().createCanvas(documentId: id, dpi: 300) : NoteCodec().create(documentId: id, width: 2480, height: 3508, dpi: 300)
         let title = String(format: NSLocalizedString(canvas ? "library.untitledCanvas" : "library.untitled", comment: ""), documents.count + 1)
         let opened = try await repository.create(title: title, manifest: Data(try note.manifestJSON().utf8), identity: Data(note.identityJSON()!.utf8))
-        let editor = try EditingDocument(note: note, opened: opened, repository: repository)
+        let editor = try EditingDocument(note: note, opened: opened, repository: repository, catalog: catalog)
         editors[editor.id] = editor; owners[editor.id] = [owner]
         try await refresh()
         return editor
     }
     func open(_ id: String, owner: UUID) async throws -> EditingDocument {
+        guard !trashing.contains(id), catalogState.entries[id]?.trashedAt == nil else { throw DocumentStoreError.missingDocument }
+        opening[id, default: 0] += 1
+        defer { opening[id, default: 1] -= 1; if opening[id] == 0 { opening.removeValue(forKey: id) } }
         if let closing = closing[id] { try await closing.value }
         if let editor = editors[id] { owners[id, default: []].insert(owner); return editor }
         guard let repository else { throw DocumentStoreError.missingDocument }
@@ -350,7 +415,8 @@ final class DocumentLibraryModel: ObservableObject {
                 let archive = try NoteArchive(source: opened.archiveURL)
                 let note = try NoteCodec().open(manifestJSON: String(decoding: archive.data(named: "manifest.json"), as: UTF8.self),
                     identityJSON: String(decoding: archive.data(named: "xnotes-identity.json"), as: UTF8.self))
-                return LoadedCoreNote(note)
+                let safe = Set(["manifest.json", "xnotes-identity.json", "assets/source.pdf"])
+                return LoadedCoreNote(note, pageResourcesSupported: archive.entries.allSatisfy { safe.contains($0.name) })
             }.value
             // 两个窗口可能同时等待读取完成；只保留一个可变编辑会话。
             if let existing = editors[id] {
@@ -383,9 +449,11 @@ final class DocumentLibraryModel: ObservableObject {
                 owners[id, default: []].insert(owner); return existing
             }
             let editor: EditingDocument
-            do { editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository, pdf: pdf, renderer: renderer) }
+            do { editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository, pdf: pdf, renderer: renderer, pageResourcesSupported: loaded.pageResourcesSupported, catalog: catalog, reading: catalogState.entries[id]?.reading) }
             catch { if let renderer { try? await renderer.close() }; if let pdf { try? await pdf.close() }; throw error }
+            editor.setDisplayTitle(catalogState.entries[id]?.title ?? editor.title)
             editors[id] = editor; owners[id] = [owner]
+            if let catalog { try? await catalog.opened(id) }
             return editor
         } catch { await repository.release(opened.leaseID); throw error }
     }

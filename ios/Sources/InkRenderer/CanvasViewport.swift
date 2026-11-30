@@ -15,6 +15,13 @@ public struct CanvasViewport: Sendable {
     }
     public func pagePoint(_ view: CGPoint) -> CGPoint { CGPoint(x: (view.x - offset.x) / scale, y: (view.y - offset.y) / scale) }
     public func viewPoint(_ page: CGPoint) -> CGPoint { CGPoint(x: page.x * scale + offset.x, y: page.y * scale + offset.y) }
+    public mutating func restore(center: CGPoint, zoom: Double, view: CGSize) throws {
+        guard center.x.isFinite, center.y.isFinite, zoom.isFinite, (0.25...8).contains(zoom), view.width > 0, view.height > 0 else { throw InkRenderError.invalidGeometry }
+        let next = fitScale * zoom
+        let translation = CGPoint(x: view.width / 2 - center.x * next, y: view.height / 2 - center.y * next)
+        guard next.isFinite, translation.x.isFinite, translation.y.isFinite else { throw InkRenderError.invalidGeometry }
+        scale = next; offset = translation
+    }
     public mutating func pan(by delta: CGPoint) throws {
         guard delta.x.isFinite, delta.y.isFinite else { throw InkRenderError.invalidGeometry }
         let next = CGPoint(x: offset.x + delta.x, y: offset.y + delta.y)

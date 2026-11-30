@@ -31,6 +31,8 @@ iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑�
 
 新增开发分支继续提供页面缩略图/页码跳转，以及文档库中 PDF 原件缺失或损坏后的哈希校验重新关联；本批与前述功能一起等待 runner 验证，见[页面导航与原件恢复](docs/movinkpad/ipados-pdf-navigation-recovery-2026-11-30.md)。
 
+阶段 3–7 首批继续接入页面删除/排序、套索等比缩放/直角旋转、无限画布阅读位置恢复，以及主页和左侧栏的重命名、嵌套文件夹、移动、最近打开、回收站与恢复。沿用圆角浮动工具栏和黑白布局；文件库操作位于笔记长按菜单，页面管理位于页面侧栏。回收站暂不永久删除或自动清理；双窗格、复杂混排和完整导出尚未完成。新增测试已编写，Apple 编译和 UI 仍待 runner 验证，见[阶段进展](docs/movinkpad/ipados-stages-3-7-2026-11-30.md)。
+
 已开始 P0 输入状态探针，Swift 单元测试 3 项通过，见 [起步记录](docs/movinkpad/ipados-input-probe-2026-11-05.md)。已建立最低支持 iPadOS 15.6 的 Xcode 输入探针工程，无签名模拟器构建及启动通过，Swift/Kotlin 采样模型修改与编解码已在 iOS 模拟器执行验证；尚无可日常使用的 iPad 笔记应用，见 [P0 环境与工程记录](docs/movinkpad/ipados-p0-environment-2026-11-05.md)。范围、架构、实施阶段和验收门槛见 [iPadOS 第一版移植计划](docs/movinkpad/ipados-port-plan-2026-11-05.md)。
 
 ## PDF 保存与备份

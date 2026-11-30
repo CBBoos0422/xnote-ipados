@@ -2,6 +2,15 @@ import XCTest
 @testable import InkRenderer
 
 final class CanvasViewportTests: XCTestCase {
+    func testRestoredInfiniteViewportUsesNewWindowCentreWithoutChangingWorldPosition() throws {
+        var viewport = try CanvasViewport(page: CGSize(width: 1000, height: 1000), view: CGSize(width: 700, height: 1000), infinite: true)
+        try viewport.restore(center: CGPoint(x: -100000, y: 200000), zoom: 2, view: CGSize(width: 1000, height: 700))
+        XCTAssertEqual(viewport.pagePoint(CGPoint(x: 500, y: 350)), CGPoint(x: -100000, y: 200000))
+        XCTAssertEqual(viewport.scale, 2)
+        let before = viewport.offset
+        XCTAssertThrowsError(try viewport.restore(center: .zero, zoom: .nan, view: CGSize(width: 1000, height: 700)))
+        XCTAssertEqual(viewport.offset, before)
+    }
     func testInfiniteCanvasAllowsNegativeAndLargeCoordinatesAcrossZoom() throws {
         var viewport = try CanvasViewport(page: CGSize(width: 1000, height: 1000), view: CGSize(width: 800, height: 600), infinite: true)
         XCTAssertEqual(viewport.pagePoint(CGPoint(x: 400, y: 300)), .zero)

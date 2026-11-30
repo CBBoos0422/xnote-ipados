@@ -1,6 +1,7 @@
 import SwiftUI
 import MetalKit
 import InkRenderer
+import DocumentStore
 
 private actor CanvasFrameBuilder {
     func build(_ snapshot: DocumentCanvasSnapshot) throws -> CanvasFrame {
@@ -118,8 +119,14 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         super.layoutSubviews(); metal.frame = bounds; capture.frame = bounds
         if lastViewSize != bounds.size || viewport == nil {
             capture.invalidate(); input.invalidate()
+            if let viewport, lastViewSize.width > 0 { remember(viewport, size: lastViewSize) }
             lastViewSize = bounds.size
-            if bounds.width > 0, bounds.height > 0 { viewport = try? CanvasViewport(page: pageSize, view: bounds.size, infinite: infinite) }
+            if bounds.width > 0, bounds.height > 0 {
+                viewport = try? CanvasViewport(page: pageSize, view: bounds.size, infinite: infinite)
+                if infinite, let saved = input.editor?.readingPosition {
+                    try? viewport?.restore(center: CGPoint(x: saved.x, y: saved.y), zoom: saved.zoom, view: bounds.size)
+                }
+            }
         }
         failure.frame = bounds.insetBy(dx: Space.s16, dy: Space.s16)
         warning.frame = CGRect(x: Space.s16, y: max(0, bounds.height - minTouchTarget - Space.s16), width: max(0, bounds.width - 2 * Space.s16), height: minTouchTarget)
@@ -265,14 +272,25 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         else if frameData == nil, let lastSnapshot { try? show(lastSnapshot) }
     }
     @objc private func panPage(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .ended { persistReading(); return }
         guard gesture.state == .changed, !input.isActive else { return }
-        do { try viewport?.pan(by: gesture.translation(in: self)); gesture.setTranslation(.zero, in: self); metal.setNeedsDisplay(); updateSelection() }
+        do { try viewport?.pan(by: gesture.translation(in: self)); gesture.setTranslation(.zero, in: self); metal.setNeedsDisplay(); updateSelection(); if let viewport { remember(viewport, size: bounds.size) } }
         catch { showFailure() }
     }
     @objc private func zoomPage(_ gesture: UIPinchGestureRecognizer) {
+        if gesture.state == .ended { persistReading(); return }
         guard gesture.state == .changed, !input.isActive else { return }
-        do { try viewport?.zoom(by: gesture.scale, at: gesture.location(in: self)); gesture.scale = 1; metal.setNeedsDisplay(); updateSelection() }
+        do { try viewport?.zoom(by: gesture.scale, at: gesture.location(in: self)); gesture.scale = 1; metal.setNeedsDisplay(); updateSelection(); if let viewport { remember(viewport, size: bounds.size) } }
         catch { showFailure() }
+    }
+    private func remember(_ viewport: CanvasViewport, size: CGSize) {
+        guard infinite else { return }
+        let center = viewport.pagePoint(CGPoint(x: size.width / 2, y: size.height / 2))
+        input.editor?.recordReadingPosition(ReadingPosition(page: 0, x: center.x, y: center.y, zoom: viewport.scale / viewport.fitScale))
+    }
+    private func persistReading() {
+        guard let editor = input.editor else { return }
+        Task { do { try await editor.saveReadingPosition() } catch { editor.reportReadingFailure() } }
     }
     #if XNOTES_UI_TESTING
     /// 只在测试构建出现，经过正式输入处理器；仍不等同于真实 Pencil 硬件事件。

@@ -14,6 +14,7 @@ public struct DocumentRecord: Codable, Sendable, Equatable {
     public let generation: String
     public let sha256: String
     public let modified: Date
+    public func displayTitle(_ title: String) -> DocumentRecord { DocumentRecord(id: id, title: title, generation: generation, sha256: sha256, modified: modified) }
 }
 
 public struct OpenedDocument: Sendable {
