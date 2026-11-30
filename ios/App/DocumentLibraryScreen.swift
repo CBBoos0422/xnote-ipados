@@ -13,6 +13,7 @@ struct DocumentLibraryScreen: View {
     @State private var query = ""
     @State private var importing = false
     @State private var errorKey = "document.preserved"
+    @State private var missingPDF: MissingPDF?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
@@ -22,6 +23,7 @@ struct DocumentLibraryScreen: View {
             Group {
                 if let editor {
                     DocumentSessionScreen(editor: editor, sidebar: $sidebar, close: close)
+                        .id(editor.id)
                         .overlay(alignment: .topLeading) {
                             if sidebar {
                                 noteSidebar
@@ -48,6 +50,11 @@ struct DocumentLibraryScreen: View {
             if case let .success(url) = result { replace(with: nil, source: url) }
         }
         .onChange(of: phase) { value in if value == .background { Task { await library.saveAll() } } }
+        .sheet(item: $missingPDF) { request in
+            PDFRelinkSheet(request: request, recovered: {
+                missingPDF = nil; replace(with: request.documentID)
+            }, cancel: { missingPDF = nil })
+        }
         .alert("document.operationFailed", isPresented: $failure) {
             Button("common.ok", role: .cancel) { }
         } message: { Text(LocalizedStringKey(errorKey)) }
@@ -134,6 +141,14 @@ struct DocumentLibraryScreen: View {
                 do { replace(with: nil, source: try EditorTestFixtures.pdf()) } catch { failure = true }
             }.accessibilityIdentifier("test.importPDF")
         }
+        if ProcessInfo.processInfo.arguments.contains("--relink-ui-testing") {
+            Button("Missing PDF fixture") {
+                Task {
+                    do { let id = try await library.createMissingPDFFixture(); replace(with: id) }
+                    catch { failure = true }
+                }
+            }.accessibilityIdentifier("test.missingPDF")
+        }
         #endif
     }
     private var filtered: [DocumentRecord] {
@@ -189,6 +204,7 @@ struct DocumentLibraryScreen: View {
                 editor = candidate; owner = candidateOwner; sidebar = false; query = ""
             } catch {
                 if let candidate { try? await library.release(candidate.id, owner: candidateOwner) }
+                if let request = error as? MissingPDF { missingPDF = request; return }
                 if error as? DocumentStoreError == .duplicateDocument { errorKey = "document.duplicate" }
                 else if error as? PDFStoreError == .missingObject { errorKey = "document.missingPDF" }
                 else { errorKey = "document.preserved" }
@@ -216,6 +232,7 @@ private struct DocumentSessionScreen: View {
     @State private var exported: URL?
     @State private var exporting = false
     @State private var layersVisible = false
+    @State private var pagesVisible = false
     @State private var brushSettings = false
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
@@ -240,6 +257,11 @@ private struct DocumentSessionScreen: View {
                         if !editor.isCanvas { FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages } }
                     }
                     .overlay(alignment: .topTrailing) {
+                        if pagesVisible && !editor.isCanvas {
+                            PagesSidebar(editor: editor) { pagesVisible = false }
+                                .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
+                                .padding(Space.s8).padding(.top, minTouchTarget + Space.s8)
+                        }
                         if layersVisible {
                             LayersSidebar(editor: editor) { layersVisible = false }
                                 .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
@@ -267,9 +289,9 @@ private struct DocumentSessionScreen: View {
             Text(editor.title).font(.system(size: TextSize.body, weight: .semibold)).lineLimit(1)
                 .accessibilityIdentifier("document.title")
             Spacer(minLength: Space.none)
-            Button { layersVisible.toggle() } label: { WorkspaceIcon(key: "layers.title", symbol: "square.3.layers.3d") }
+            Button { layersVisible.toggle(); pagesVisible = false } label: { WorkspaceIcon(key: "layers.title", symbol: "square.3.layers.3d") }
                 .accessibilityIdentifier("document.layers")
-                .buttonStyle(WorkspaceButtonStyle(selected: layersVisible)).accessibilityIdentifier("workspace.layers")
+                .buttonStyle(WorkspaceButtonStyle(selected: layersVisible))
             Button {
                 guard !exporting else { return }
                 exporting = true
@@ -320,6 +342,8 @@ private struct DocumentSessionScreen: View {
     }
     private var pages: some View {
         HStack(spacing: Space.none) {
+            Button { pagesVisible.toggle(); layersVisible = false } label: { WorkspaceIcon(key: "pages.title", symbol: "rectangle.grid.1x2") }
+                .accessibilityIdentifier("document.pages")
             Button { perform { try editor.navigate(by: -1) } } label: { WorkspaceIcon(key: "document.previousPage", symbol: "chevron.left") }
                 .disabled(editor.pageIndex == 0).accessibilityIdentifier("document.previousPage")
             Text("\(editor.pageIndex + 1)/\(editor.pageCount)").font(.system(size: TextSize.body)).monospacedDigit()

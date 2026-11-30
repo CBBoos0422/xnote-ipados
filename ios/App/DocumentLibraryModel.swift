@@ -7,6 +7,12 @@ import LocalStorage
 import XNotesCore
 import PDFPlatform
 
+struct MissingPDF: Error, Identifiable {
+    let documentID: String
+    let resourceID: String
+    var id: String { documentID }
+}
+
 /// 仅包装 KMP 不可变快照；可变 DocumentSession 始终留在主线程。
 /// 编码在后台执行，后续编辑只生成新快照，不修改这里的对象图。
 private final class FrozenCoreSnapshot: @unchecked Sendable {
@@ -149,9 +155,12 @@ final class EditingDocument: ObservableObject {
         revision = session.revision; canUndo = session.canUndo; canRedo = session.canRedo
     }
     func canvasSnapshot() throws -> DocumentCanvasSnapshot {
-        let page = try session.snapshot.document.page(index: pageIndex)
-        let tokens = try (0..<page.itemCount).map { try session.itemToken(page: pageIndex, item: $0) }
-        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: pageIndex, sessionID: session.sessionId, infinite: isCanvas)
+        try canvasSnapshot(at: pageIndex)
+    }
+    func canvasSnapshot(at index: Int32) throws -> DocumentCanvasSnapshot {
+        let page = try session.snapshot.document.page(index: index)
+        let tokens = try (0..<page.itemCount).map { try session.itemToken(page: index, item: $0) }
+        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: index, sessionID: session.sessionId, infinite: isCanvas)
     }
     func addLayer() throws {
         suspendInput()
@@ -177,6 +186,10 @@ final class EditingDocument: ObservableObject {
     func navigate(by offset: Int32) throws {
         inputEpoch += 1
         pageIndex = max(0, min(pageCount - 1, pageIndex + offset)); try refresh()
+    }
+    func navigate(to index: Int32) throws {
+        guard index >= 0 && index < pageCount else { throw PDFReadError.invalidPage }
+        try navigate(by: index - pageIndex)
     }
     func appendPage() throws {
         inputEpoch += 1
@@ -313,6 +326,9 @@ final class DocumentLibraryModel: ObservableObject {
         return try await transfers().exportDocument(editor.id)
     }
     func releaseExport(_ url: URL) async { try? await transfers().releaseExport(url) }
+    func relink(_ request: MissingPDF, source: URL) async throws {
+        try await transfers().relink(documentID: request.documentID, resourceID: request.resourceID, source: source)
+    }
     func create(owner: UUID, canvas: Bool = false) async throws -> EditingDocument {
         guard let repository else { throw DocumentStoreError.missingDocument }
         let id = UUID().uuidString.lowercased()
@@ -344,7 +360,9 @@ final class DocumentLibraryModel: ObservableObject {
             }
             let pdf: DocumentPDFLease?
             if loaded.value.externalPDF, let resourceID = loaded.value.pdfResourceId {
-                pdf = try await DocumentPDFLease.open(documentID: id, resourceID: resourceID, store: AppServices.shared.pdfStore())
+                do { pdf = try await DocumentPDFLease.open(documentID: id, resourceID: resourceID, store: AppServices.shared.pdfStore()) }
+                catch PDFStoreError.missingObject { throw MissingPDF(documentID: id, resourceID: resourceID) }
+                catch PDFStoreError.hashMismatch { throw MissingPDF(documentID: id, resourceID: resourceID) }
             } else { pdf = nil }
             // 资源检查也会挂起；仍以同一文档只能有一个编辑会话为准。
             if let existing = editors[id] {
@@ -391,4 +409,15 @@ final class DocumentLibraryModel: ObservableObject {
         defer { lease.end() }
         for editor in Array(editors.values) { try? await editor.save() }
     }
+    #if XNOTES_UI_TESTING
+    /// 故意绕过正式发布器模拟备份恢复后缺少私有原件；只进入测试构建。
+    func createMissingPDFFixture() async throws -> String {
+        guard let repository else { throw DocumentStoreError.missingDocument }
+        let source = try EditorTestFixtures.missingPDFArchive()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let opened = try await repository.importArchive(source: source, title: "Missing PDF \(UUID().uuidString.prefix(6))")
+        await repository.release(opened.leaseID); await repository.close(sessionID: opened.sessionID)
+        try await refresh(); return opened.record.id
+    }
+    #endif
 }

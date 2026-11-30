@@ -20,6 +20,13 @@ actor DocumentTransfer {
     }
     func recover() async throws { try await publisher.recover() }
 
+    func relink(documentID: String, resourceID: String, source: URL) async throws {
+        let staged = try await CoordinatedFileImport.stage(source: source, directory: staging)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        let relinker = PDFDocumentRelinker(repository: repository, store: store)
+        try await relinker.restore(documentID: documentID, expectedResourceID: resourceID, source: staged)
+    }
+
     func importFile(_ source: URL, title: String) async throws -> String {
         let staged = try await CoordinatedFileImport.stage(source: source, directory: staging)
         let candidate = staging.appendingPathComponent(UUID().uuidString + ".xnote")

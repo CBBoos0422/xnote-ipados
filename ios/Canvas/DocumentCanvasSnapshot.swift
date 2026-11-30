@@ -92,7 +92,24 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
         let scale = min(144 / region.width, 96 / region.height)
         context.translateBy(x: (144 - region.width * scale) / 2, y: 96 - (96 - region.height * scale) / 2)
         context.scaleBy(x: scale, y: -scale); context.translateBy(x: -region.minX, y: -region.minY)
-        for stroke in frame.strokes {
+        try Self.paint(frame.strokes, into: context)
+        return context.makeImage()
+    }
+    /// 页面缩略图使用当前可见笔迹和原 PDF。固定像素上限，独立于缩放状态，不写入笔记。
+    func pageThumbnail(background: CGImage?) throws -> CGImage? {
+        let frame = try build(dark: false)
+        let scale = min(240 / page.width, 300 / page.height)
+        let width = max(1, Int(page.width * scale)), height = max(1, Int(page.height * scale))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        if let background { context.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height)) }
+        context.translateBy(x: 0, y: CGFloat(height)); context.scaleBy(x: CGFloat(width) / page.width, y: -CGFloat(height) / page.height)
+        try Self.paint(frame.strokes, into: context)
+        return context.makeImage()
+    }
+    private static func paint(_ strokes: [CanvasStroke], into context: CGContext) throws {
+        for stroke in strokes {
             try Task.checkCancellation()
             let path = CGMutablePath(), vertices = stroke.mesh.vertices
             for i in stride(from: 0, to: vertices.count, by: 3) {
@@ -105,7 +122,6 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
             context.setBlendMode(stroke.mesh.blend == .multiply ? .multiply : stroke.mesh.blend == .screen ? .screen : .normal)
             context.addPath(path); context.fillPath()
         }
-        return context.makeImage()
     }
     static func floats(_ data: Data) -> [Float] {
         var values = [Float](repeating: 0, count: data.count / MemoryLayout<Float>.size)

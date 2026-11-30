@@ -26,4 +26,5 @@ enum WorkspaceMetrics {
     static let gripDot: CGFloat = 3
     static let thumbnailWidth: CGFloat = 72
     static let inkSwatch: CGFloat = 20
+    static let pagePreviewHeight: CGFloat = 120
 }
