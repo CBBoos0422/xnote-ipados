@@ -31,3 +31,7 @@ Swift 包执行 56 项测试，3 个 Metal 渲染用例失败，共 11 条失败
 为及时定位剩余渲染问题，Swift 包单测独立为 `swift-unit` 必需任务，启用 Apple Metal API 校验和命令编码器错误报告；应用任务独立执行编译和模拟器验证，`ci-gate` 同时要求两者成功。并非跳过或放宽 GPU 测试。依据：[Apple Metal API 校验](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-api-usage)。
 
 [运行 46641431522](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46641431522) 的独立单测确认 GPU 为 `Apple Paravirtual device`；两个混色用例通过，PDF 绘制在 `setDepthStencilState(nil)` 处被 Metal API 校验中止：`depthStencilState must not be nil`。正式渲染器改为显式、关闭深度写入及模板测试的状态对象，保持底稿合成语义；此修复需要后续运行验证。
+
+[运行 46642205052](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46642205052)（`1e229b5f`）57 项 Swift 测试全部通过，Metal API 校验开启；两种应用目标、共享核心、iOS 存储/PDF/恢复探针及全部 8 份黄金文档的两轮往返均通过。模拟器成功启动。UI 前 7 项全部通过，包含原先失败的 PDF 重关联和便携包保存重开；随后旧的整批 12 分钟预算耗尽，页面管理刚开始、其余流程未执行完，该运行的门禁仍为失败。
+
+这 7 项 UI 的实际执行时间已达约 10 分钟，另有测试构建和启动开销。因此将一次测试构建独立为 8 分钟步骤，全部 12 个用例分为 core/content 两组，每组仍限 12 分钟，在同一模拟器顺序执行。静态检查保证所有 UI 测试类恰好属于一组；截图清单按组验证，分别保留录像与 xcresult。单个断言等待时间、像素容差和启动预算均未修改。应用 job 总预算随两个独立测试组调整为 50 分钟，待新运行确认完整覆盖。
