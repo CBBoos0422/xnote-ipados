@@ -23,3 +23,13 @@ test('unknown architecture fails before invoking Apple build tools', () => {
   assert.match(result.stderr, /Unsupported Apple runner architecture/);
   assert.equal(result.stdout, '');
 });
+
+for (const [unit, build, expected] of [[9, 0, 9], [0, 11, 11]]) {
+  test(`application build runs independently and preserves failure (${unit}, ${build})`, () => {
+    const result = spawnSync(shell, ['-c',
+      'uname() { echo x86_64; }; ruby() { echo "{}"; }; swift() { return "$UNIT_STATUS"; }; xcodebuild() { echo XCODEBUILD_INVOKED; return "$BUILD_STATUS"; }; . scripts/ipados/check.sh',
+      'scripts/ipados/check.sh'], {encoding: 'utf8', env: {...process.env, UNIT_STATUS: String(unit), BUILD_STATUS: String(build)}});
+    assert.equal(result.status, expected, result.stderr || String(result.error));
+    assert.match(result.stdout, /XCODEBUILD_INVOKED/);
+  });
+}

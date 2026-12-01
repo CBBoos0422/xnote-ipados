@@ -15,7 +15,9 @@ final class PageManagementTests: XCTestCase {
         app.buttons["document.pages"].tap(); app.buttons["pages.actions"].tap(); app.buttons["pages.moveEarlier"].tap()
         XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "1/2"); count("0")
         app.buttons["document.nextPage"].tap(); count("1")
-        app.buttons["pages.actions"].tap(); app.buttons["pages.delete"].tap(); app.buttons["pages.deleteConfirm"].tap()
+        app.buttons["pages.actions"].tap(); app.buttons["pages.delete"].tap()
+        // iOS 26 的确认弹出层会把同一按钮暴露为父子两个 AX 节点。
+        app.sheets.buttons.matching(identifier: "pages.deleteConfirm").firstMatch.tap()
         XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "1/1"); count("0")
         app.buttons["document.undo"].tap(); app.buttons["document.nextPage"].tap(); count("1")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "15-page-management"; shot.lifetime = .keepAlways; add(shot)

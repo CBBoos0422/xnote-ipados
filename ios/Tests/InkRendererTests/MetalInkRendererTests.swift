@@ -45,7 +45,8 @@ final class MetalInkRendererTests: XCTestCase {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Runner must provide Metal for rendering evidence")
         let queue = try XCTUnwrap(device.makeCommandQueue())
         let target = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 64, height: 64, mipmapped: false)
-        target.usage = [.renderTarget]; target.storageMode = .shared
+        // 系统默认在 Intel Mac 上为 managed，在 Apple GPU 上为 shared。
+        target.usage = [.renderTarget]
         let color = try XCTUnwrap(device.makeTexture(descriptor: target))
         target.pixelFormat = .depth32Float_stencil8; target.storageMode = .private
         let depth = try XCTUnwrap(device.makeTexture(descriptor: target))
@@ -61,15 +62,22 @@ final class MetalInkRendererTests: XCTestCase {
         let transform = SIMD4<Float>(2.0 / 64, -2.0 / 64, -1, 1)
         if page {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
-            descriptor.usage = .shaderRead; descriptor.storageMode = .shared
+            descriptor.usage = .shaderRead
             let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
             let pixel: [UInt8] = [255, 0, 0, 255]
             pixel.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0,0,1,1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 4) }
             try renderer.encodePage(texture: texture, width: 64, height: 64, transform: transform, into: encoder)
         }
         try renderer.encode(meshes: meshes, transform: transform, into: encoder)
-        encoder.endEncoding(); command.commit(); command.waitUntilCompleted()
-        XCTAssertNil(command.error)
+        encoder.endEncoding()
+        #if os(macOS)
+        if color.storageMode == .managed {
+            let blit = try XCTUnwrap(command.makeBlitCommandEncoder())
+            blit.synchronize(resource: color); blit.endEncoding()
+        }
+        #endif
+        command.commit(); command.waitUntilCompleted()
+        if let error = command.error { throw error }
         var bytes = [UInt8](repeating: 0, count: 64 * 64 * 4)
         bytes.withUnsafeMutableBytes { color.getBytes($0.baseAddress!, bytesPerRow: 64 * 4, from: MTLRegionMake2D(0, 0, 64, 64), mipmapLevel: 0) }
         return bytes

@@ -204,7 +204,13 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 frameData = prepared; failure.isHidden = true
                 warning.isHidden = prepared.unsupported == 0 && (snapshot.page.pdfPage == nil || pdfTexture != nil)
                 metal.setNeedsDisplay()
-            } catch { if ticket == serial { showFailure() } }
+            } catch {
+                #if XNOTES_UI_TESTING
+                let failure = error as NSError
+                NSLog("Canvas preparation error: %@ (%ld): %@", failure.domain, failure.code, failure.localizedDescription)
+                #endif
+                if ticket == serial { showFailure() }
+            }
         }
     }
     func showFailure() { failure.isHidden = false; accessibilityValue = "error" }
@@ -218,12 +224,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let transform = SIMD4<Float>(Float(2 * scale / bounds.width), Float(-2 * scale / bounds.height), Float(2 * offset.x / bounds.width - 1), Float(1 - 2 * offset.y / bounds.height))
         do {
             let visible = infinite ? bounds : CGRect(origin: offset, size: CGSize(width: pageSize.width * scale, height: pageSize.height * scale)).intersection(bounds)
-            if !visible.isNull, visible.width > 0, visible.height > 0 {
-                let pixelScale = view.drawableSize.width / bounds.width
-                let x = max(0, Int(floor(visible.minX * pixelScale))), y = max(0, Int(floor(visible.minY * pixelScale)))
-                let width = min(Int(view.drawableSize.width) - x, Int(ceil(visible.maxX * pixelScale)) - x)
-                let height = min(Int(view.drawableSize.height) - y, Int(ceil(visible.maxY * pixelScale)) - y)
-                encoder.setScissorRect(MTLScissorRect(x: x, y: y, width: width, height: height))
+            if let clip = CanvasViewport.pixelClip(visible, view: bounds.size, drawable: CGSize(width: drawable.texture.width, height: drawable.texture.height)) {
+                encoder.setScissorRect(MTLScissorRect(x: Int(clip.minX), y: Int(clip.minY), width: Int(clip.width), height: Int(clip.height)))
                 if !infinite {
                     let paper = try InkMesh.paper(width: Float(pageSize.width), height: Float(pageSize.height), dark: false)
                     try renderer.encode(meshes: [paper], transform: transform, into: encoder)
@@ -246,6 +248,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             inFlight += 1
             command.addCompletedHandler { [weak self] completed in
                 let failed = completed.status == .error
+                #if XNOTES_UI_TESTING
+                if let error = completed.error { NSLog("Canvas GPU error: %@", error.localizedDescription) }
+                #endif
                 Task { @MainActor in
                     guard let self else { return }
                     self.inFlight -= 1

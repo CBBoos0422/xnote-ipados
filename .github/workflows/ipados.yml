@@ -137,18 +137,18 @@ jobs:
       - name: Swift tests and simulator build
         run: sh scripts/ipados/check.sh 2>&1 | tee tmp/ci/swift-and-app.log
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        if: needs.android.result == 'success'
+        if: ${{ !cancelled() && needs.android.result == 'success' }}
         with:
           distribution: temurin
           java-version: '21'
       - name: Download frozen format reference
-        if: needs.android.result == 'success'
+        if: ${{ !cancelled() && needs.android.result == 'success' }}
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: format-oracle
           path: tmp/oracle-transfer
       - name: Restore frozen format reference
-        if: needs.android.result == 'success'
+        if: ${{ !cancelled() && needs.android.result == 'success' }}
         run: |
           mkdir -p tmp/format-oracle
           tar -xzf tmp/oracle-transfer/format-oracle.tar.gz -C tmp/format-oracle
@@ -199,6 +199,22 @@ jobs:
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' 2>&1 | tee tmp/ci/ui.log
+      - name: Collect interrupted UI diagnostics
+        if: ${{ always() && steps.simulator.outputs.udid != '' }}
+        timeout-minutes: 2
+        run: |
+          mkdir -p tmp/ci/ui
+          xcrun simctl io '${{ steps.simulator.outputs.udid }}' screenshot tmp/ci/ui/final-screen.png || true
+          for result in tmp/ci/ui/*.xcresult; do
+            [ -d "$result" ] || continue
+            attachments="${result%.xcresult}-attachments"
+            if [ ! -f "$attachments/manifest.json" ]; then
+              xcrun xcresulttool export attachments --path "$result" --output-path "$attachments" || true
+            fi
+          done
+          if [ -d "$HOME/Library/Logs/DiagnosticReports" ]; then
+            cp -R "$HOME/Library/Logs/DiagnosticReports" tmp/ci/ui/host-diagnostics
+          fi
       - name: Retain Apple diagnostics
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
