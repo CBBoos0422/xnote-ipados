@@ -15,8 +15,10 @@ tasks.configureEach {
 kotlin {
     jvm()
     macosArm64 { binaries.framework { baseName = "XNotesCoreProbe" } }
+    macosX64 { binaries.framework { baseName = "XNotesCoreProbe" } }
     iosArm64 { binaries.framework { baseName = "XNotesCoreProbe" } }
     iosSimulatorArm64 { binaries.framework { baseName = "XNotesCoreProbe" } }
+    iosX64 { binaries.framework { baseName = "XNotesCoreProbe" } }
     sourceSets {
         commonMain {
             kotlin.srcDir("../../app/src/main/java/com/xnotes/core/geometry")

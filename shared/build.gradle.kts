@@ -10,7 +10,9 @@ kotlin {
     jvmToolchain(21)
     jvm { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
     macosArm64 { binaries.framework { baseName = "XNotesCore"; isStatic = true } }
+    macosX64 { binaries.framework { baseName = "XNotesCore"; isStatic = true } }
     iosArm64 { binaries.framework { baseName = "XNotesCore"; isStatic = true } }
     iosSimulatorArm64 { binaries.framework { baseName = "XNotesCore"; isStatic = true } }
+    iosX64 { binaries.framework { baseName = "XNotesCore"; isStatic = true } }
     sourceSets { commonTest.dependencies { implementation(kotlin("test")) } }
 }

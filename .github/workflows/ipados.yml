@@ -3,6 +3,11 @@ name: iPadOS and format compatibility checks
 on:
   workflow_dispatch:
     inputs:
+      apple_runner:
+        type: choice
+        options: [macos-15-intel, macos-15]
+        default: macos-15-intel
+        description: Intel fallback or Apple Silicon validation
       suite:
         type: choice
         options: [full, milestone]
@@ -101,7 +106,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
     timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
@@ -122,10 +127,11 @@ jobs:
       - name: Restore KMP framework
         run: |
           test "$(cat tmp/kmp-transfer/kmp-source-sha.txt)" = "$(git rev-parse HEAD)"
-          mkdir -p tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
-          tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
-          mkdir -p tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
-          tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
+          test "$(cat tmp/kmp-transfer/kmp-simulator-arch.txt)" = "$SIMULATOR_ARCH"
+          mkdir -p tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
+          tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
+          mkdir -p tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
+          tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
           mkdir -p tmp/shared-core-build/bin/iosArm64/debugFramework
           tar -xzf tmp/kmp-transfer/shared-ios-device-framework.tar.gz -C tmp/shared-core-build/bin/iosArm64/debugFramework
       - name: Swift tests and simulator build
@@ -210,7 +216,7 @@ jobs:
     name: KMP and Swift interop
     needs: plan
     if: needs.plan.outputs.kmp == 'true'
-    runs-on: macos-15
+    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
@@ -232,8 +238,9 @@ jobs:
       - name: Package simulator framework
         run: |
           git rev-parse HEAD > tmp/ci/kmp-source-sha.txt
-          tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
-          tar -czf tmp/ci/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework XNotesCore.framework
+          printf '%s\n' "$SIMULATOR_ARCH" > tmp/ci/kmp-simulator-arch.txt
+          tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework XNotesCoreProbe.framework
+          tar -czf tmp/ci/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework XNotesCore.framework
           tar -czf tmp/ci/shared-ios-device-framework.tar.gz -C tmp/shared-core-build/bin/iosArm64/debugFramework XNotesCore.framework
       - name: Share framework with iOS probes
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -246,6 +253,7 @@ jobs:
             tmp/ci/shared-ios-simulator-framework.tar.gz
             tmp/ci/shared-ios-device-framework.tar.gz
             tmp/ci/kmp-source-sha.txt
+            tmp/ci/kmp-simulator-arch.txt
       - name: Retain KMP reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
