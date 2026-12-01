@@ -7,6 +7,7 @@ public final class MetalInkRenderer: @unchecked Sendable {
     private let ink: [MTLRenderPipelineState]
     private let reset: MTLRenderPipelineState
     private let imagePipeline: MTLRenderPipelineState
+    private let imageDepthStencil: MTLDepthStencilState
     private let markStencil: MTLDepthStencilState
     private let resetStencil: MTLDepthStencilState
 
@@ -52,6 +53,11 @@ public final class MetalInkRenderer: @unchecked Sendable {
         descriptor.fragmentFunction = library.makeFunction(name: "pageFragment")
         color.writeMask = .all; color.isBlendingEnabled = false
         imagePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        // 显式关闭深度/模板测试；Intel runner 的 Metal 校验与虚拟 GPU 拒绝 nil 状态。
+        let imageDepth = MTLDepthStencilDescriptor()
+        imageDepth.depthCompareFunction = .always; imageDepth.isDepthWriteEnabled = false
+        guard let imageState = device.makeDepthStencilState(descriptor: imageDepth) else { throw InkRenderError.unavailable }
+        imageDepthStencil = imageState
         func stencil(compare: MTLCompareFunction, pass: MTLStencilOperation) throws -> MTLDepthStencilState {
             let face = MTLStencilDescriptor()
             face.stencilCompareFunction = compare; face.depthStencilPassOperation = pass
@@ -71,7 +77,7 @@ public final class MetalInkRenderer: @unchecked Sendable {
         let points: [SIMD4<Float>] = [SIMD4(0,0,0,0), SIMD4(width,0,1,0), SIMD4(0,height,0,1),
             SIMD4(width,0,1,0), SIMD4(width,height,1,1), SIMD4(0,height,0,1)]
         var transform = transform
-        encoder.setRenderPipelineState(imagePipeline); encoder.setDepthStencilState(nil)
+        encoder.setRenderPipelineState(imagePipeline); encoder.setDepthStencilState(imageDepthStencil)
         points.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
         encoder.setVertexBytes(&transform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         encoder.setFragmentTexture(texture, index: 0)

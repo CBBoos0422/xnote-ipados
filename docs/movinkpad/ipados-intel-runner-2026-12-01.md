@@ -29,3 +29,5 @@ Swift 包执行 56 项测试，3 个 Metal 渲染用例失败，共 11 条失败
 `0cb1a1ae` 的新增裁剪函数因缺少显式 `CoreGraphics` 导入编译失败，已在 `ef122938` 修正。[运行 46614390322](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46614390322) 确认模拟器应用和无签名设备应用均编译通过；57 项 Swift 测试中 56 项通过，包括新增裁剪测试及两个混色渲染测试，仅 PDF 纹理叠加测试仍报 GPU Hang。该轮模拟器启动在原有 300 秒预算内未就绪，后续 iOS/UI 流程未运行，不算通过；首轮 UI 问题仍待复验。
 
 为及时定位剩余渲染问题，Swift 包单测独立为 `swift-unit` 必需任务，启用 Apple Metal API 校验和命令编码器错误报告；应用任务独立执行编译和模拟器验证，`ci-gate` 同时要求两者成功。并非跳过或放宽 GPU 测试。依据：[Apple Metal API 校验](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-api-usage)。
+
+[运行 46641431522](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46641431522) 的独立单测确认 GPU 为 `Apple Paravirtual device`；两个混色用例通过，PDF 绘制在 `setDepthStencilState(nil)` 处被 Metal API 校验中止：`depthStencilState must not be nil`。正式渲染器改为显式、关闭深度写入及模板测试的状态对象，保持底稿合成语义；此修复需要后续运行验证。
