@@ -3,6 +3,36 @@ import MetalKit
 import InkRenderer
 import DocumentStore
 
+/// 管线只包含不可变 GPU 状态，由主线程上的各画布分别编码。
+/// 在首页出现时异步准备一次，避免每次打开/替换文档都重新编译着色器。
+@MainActor
+final class CanvasRenderingResources {
+    static let shared = CanvasRenderingResources()
+    let device: MTLDevice?
+    let sampleCount: Int
+    let renderer: Task<MetalInkRenderer, Error>?
+
+    private init() {
+        let device = MTLCreateSystemDefaultDevice()
+        self.device = device
+        let samples = device?.supportsTextureSampleCount(4) == true ? 4 : 1
+        sampleCount = samples
+        renderer = device.map { device in
+            Task.detached(priority: .userInitiated) {
+                #if XNOTES_UI_TESTING
+                let started = Date()
+                NSLog("Canvas shared renderer preparation started")
+                #endif
+                let result = try MetalInkRenderer(device: device, sampleCount: samples)
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas shared renderer ready after %.3fs", Date().timeIntervalSince(started))
+                #endif
+                return result
+            }
+        }
+    }
+}
+
 private actor CanvasFrameBuilder {
     func build(_ snapshot: DocumentCanvasSnapshot) throws -> CanvasFrame {
         try Task.checkCancellation()
@@ -62,7 +92,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         isAccessibilityElement = true; accessibilityIdentifier = "document.page"
         accessibilityLabel = NSLocalizedString("document.page", comment: "")
         accessibilityValue = "loading"
-        metal.device = MTLCreateSystemDefaultDevice()
+        let resources = CanvasRenderingResources.shared
+        metal.device = resources.device
         metal.isPaused = true; metal.enableSetNeedsDisplay = true
         metal.colorPixelFormat = .bgra8Unorm; metal.depthStencilPixelFormat = .depth32Float_stencil8
         metal.clearColor = MTLClearColorMake(0.88, 0.88, 0.88, 1)
@@ -95,13 +126,12 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(zoomPage(_:)))
         pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         addGestureRecognizer(pinch)
-        guard let device = metal.device else { showFailure(); return }
+        guard let device = metal.device, let rendererTask = resources.renderer else { showFailure(); return }
         commands = device.makeCommandQueue()
-        let sampleCount = device.supportsTextureSampleCount(4) ? 4 : 1
-        metal.sampleCount = sampleCount
+        metal.sampleCount = resources.sampleCount
         Task {
             do {
-                renderer = try await Task.detached(priority: .userInitiated) { try MetalInkRenderer(device: device, sampleCount: sampleCount) }.value
+                renderer = try await rendererTask.value
                 metal.setNeedsDisplay()
             } catch {
                 #if XNOTES_UI_TESTING
