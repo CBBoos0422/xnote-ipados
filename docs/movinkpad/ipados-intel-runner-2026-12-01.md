@@ -43,3 +43,5 @@ Swift 包执行 56 项测试，3 个 Metal 渲染用例失败，共 11 条失败
 [运行 46656783266](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46656783266)（`677df57a`）58 项 Swift 测试全部通过，含启用 Metal API 校验的 4x MSAA/PDF 合成；模拟器与设备编译、共享核心、探针和两轮格式往返均通过。12 个 UI 用例中 8 项通过，两项文档库用例停在 loading，图层操作后的计数及旋转边界失败。两项 PDF UI 均通过，完整应用日志未见 Metal API 校验失败。门禁仍失败，PR 保持草稿。
 
 下一轮修正：画布离屏取消准备任务时递增代次，重挂重新请求快照并请求绘制，drawable 尺寸变化同样触发绘制；补充测试构建的准备/绘制阻塞原因日志。图层用例先关闭会遮挡浮动工具栏的侧栏，再点击撤销。旋转验证仍要求整个工具栏在窗口内，但在原有 10 秒旋转预算内等待子控件坐标更新；无论结果如何先保存旋转截图。以上效果待 runner 验证。
+
+[运行 46668426674](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46668426674)（`c86091db`）Swift/KMP、两种应用编译、全部探针及格式往返通过，但 UI 构建中新加入的诊断日志使用了 Swift 已替换的 `NSStringFromCGSize`。改为 `String(describing:)`；这是仅在测试构建启用的编译错误，本轮未取得 UI 行为验证结果。

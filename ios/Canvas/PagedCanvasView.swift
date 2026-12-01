@@ -226,7 +226,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
               let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = commands.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
             #if XNOTES_UI_TESTING
-            NSLog("Canvas draw deferred: frame=%d renderer=%d queue=%d viewport=%d window=%d size=%@", frameData != nil, renderer != nil, commands != nil, viewport != nil, window != nil, NSStringFromCGSize(bounds.size))
+            NSLog("Canvas draw deferred: frame=%d renderer=%d queue=%d viewport=%d window=%d size=%@", frameData != nil, renderer != nil, commands != nil, viewport != nil, window != nil, String(describing: bounds.size))
             #endif
             return
         }
