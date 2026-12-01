@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct XNotesApp: App {
+    init() { _ = CanvasRenderingResources.shared }
     var body: some Scene {
         WindowGroup { ProbeRootScreen() }
     }

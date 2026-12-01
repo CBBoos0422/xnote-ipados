@@ -1,12 +1,24 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+. scripts/ipados/apple-architecture.sh
 : "${1:?Pass a booted iPad simulator UUID}"
 udid="$1"
 case_name="${TEST_CASE_NAME:-en-light-portrait}"
+suite="${2:-all}"
+case "$suite" in all|build|core|content) ;; *) echo "Unknown UI suite: $suite" >&2; exit 2 ;; esac
 mkdir -p tmp/ci/ui
-options=(-project ios/XNotes.xcodeproj -scheme XNotes -destination "platform=iOS Simulator,id=$udid" -configuration Debug -derivedDataPath tmp/ipados-ui CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG XNOTES_UI_TESTING' -parallel-testing-enabled NO)
-xcodebuild "${options[@]}" build-for-testing
+options=(-project ios/XNotes.xcodeproj -scheme XNotes -destination "platform=iOS Simulator,id=$udid" -configuration Debug -derivedDataPath tmp/ipados-ui CODE_SIGNING_ALLOWED=NO "ARCHS=$SIMULATOR_ARCH" ONLY_ACTIVE_ARCH=YES 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG XNOTES_UI_TESTING' -parallel-testing-enabled NO)
+if [ "$suite" = all ] || [ "$suite" = build ]; then
+  xcodebuild "${options[@]}" build-for-testing
+fi
+if [ "$suite" = build ]; then exit 0; fi
+node scripts/ci/ui-suites.mjs --check
+if [ "$suite" != all ]; then
+  selected="$(node scripts/ci/ui-suites.mjs "$suite")"
+  while IFS= read -r option; do options+=("$option"); done <<< "$selected"
+  case_name="$case_name-$suite"
+fi
 xcrun simctl ui "$udid" appearance "${TEST_APPEARANCE:-light}"
 xcrun simctl io "$udid" recordVideo --codec=h264 "tmp/ci/ui/$case_name.mp4" > "tmp/ci/ui/$case_name-video.log" 2>&1 &
 video_pid=$!
@@ -26,13 +38,15 @@ if [ -d "tmp/ci/ui/$case_name.xcresult" ]; then
 fi
 test "$test_status" -eq 0
 test -s "tmp/ci/ui/$case_name.mp4"
-node - "$case_name" <<'NODE'
-const fs = require('node:fs');
-const path = require('node:path');
+node --input-type=module - "$case_name" "$suite" <<'NODE'
+import fs from 'node:fs';
+import path from 'node:path';
+import {uiSuites} from './scripts/ci/ui-suites.mjs';
 const directory = path.join('tmp/ci/ui', `${process.argv[2]}-attachments`);
 const tests = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
 const attachments = tests.flatMap(test => test.attachments);
-for (const name of ['01-input_', '02-pdf-empty_', '03-relaunch_', '01-document-created_', '02-document-saved_', '03-document-reopened_', '04-background-save-reopened_', '05-page-history-reopened_', '06-paged-ink-reopened_', '07-workspace-home_', '08-workspace-floating-tools_', '09-workspace-sidebar_', '10-workspace-rotated_', '11-pdf-ink-portable_', '12-canvas-layers_', '13-brush-lasso_', '14-pdf-pages-recovered_', '15-page-management_', '16-library-management_']) {
+const expected = process.argv[3] === 'all' ? Object.values(uiSuites).flatMap(suite => suite.screenshots) : uiSuites[process.argv[3]].screenshots;
+for (const name of expected) {
   const attachment = attachments.find(item => item.suggestedHumanReadableName.startsWith(name));
   if (!attachment || attachment.isAssociatedWithFailure || fs.statSync(path.join(directory, attachment.exportedFileName)).size < 8) {
     throw new Error(`Missing successful UI screenshot: ${name}`);

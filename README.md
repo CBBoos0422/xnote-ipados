@@ -49,6 +49,8 @@ iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑�
 
 ## 更多资料
 
+- macOS ARM64 容量不足时，当前开发分支默认使用 Intel `macos-15-intel`，保留手动 ARM64 验证入口；Xcode 26.0.1 与最低 iPadOS 15.6 不变。模拟器改用 x86_64，真机目标仍为 ARM64，见 [Intel runner 记录](docs/movinkpad/ipados-intel-runner-2026-12-01.md)。
+
 - 本 Fork 的自动验证：[GitHub Actions](https://github.com/CBBoos0422/xnote-ipados/actions/workflows/ipados.yml)。按变更运行 Swift 测试、iPad 模拟器与无签名设备目标编译、KMP/Swift 互操作及 iOS 探针；格式变化及阶段验收额外运行冻结 Android 编解码器对照，普通 iPad UI PR 不再运行完整 Android 产品构建/回归。日志和测试报告保留 7 天，阶段产物 30 天；模拟器结果不代表真机或完整编辑器验收。历史完整云端验证见[验收记录](docs/movinkpad/github-runner-2026-11-29.md)。
 
 - [版本更新与验证记录](docs/movinkpad/release-2026-11-02.md) · [早期开发记录](docs/movinkpad/development-history.md)

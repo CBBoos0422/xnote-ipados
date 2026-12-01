@@ -1,7 +1,17 @@
 import XCTest
+import CoreGraphics
 @testable import InkRenderer
 
 final class CanvasViewportTests: XCTestCase {
+    func testPixelClipDuringRotationStaysInsideDrawable() throws {
+        let view = CGSize(width: 1200, height: 800), drawable = CGSize(width: 1600, height: 2400)
+        let clip = try XCTUnwrap(CanvasViewport.pixelClip(CGRect(x: 0, y: 600, width: 1200, height: 200), view: view, drawable: drawable))
+        XCTAssertEqual(clip, CGRect(x: 0, y: 1800, width: 1600, height: 600))
+        XCTAssertNil(CanvasViewport.pixelClip(CGRect(x: 1300, y: 0, width: 30, height: 30), view: view, drawable: drawable))
+        XCTAssertNil(CanvasViewport.pixelClip(.zero, view: view, drawable: drawable))
+        XCTAssertNil(CanvasViewport.pixelClip(.infinite, view: view, drawable: drawable))
+        XCTAssertNil(CanvasViewport.pixelClip(CGRect(x: 0, y: 0, width: 100, height: 100), view: .zero, drawable: drawable))
+    }
     func testRestoredInfiniteViewportUsesNewWindowCentreWithoutChangingWorldPosition() throws {
         var viewport = try CanvasViewport(page: CGSize(width: 1000, height: 1000), view: CGSize(width: 700, height: 1000), infinite: true)
         try viewport.restore(center: CGPoint(x: -100000, y: 200000), zoom: 2, view: CGSize(width: 1000, height: 700))

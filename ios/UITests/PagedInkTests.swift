@@ -6,6 +6,7 @@ final class PagedInkTests: XCTestCase {
     func testRapidStrokesWhilePreviousFrameIsBuilding() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--ink-ui-testing", "--rapid-ink-ui-testing", "-AppleLanguages", "(\(language))"]
         XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
@@ -32,6 +33,7 @@ final class PagedInkTests: XCTestCase {
     func testInkEraseUndoSaveAndReopen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--ink-ui-testing", "-AppleLanguages", "(\(language))"]
         XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait

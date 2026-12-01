@@ -4,6 +4,7 @@ final class LibraryManagementTests: XCTestCase {
     @MainActor func testRenameFolderTrashRestoreAndRestart() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--document-ui-testing", "-AppleLanguages", "(\(language))"]
         app.launch(); XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20)); app.buttons["library.create"].tap()

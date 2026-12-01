@@ -1,12 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+. scripts/ipados/apple-architecture.sh
 : "${1:?Pass a booted simulator UUID}"
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 modules="$PWD/tmp/ios-document-modules"
-framework="$PWD/tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework"
+framework="$PWD/tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework"
 mkdir -p "$modules"
-options=(-swift-version 6 -target arm64-apple-ios15.6-simulator -sdk "$sdk" -module-cache-path tmp/swift-ios-module-cache -I ios/Sources/CZlib -I "$modules" -L "$modules" -Xlinker -rpath -Xlinker "$modules")
+options=(-swift-version 6 -target "${SIMULATOR_ARCH}-apple-ios15.6-simulator" -sdk "$sdk" -module-cache-path tmp/swift-ios-module-cache -I ios/Sources/CZlib -I "$modules" -L "$modules" -Xlinker -rpath -Xlinker "$modules")
 xcrun swiftc "${options[@]}" -emit-module -emit-library -module-name NoteArchive ios/Sources/NoteArchive/NoteArchive.swift -emit-module-path "$modules/NoteArchive.swiftmodule" -o "$modules/libNoteArchive.dylib"
 xcrun swiftc "${options[@]}" -emit-module -emit-library -module-name LocalStorage ios/Sources/LocalStorage/*.swift -emit-module-path "$modules/LocalStorage.swiftmodule" -o "$modules/libLocalStorage.dylib"
 xcrun swiftc "${options[@]}" -enable-testing -emit-module -emit-library -module-name DocumentStore -lNoteArchive -lLocalStorage ios/Sources/DocumentStore/*.swift -emit-module-path "$modules/DocumentStore.swiftmodule" -o "$modules/libDocumentStore.dylib"

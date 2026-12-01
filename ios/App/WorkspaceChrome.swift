@@ -36,11 +36,6 @@ struct WorkspaceIcon: View {
     }
 }
 
-private struct PanelSize: PreferenceKey {
-    static var defaultValue = CGSize.zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
-}
-
 /// 仅拖动把手移动面板，按钮点击和纸面手势不参与拖动。
 /// 持久化的是可用空间内的比例；旋转、窄窗口和工具布局变化后重新夹紧。
 struct FloatingWorkspacePanel<Content: View>: View {
@@ -80,9 +75,14 @@ struct FloatingWorkspacePanel<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
             .overlay(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius).stroke(palette.line))
             .fixedSize()
-            .background(GeometryReader { proxy in Color.clear.preference(key: PanelSize.self, value: proxy.size) })
-            .onPreferenceChange(PanelSize.self) { measured = $0 }
-            .position(x: origin.x + measured.width / 2, y: origin.y + measured.height / 2)
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { measured = proxy.size }
+                    .onChange(of: proxy.size) { measured = $0 }
+            })
+            // 以面板左上角定位，测量只用于计算可拖动范围。
+            // 避免 Group 的位置/偏好传播把面板尺寸退回零而允许拖出窗口。
+            .offset(x: origin.x, y: origin.y)
         }
     }
     private func clamp(_ value: CGFloat, to limit: CGFloat) -> CGFloat { max(0, min(limit, value)) }

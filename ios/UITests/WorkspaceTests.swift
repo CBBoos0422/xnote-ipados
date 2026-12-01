@@ -5,6 +5,7 @@ final class WorkspaceTests: XCTestCase {
     func testFloatingToolsAndSidebarSwitchPreserveNotes() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         let landscape = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape"
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
@@ -34,6 +35,7 @@ final class WorkspaceTests: XCTestCase {
         handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.40)))
         XCTAssertGreaterThan(handle.frame.midY, before.midY + 40)
+        XCTAssertTrue(app.frame.contains(handle.frame.union(app.buttons["document.redo"].frame)), "Dragged toolbar must remain inside the window")
         let moved = handle.frame
         XCTAssertTrue(app.buttons["tool.pen"].isHittable)
         capture("08-workspace-floating-tools")
@@ -71,8 +73,13 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["tool.pen"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["tool.pen"].isHittable)
         XCTAssertTrue(app.buttons["document.addPage"].isHittable)
-        XCTAssertTrue(app.frame.contains(handle.frame))
+        // 先取得旋转后的屏幕快照，使后续 AX 查询使用当前方向；保留整个工具栏的边界断言。
         capture("10-workspace-rotated")
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.contains(handle.frame.union(app.buttons["document.redo"].frame))
+        }, object: app)
+        let rotationResult = XCTWaiter.wait(for: [settled], timeout: 10)
+        XCTAssertEqual(rotationResult, .completed, "Window: \(app.frame), tool grip: \(handle.frame), redo: \(app.buttons["document.redo"].frame)")
         handle.doubleTap()
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
     }

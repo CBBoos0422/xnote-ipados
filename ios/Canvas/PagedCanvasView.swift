@@ -3,6 +3,36 @@ import MetalKit
 import InkRenderer
 import DocumentStore
 
+/// 管线只包含不可变 GPU 状态，由主线程上的各画布分别编码。
+/// 在首页出现时异步准备一次，避免每次打开/替换文档都重新编译着色器。
+@MainActor
+final class CanvasRenderingResources {
+    static let shared = CanvasRenderingResources()
+    let device: MTLDevice?
+    let sampleCount: Int
+    let renderer: Task<MetalInkRenderer, Error>?
+
+    private init() {
+        let device = MTLCreateSystemDefaultDevice()
+        self.device = device
+        let samples = device?.supportsTextureSampleCount(4) == true ? 4 : 1
+        sampleCount = samples
+        renderer = device.map { device in
+            Task.detached(priority: .userInitiated) {
+                #if XNOTES_UI_TESTING
+                let started = Date()
+                NSLog("Canvas shared renderer preparation started")
+                #endif
+                let result = try MetalInkRenderer(device: device, sampleCount: samples)
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas shared renderer ready after %.3fs", Date().timeIntervalSince(started))
+                #endif
+                return result
+            }
+        }
+    }
+}
+
 private actor CanvasFrameBuilder {
     func build(_ snapshot: DocumentCanvasSnapshot) throws -> CanvasFrame {
         try Task.checkCancellation()
@@ -62,7 +92,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         isAccessibilityElement = true; accessibilityIdentifier = "document.page"
         accessibilityLabel = NSLocalizedString("document.page", comment: "")
         accessibilityValue = "loading"
-        metal.device = MTLCreateSystemDefaultDevice()
+        let resources = CanvasRenderingResources.shared
+        metal.device = resources.device
         metal.isPaused = true; metal.enableSetNeedsDisplay = true
         metal.colorPixelFormat = .bgra8Unorm; metal.depthStencilPixelFormat = .depth32Float_stencil8
         metal.clearColor = MTLClearColorMake(0.88, 0.88, 0.88, 1)
@@ -95,15 +126,19 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(zoomPage(_:)))
         pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         addGestureRecognizer(pinch)
-        guard let device = metal.device else { showFailure(); return }
+        guard let device = metal.device, let rendererTask = resources.renderer else { showFailure(); return }
         commands = device.makeCommandQueue()
-        let sampleCount = device.supportsTextureSampleCount(4) ? 4 : 1
-        metal.sampleCount = sampleCount
+        metal.sampleCount = resources.sampleCount
         Task {
             do {
-                renderer = try await Task.detached(priority: .userInitiated) { try MetalInkRenderer(device: device, sampleCount: sampleCount) }.value
+                renderer = try await rendererTask.value
                 metal.setNeedsDisplay()
-            } catch { showFailure() }
+            } catch {
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas renderer preparation error: %@", error.localizedDescription)
+                #endif
+                showFailure()
+            }
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -204,26 +239,33 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 frameData = prepared; failure.isHidden = true
                 warning.isHidden = prepared.unsupported == 0 && (snapshot.page.pdfPage == nil || pdfTexture != nil)
                 metal.setNeedsDisplay()
-            } catch { if ticket == serial { showFailure() } }
+            } catch {
+                #if XNOTES_UI_TESTING
+                let failure = error as NSError
+                NSLog("Canvas preparation error: %@ (%ld): %@", failure.domain, failure.code, failure.localizedDescription)
+                #endif
+                if ticket == serial { showFailure() }
+            }
         }
     }
     func showFailure() { failure.isHidden = false; accessibilityValue = "error" }
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { }
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.setNeedsDisplay() }
     func draw(in view: MTKView) {
         if inFlight >= 3 { drawDeferred = true; return }
         guard let frameData, let renderer, let commands, let viewport, bounds.width > 0, bounds.height > 0,
               let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let command = commands.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let command = commands.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
+            #if XNOTES_UI_TESTING
+            NSLog("Canvas draw deferred: frame=%d renderer=%d queue=%d viewport=%d window=%d size=%@", frameData != nil, renderer != nil, commands != nil, viewport != nil, window != nil, String(describing: bounds.size))
+            #endif
+            return
+        }
         let scale = viewport.scale, offset = viewport.offset
         let transform = SIMD4<Float>(Float(2 * scale / bounds.width), Float(-2 * scale / bounds.height), Float(2 * offset.x / bounds.width - 1), Float(1 - 2 * offset.y / bounds.height))
         do {
             let visible = infinite ? bounds : CGRect(origin: offset, size: CGSize(width: pageSize.width * scale, height: pageSize.height * scale)).intersection(bounds)
-            if !visible.isNull, visible.width > 0, visible.height > 0 {
-                let pixelScale = view.drawableSize.width / bounds.width
-                let x = max(0, Int(floor(visible.minX * pixelScale))), y = max(0, Int(floor(visible.minY * pixelScale)))
-                let width = min(Int(view.drawableSize.width) - x, Int(ceil(visible.maxX * pixelScale)) - x)
-                let height = min(Int(view.drawableSize.height) - y, Int(ceil(visible.maxY * pixelScale)) - y)
-                encoder.setScissorRect(MTLScissorRect(x: x, y: y, width: width, height: height))
+            if let clip = CanvasViewport.pixelClip(visible, view: bounds.size, drawable: CGSize(width: drawable.texture.width, height: drawable.texture.height)) {
+                encoder.setScissorRect(MTLScissorRect(x: Int(clip.minX), y: Int(clip.minY), width: Int(clip.width), height: Int(clip.height)))
                 if !infinite {
                     let paper = try InkMesh.paper(width: Float(pageSize.width), height: Float(pageSize.height), dark: false)
                     try renderer.encode(meshes: [paper], transform: transform, into: encoder)
@@ -246,6 +288,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             inFlight += 1
             command.addCompletedHandler { [weak self] completed in
                 let failed = completed.status == .error
+                #if XNOTES_UI_TESTING
+                if let error = completed.error { NSLog("Canvas GPU error: %@", error.localizedDescription) }
+                #endif
                 Task { @MainActor in
                     guard let self else { return }
                     self.inFlight -= 1
@@ -268,8 +313,12 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { deactivate(); loading?.cancel(); requested = nil }
-        else if frameData == nil, let lastSnapshot { try? show(lastSnapshot) }
+        if window == nil { deactivate(); loading?.cancel(); requested = nil; serial += 1 }
+        else {
+            // 离屏时取消的准备任务必须重新启动；已有旧帧不能代表新 revision 已准备完成。
+            if requested == nil, let lastSnapshot { try? show(lastSnapshot) }
+            metal.setNeedsDisplay()
+        }
     }
     @objc private func panPage(_ gesture: UIPanGestureRecognizer) {
         if gesture.state == .ended { persistReading(); return }

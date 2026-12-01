@@ -6,6 +6,7 @@ final class ProbeNavigationTests: XCTestCase {
     func testSwitchTabsAndRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         let landscape = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape"
         app.launchArguments += ["--probe-ui", "-AppleLanguages", "(\(language))"]

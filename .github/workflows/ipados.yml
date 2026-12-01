@@ -3,6 +3,11 @@ name: iPadOS and format compatibility checks
 on:
   workflow_dispatch:
     inputs:
+      apple_runner:
+        type: choice
+        options: [macos-15-intel, macos-15]
+        default: macos-15-intel
+        description: Intel fallback or Apple Silicon validation
       suite:
         type: choice
         options: [full, milestone]
@@ -40,6 +45,7 @@ jobs:
       - run: node --test scripts/ci/*.test.mjs
       - run: node scripts/ci/index-baseline.mjs
       - run: node scripts/ci/check-golden.mjs
+      - run: node scripts/ci/ui-suites.mjs --check
       - run: |
           node scripts/ipados/generate-project.mjs
           git diff --exit-code -- ios/XNotes.xcodeproj
@@ -93,6 +99,29 @@ jobs:
             app/build/test-results/
             tmp/shared-core-build/test-results/
 
+  swift-unit:
+    name: Swift and Metal unit tests
+    needs: plan
+    if: needs.plan.outputs.ios == 'true'
+    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
+    timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      MTL_DEBUG_LAYER: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Record Apple toolchain
+        run: bash scripts/ipados/ci-environment.sh
+      - name: Swift package tests with Metal API validation
+        run: swift test --package-path ios --scratch-path tmp/ipados-swift-build --disable-sandbox 2>&1 | tee tmp/ci/swift-unit.log
+      - name: Retain Swift unit diagnostics
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: swift-unit-reports
+          retention-days: ${{ needs.plan.outputs.retention }}
+          path: tmp/ci/
+
   swift-and-app:
     name: Swift, iPad app and iOS probes
     needs: [plan, kmp, android]
@@ -101,8 +130,8 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: macos-15
-    timeout-minutes: 35
+    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
+    timeout-minutes: 50
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
       SIMULATOR_RUNTIME_VERSION: ${{ matrix.runtime }}
@@ -122,27 +151,28 @@ jobs:
       - name: Restore KMP framework
         run: |
           test "$(cat tmp/kmp-transfer/kmp-source-sha.txt)" = "$(git rev-parse HEAD)"
-          mkdir -p tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
-          tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework
-          mkdir -p tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
-          tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework
+          test "$(cat tmp/kmp-transfer/kmp-simulator-arch.txt)" = "$SIMULATOR_ARCH"
+          mkdir -p tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
+          tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
+          mkdir -p tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
+          tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
           mkdir -p tmp/shared-core-build/bin/iosArm64/debugFramework
           tar -xzf tmp/kmp-transfer/shared-ios-device-framework.tar.gz -C tmp/shared-core-build/bin/iosArm64/debugFramework
-      - name: Swift tests and simulator build
-        run: sh scripts/ipados/check.sh 2>&1 | tee tmp/ci/swift-and-app.log
+      - name: Simulator application build
+        run: sh scripts/ipados/check.sh --app-only 2>&1 | tee tmp/ci/swift-and-app.log
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        if: needs.android.result == 'success'
+        if: ${{ !cancelled() && needs.android.result == 'success' }}
         with:
           distribution: temurin
           java-version: '21'
       - name: Download frozen format reference
-        if: needs.android.result == 'success'
+        if: ${{ !cancelled() && needs.android.result == 'success' }}
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: format-oracle
           path: tmp/oracle-transfer
       - name: Restore frozen format reference
-        if: needs.android.result == 'success'
+        if: ${{ !cancelled() && needs.android.result == 'success' }}
         run: |
           mkdir -p tmp/format-oracle
           tar -xzf tmp/oracle-transfer/format-oracle.tar.gz -C tmp/format-oracle
@@ -189,10 +219,35 @@ jobs:
           xcrun simctl launch "$SIMULATOR_UDID" com.xnotes.ipados.probe | tee tmp/ci/launch.log
           sleep 3
           xcrun simctl io "$SIMULATOR_UDID" screenshot tmp/ci/ipad.png
-      - name: UI navigation and recording
+      - name: Build UI test application
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
+      - name: Core UI navigation and recording
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 12
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' 2>&1 | tee tmp/ci/ui.log
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' core 2>&1 | tee tmp/ci/ui-core.log
+      - name: Content UI navigation and recording
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 12
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' content 2>&1 | tee tmp/ci/ui-content.log
+      - name: Collect interrupted UI diagnostics
+        if: ${{ always() && steps.simulator.outputs.udid != '' }}
+        timeout-minutes: 2
+        run: |
+          mkdir -p tmp/ci/ui
+          xcrun simctl io '${{ steps.simulator.outputs.udid }}' screenshot tmp/ci/ui/final-screen.png || true
+          for result in tmp/ci/ui/*.xcresult; do
+            [ -d "$result" ] || continue
+            attachments="${result%.xcresult}-attachments"
+            if [ ! -f "$attachments/manifest.json" ]; then
+              xcrun xcresulttool export attachments --path "$result" --output-path "$attachments" || true
+            fi
+            xcrun xcresulttool export diagnostics --path "$result" --output-path "${result%.xcresult}-diagnostics" || true
+          done
+          if [ -d "$HOME/Library/Logs/DiagnosticReports" ]; then
+            cp -R "$HOME/Library/Logs/DiagnosticReports" tmp/ci/ui/host-diagnostics
+          fi
       - name: Retain Apple diagnostics
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -210,7 +265,7 @@ jobs:
     name: KMP and Swift interop
     needs: plan
     if: needs.plan.outputs.kmp == 'true'
-    runs-on: macos-15
+    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
@@ -232,8 +287,9 @@ jobs:
       - name: Package simulator framework
         run: |
           git rev-parse HEAD > tmp/ci/kmp-source-sha.txt
-          tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/iosSimulatorArm64/debugFramework XNotesCoreProbe.framework
-          tar -czf tmp/ci/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/iosSimulatorArm64/debugFramework XNotesCore.framework
+          printf '%s\n' "$SIMULATOR_ARCH" > tmp/ci/kmp-simulator-arch.txt
+          tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework XNotesCoreProbe.framework
+          tar -czf tmp/ci/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework XNotesCore.framework
           tar -czf tmp/ci/shared-ios-device-framework.tar.gz -C tmp/shared-core-build/bin/iosArm64/debugFramework XNotesCore.framework
       - name: Share framework with iOS probes
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -246,6 +302,7 @@ jobs:
             tmp/ci/shared-ios-simulator-framework.tar.gz
             tmp/ci/shared-ios-device-framework.tar.gz
             tmp/ci/kmp-source-sha.txt
+            tmp/ci/kmp-simulator-arch.txt
       - name: Retain KMP reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -262,7 +319,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [plan, android, kmp, swift-and-app]
+    needs: [plan, android, kmp, swift-unit, swift-and-app]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

@@ -4,6 +4,7 @@ final class CanvasLayersTests: XCTestCase {
     @MainActor func testCanvasLayerVisibilityLockUndoAndReopen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--document-ui-testing", "-AppleLanguages", "(\(language))"]
         app.launch()
@@ -30,12 +31,12 @@ final class CanvasLayersTests: XCTestCase {
         let lock = app.buttons["layers.lock.\(layerID)"]
         lock.tap()
         app.buttons["test.storageReplay"].tap(); ready("2", visible: 2)
+        app.buttons["layers.close"].tap() // 浮动工具栏可能位于图层面板下方，先关闭遮挡再撤销。
         app.buttons["document.undo"].tap() // 撤销锁定。
         app.buttons["test.storageReplay"].tap(); ready("3", visible: 3)
         app.buttons["document.undo"].tap(); ready("2", visible: 2)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "12-canvas-layers"; screenshot.lifetime = .keepAlways; add(screenshot)
-        app.buttons["layers.close"].tap()
         page.pinch(withScale: 1.5, velocity: 1)
         expectation(for: NSPredicate(format: "NOT label CONTAINS %@", "zoom:100;"), evaluatedWith: page); waitForExpectations(timeout: 15)
         let restoredZoom = page.label.components(separatedBy: ";")[1]
