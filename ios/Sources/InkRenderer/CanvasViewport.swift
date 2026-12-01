@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// 页面坐标与视图坐标的唯一变换；显示、Pencil 输入和橡皮命中共用它。
 public struct CanvasViewport: Sendable {

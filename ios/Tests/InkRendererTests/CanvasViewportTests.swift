@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import InkRenderer
 
 final class CanvasViewportTests: XCTestCase {
