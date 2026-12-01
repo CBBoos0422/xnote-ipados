@@ -4,6 +4,7 @@ final class PDFNavigationRecoveryTests: XCTestCase {
     @MainActor func testPageSidebarJumpAndMissingOriginalRecovery() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--relink-ui-testing", "--document-ui-testing", "-AppleLanguages", "(\(language))"]
         app.launch()

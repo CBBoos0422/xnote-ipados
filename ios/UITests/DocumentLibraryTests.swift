@@ -6,6 +6,7 @@ final class DocumentLibraryTests: XCTestCase {
     func testCreateAutosaveCloseAndReopenAfterTermination() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--document-ui-testing", "-AppleLanguages", "(\(language))"]
         XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
@@ -65,6 +66,7 @@ final class DocumentLibraryTests: XCTestCase {
     func testBackgroundRequestsSaveWithDebounceDisabled() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--document-ui-testing", "--disable-debounce-testing", "-AppleLanguages", "(\(language))"]
         XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait

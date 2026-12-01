@@ -41,19 +41,36 @@ final class MetalInkRendererTests: XCTestCase {
         XCTAssertEqual(pixels[32 * 64 * 4 + 32 * 4], 0) // 中央正式笔迹覆盖底稿。
     }
 
-    private func render(_ meshes: [InkMesh], page: Bool = false) throws -> [UInt8] {
+    func testPDFTextureWithAppAntialiasing() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let samples = device.supportsTextureSampleCount(4) ? 4 : 1
+        let stroke = try InkMesh(ribbon: [16, 32, 4, 48, 32, 4], color: SIMD4(0, 0, 0, 1))
+        let pixels = try render([stroke], page: true, sampleCount: samples)
+        XCTAssertEqual(pixels[0], 255)
+        XCTAssertEqual(pixels[2], 0)
+        XCTAssertEqual(pixels[32 * 64 * 4 + 32 * 4], 0)
+    }
+
+    private func render(_ meshes: [InkMesh], page: Bool = false, sampleCount: Int = 1) throws -> [UInt8] {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Runner must provide Metal for rendering evidence")
-        print("Metal device: \(device.name); page texture: \(page)")
+        print("Metal device: \(device.name); page texture: \(page); samples: \(sampleCount)")
         let queue = try XCTUnwrap(device.makeCommandQueue())
         let target = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 64, height: 64, mipmapped: false)
         // 系统默认在 Intel Mac 上为 managed，在 Apple GPU 上为 shared。
         target.usage = [.renderTarget]
         let color = try XCTUnwrap(device.makeTexture(descriptor: target))
-        target.pixelFormat = .depth32Float_stencil8; target.storageMode = .private
+        target.storageMode = .private; target.sampleCount = sampleCount
+        target.textureType = sampleCount > 1 ? .type2DMultisample : .type2D
+        let renderColor: MTLTexture
+        if sampleCount > 1 { renderColor = try XCTUnwrap(device.makeTexture(descriptor: target)) }
+        else { renderColor = color }
+        target.pixelFormat = .depth32Float_stencil8
         let depth = try XCTUnwrap(device.makeTexture(descriptor: target))
         let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = color
-        pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].texture = renderColor
+        pass.colorAttachments[0].resolveTexture = sampleCount > 1 ? color : nil
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = sampleCount > 1 ? .multisampleResolve : .store
         pass.colorAttachments[0].clearColor = MTLClearColorMake(1, 1, 1, 1)
         pass.depthAttachment.texture = depth; pass.depthAttachment.loadAction = .clear
         pass.stencilAttachment.texture = depth; pass.stencilAttachment.loadAction = .clear; pass.stencilAttachment.clearStencil = 0
@@ -63,7 +80,7 @@ final class MetalInkRendererTests: XCTestCase {
         command.label = page ? "PDF texture with ink" : "Ink blending"
         let encoder = try XCTUnwrap(command.makeRenderCommandEncoder(descriptor: pass))
         encoder.label = command.label
-        let renderer = try MetalInkRenderer(device: device)
+        let renderer = try MetalInkRenderer(device: device, sampleCount: sampleCount)
         let transform = SIMD4<Float>(2.0 / 64, -2.0 / 64, -1, 1)
         if page {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)

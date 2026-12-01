@@ -5,6 +5,7 @@ final class WorkspaceTests: XCTestCase {
     func testFloatingToolsAndSidebarSwitchPreserveNotes() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         let landscape = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape"
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
@@ -34,6 +35,7 @@ final class WorkspaceTests: XCTestCase {
         handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.40)))
         XCTAssertGreaterThan(handle.frame.midY, before.midY + 40)
+        XCTAssertTrue(app.frame.contains(handle.frame.union(app.buttons["document.redo"].frame)), "Dragged toolbar must remain inside the window")
         let moved = handle.frame
         XCTAssertTrue(app.buttons["tool.pen"].isHittable)
         capture("08-workspace-floating-tools")
@@ -71,7 +73,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["tool.pen"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["tool.pen"].isHittable)
         XCTAssertTrue(app.buttons["document.addPage"].isHittable)
-        XCTAssertTrue(app.frame.contains(handle.frame))
+        XCTAssertTrue(app.frame.contains(handle.frame.union(app.buttons["document.redo"].frame)), "Window: \(app.frame), tool grip: \(handle.frame), redo: \(app.buttons["document.redo"].frame)")
         capture("10-workspace-rotated")
         handle.doubleTap()
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait

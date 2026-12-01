@@ -4,6 +4,7 @@ final class PDFWorkspaceTests: XCTestCase {
     @MainActor func testPDFImportInkReopenAndPortableOriginal() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--pdf-ui-testing", "--document-ui-testing", "-AppleLanguages", "(\(language))"]
         app.launch()

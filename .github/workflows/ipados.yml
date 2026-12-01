@@ -243,6 +243,7 @@ jobs:
             if [ ! -f "$attachments/manifest.json" ]; then
               xcrun xcresulttool export attachments --path "$result" --output-path "$attachments" || true
             fi
+            xcrun xcresulttool export diagnostics --path "$result" --output-path "${result%.xcresult}-diagnostics" || true
           done
           if [ -d "$HOME/Library/Logs/DiagnosticReports" ]; then
             cp -R "$HOME/Library/Logs/DiagnosticReports" tmp/ci/ui/host-diagnostics

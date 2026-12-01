@@ -4,6 +4,7 @@ final class CanvasLayersTests: XCTestCase {
     @MainActor func testCanvasLayerVisibilityLockUndoAndReopen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
         app.launchArguments += ["--document-ui-testing", "-AppleLanguages", "(\(language))"]
         app.launch()
