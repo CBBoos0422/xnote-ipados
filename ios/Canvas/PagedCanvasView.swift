@@ -103,7 +103,12 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             do {
                 renderer = try await Task.detached(priority: .userInitiated) { try MetalInkRenderer(device: device, sampleCount: sampleCount) }.value
                 metal.setNeedsDisplay()
-            } catch { showFailure() }
+            } catch {
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas renderer preparation error: %@", error.localizedDescription)
+                #endif
+                showFailure()
+            }
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -214,12 +219,17 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         }
     }
     func showFailure() { failure.isHidden = false; accessibilityValue = "error" }
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { }
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.setNeedsDisplay() }
     func draw(in view: MTKView) {
         if inFlight >= 3 { drawDeferred = true; return }
         guard let frameData, let renderer, let commands, let viewport, bounds.width > 0, bounds.height > 0,
               let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let command = commands.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let command = commands.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
+            #if XNOTES_UI_TESTING
+            NSLog("Canvas draw deferred: frame=%d renderer=%d queue=%d viewport=%d window=%d size=%@", frameData != nil, renderer != nil, commands != nil, viewport != nil, window != nil, NSStringFromCGSize(bounds.size))
+            #endif
+            return
+        }
         let scale = viewport.scale, offset = viewport.offset
         let transform = SIMD4<Float>(Float(2 * scale / bounds.width), Float(-2 * scale / bounds.height), Float(2 * offset.x / bounds.width - 1), Float(1 - 2 * offset.y / bounds.height))
         do {
@@ -273,8 +283,12 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { deactivate(); loading?.cancel(); requested = nil }
-        else if frameData == nil, let lastSnapshot { try? show(lastSnapshot) }
+        if window == nil { deactivate(); loading?.cancel(); requested = nil; serial += 1 }
+        else {
+            // 离屏时取消的准备任务必须重新启动；已有旧帧不能代表新 revision 已准备完成。
+            if requested == nil, let lastSnapshot { try? show(lastSnapshot) }
+            metal.setNeedsDisplay()
+        }
     }
     @objc private func panPage(_ gesture: UIPanGestureRecognizer) {
         if gesture.state == .ended { persistReading(); return }

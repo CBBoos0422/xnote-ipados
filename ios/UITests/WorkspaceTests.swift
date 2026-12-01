@@ -73,8 +73,13 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["tool.pen"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["tool.pen"].isHittable)
         XCTAssertTrue(app.buttons["document.addPage"].isHittable)
-        XCTAssertTrue(app.frame.contains(handle.frame.union(app.buttons["document.redo"].frame)), "Window: \(app.frame), tool grip: \(handle.frame), redo: \(app.buttons["document.redo"].frame)")
+        // 窗口尺寸先于子控件的旋转坐标更新；等待完整工具栏的同一边界条件。
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.contains(handle.frame.union(app.buttons["document.redo"].frame))
+        }, object: app)
+        let rotationResult = XCTWaiter.wait(for: [settled], timeout: 10)
         capture("10-workspace-rotated")
+        XCTAssertEqual(rotationResult, .completed, "Window: \(app.frame), tool grip: \(handle.frame), redo: \(app.buttons["document.redo"].frame)")
         handle.doubleTap()
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
     }
