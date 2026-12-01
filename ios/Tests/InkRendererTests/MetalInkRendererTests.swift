@@ -43,6 +43,7 @@ final class MetalInkRendererTests: XCTestCase {
 
     private func render(_ meshes: [InkMesh], page: Bool = false) throws -> [UInt8] {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Runner must provide Metal for rendering evidence")
+        print("Metal device: \(device.name); page texture: \(page)")
         let queue = try XCTUnwrap(device.makeCommandQueue())
         let target = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 64, height: 64, mipmapped: false)
         // 系统默认在 Intel Mac 上为 managed，在 Apple GPU 上为 shared。
@@ -56,8 +57,12 @@ final class MetalInkRendererTests: XCTestCase {
         pass.colorAttachments[0].clearColor = MTLClearColorMake(1, 1, 1, 1)
         pass.depthAttachment.texture = depth; pass.depthAttachment.loadAction = .clear
         pass.stencilAttachment.texture = depth; pass.stencilAttachment.loadAction = .clear; pass.stencilAttachment.clearStencil = 0
-        let command = try XCTUnwrap(queue.makeCommandBuffer())
+        let commandDescriptor = MTLCommandBufferDescriptor()
+        commandDescriptor.errorOptions = .encoderExecutionStatus
+        let command = try XCTUnwrap(queue.makeCommandBuffer(descriptor: commandDescriptor))
+        command.label = page ? "PDF texture with ink" : "Ink blending"
         let encoder = try XCTUnwrap(command.makeRenderCommandEncoder(descriptor: pass))
+        encoder.label = command.label
         let renderer = try MetalInkRenderer(device: device)
         let transform = SIMD4<Float>(2.0 / 64, -2.0 / 64, -1, 1)
         if page {
@@ -77,7 +82,7 @@ final class MetalInkRendererTests: XCTestCase {
         }
         #endif
         command.commit(); command.waitUntilCompleted()
-        if let error = command.error { throw error }
+        if let error = command.error { print("Metal diagnostics: \((error as NSError).userInfo)"); throw error }
         var bytes = [UInt8](repeating: 0, count: 64 * 64 * 4)
         bytes.withUnsafeMutableBytes { color.getBytes($0.baseAddress!, bytesPerRow: 64 * 4, from: MTLRegionMake2D(0, 0, 64, 64), mipmapLevel: 0) }
         return bytes

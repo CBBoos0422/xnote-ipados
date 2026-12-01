@@ -1,7 +1,7 @@
 # Intel macOS runner 编译调试（2026-12-01）
 
 用户要求：macOS ARM64 多次未分配到机器，继续使用 GitHub 的 Intel macOS runner 编译调试现有 iPadOS 功能。
-状态：已实现双宿主架构配置；实际 Xcode 编译、探针与 UI 结果以本分支 runner 为准，尚待验证。
+状态：已实现双宿主架构配置，Intel 模拟器与 ARM64 设备编译通过；Metal/PDF 与完整 UI 验收尚未通过。
 本轮边界：基于工作区功能 PR #17，独立基础设施 PR；允许推送及 runner 验证，不改 Android 产品，不签名、不 Archive、不安装或发布。
 
 - 自动构建默认 `macos-15-intel`；手动运行可选 `macos-15` 保留 ARM64 验证。两端保持 Xcode 26.0.1、JDK 21、现有 Kotlin/Gradle、最低 iPadOS 15.6。
@@ -23,3 +23,9 @@ Swift 包执行 56 项测试，3 个 Metal 渲染用例失败，共 11 条失败
 首轮 iOS 存储、PDF、Swift/Kotlin 与崩溃恢复探针通过。UI 测试工程编译成功，8 个用例通过；两个 PDF 显示用例失败，删除确认遇到同一按钮被嵌套暴露为两个 AX 节点，旋转测试期间 SimMetalHost 连接中断并最终触发 12 分钟超时。格式往返步骤因前置单测失败导致对照产物恢复被跳过，未取得格式验收证据。
 
 后续修正保留失败门禁但允许独立步骤恢复对照产物；删除确认定位限定为 sheet 内第一个匹配节点。画布裁剪按实际 drawable 的两轴分别换算并限制在纹理内，覆盖旋转过程中尺寸不同步的边界；这不构成已确认 SimMetalHost 崩溃根因。测试构建补充 PDF 准备/GPU 错误日志，并在 UI 步骤异常后另行保存终态截图和诊断。所有修正效果待下一轮验证。
+
+## 后续实际执行
+
+`0cb1a1ae` 的新增裁剪函数因缺少显式 `CoreGraphics` 导入编译失败，已在 `ef122938` 修正。[运行 46614390322](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46614390322) 确认模拟器应用和无签名设备应用均编译通过；57 项 Swift 测试中 56 项通过，包括新增裁剪测试及两个混色渲染测试，仅 PDF 纹理叠加测试仍报 GPU Hang。该轮模拟器启动在原有 300 秒预算内未就绪，后续 iOS/UI 流程未运行，不算通过；首轮 UI 问题仍待复验。
+
+为及时定位剩余渲染问题，Swift 包单测独立为 `swift-unit` 必需任务，启用 Apple Metal API 校验和命令编码器错误报告；应用任务独立执行编译和模拟器验证，`ci-gate` 同时要求两者成功。并非跳过或放宽 GPU 测试。依据：[Apple Metal API 校验](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-api-usage)。

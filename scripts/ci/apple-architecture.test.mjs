@@ -33,3 +33,12 @@ for (const [unit, build, expected] of [[9, 0, 9], [0, 11, 11]]) {
     assert.match(result.stdout, /XCODEBUILD_INVOKED/);
   });
 }
+
+test('CI app-only mode delegates unit tests to the required independent job', () => {
+  const result = spawnSync(shell, ['-c',
+    'uname() { echo x86_64; }; ruby() { echo "{}"; }; swift() { echo UNEXPECTED_UNIT_TEST; return 9; }; xcodebuild() { echo XCODEBUILD_INVOKED; }; set -- --app-only; . scripts/ipados/check.sh',
+    'scripts/ipados/check.sh'], {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+  assert.match(result.stdout, /XCODEBUILD_INVOKED/);
+  assert.doesNotMatch(result.stdout, /UNEXPECTED_UNIT_TEST/);
+});
