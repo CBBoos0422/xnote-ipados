@@ -252,6 +252,9 @@ struct DocumentLibraryScreen: View {
     /// 新文档先取得独立 owner，旧文档保存且关闭成功才替换界面。
     /// 打开失败保留旧会话；busy 阻止并发切换和等待期间继续书写。
     private func replace(with id: String?, source: URL? = nil, canvas: Bool = false) {
+        #if XNOTES_UI_TESTING
+        NSLog("Library replace requested: busy=%d existing=%d import=%d", busy, id != nil, source != nil)
+        #endif
         guard !busy else { return }
         if let id, id == editor?.id { sidebar = false; return }
         busy = true
@@ -260,6 +263,9 @@ struct DocumentLibraryScreen: View {
         let previousOwner = owner
         let candidateOwner = UUID()
         Task {
+            #if XNOTES_UI_TESTING
+            NSLog("Library replace task started")
+            #endif
             defer { busy = false }
             var candidate: EditingDocument?
             do {
@@ -271,7 +277,13 @@ struct DocumentLibraryScreen: View {
                 if id == nil && browseMode != "folder" { folder = nil; browseMode = "folder" }
                 if let previous { try await library.release(previous.id, owner: previousOwner) }
                 editor = candidate; owner = candidateOwner; sidebar = false; query = ""
+                #if XNOTES_UI_TESTING
+                NSLog("Library replace published")
+                #endif
             } catch {
+                #if XNOTES_UI_TESTING
+                NSLog("Library replace failed: %@", error.localizedDescription)
+                #endif
                 if let candidate { try? await library.release(candidate.id, owner: candidateOwner) }
                 if let request = error as? MissingPDF { missingPDF = request; return }
                 if error as? DocumentStoreError == .duplicateDocument { errorKey = "document.duplicate" }

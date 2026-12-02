@@ -137,6 +137,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         Task {
             do {
                 renderer = try await rendererTask.value
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas renderer attached: view=%@ window=%d", String(describing: ObjectIdentifier(self)), window != nil)
+                #endif
                 metal.setNeedsDisplay()
             } catch {
                 #if XNOTES_UI_TESTING
@@ -242,6 +245,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let newPage = requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID
         requested = (snapshot.revision, snapshot.index, snapshot.sessionID); lastSnapshot = snapshot
         serial += 1; let ticket = serial
+        #if XNOTES_UI_TESTING
+        NSLog("Canvas frame requested: view=%@ ticket=%d revision=%lld page=%d window=%d", String(describing: ObjectIdentifier(self)), ticket, snapshot.revision, snapshot.index, window != nil)
+        #endif
         infinite = snapshot.infinite; setWorkspaceAppearance(dark: workspaceDark)
         pageSize = CGSize(width: snapshot.page.width, height: snapshot.page.height)
         if newPage { viewport = nil; setNeedsLayout() }
@@ -250,8 +256,14 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         loading?.cancel()
         loading = Task {
             do {
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas frame task started: view=%@ ticket=%d", String(describing: ObjectIdentifier(self)), ticket)
+                #endif
                 // 第一版纸张保留白底及原色；应用外壳仍遵循黑白主题。夜间纸张反色另做一致性验证。
                 let prepared = try await builder.build(snapshot)
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas frame prepared: view=%@ ticket=%d current=%d cancelled=%d items=%d", String(describing: ObjectIdentifier(self)), ticket, serial, Task.isCancelled, prepared.totalItems)
+                #endif
                 if let page = snapshot.page.pdfPage, pdfTexturePage != page.int32Value,
                    let pdf = input.editor?.pdfRenderer, let device = metal.device {
                     let geometry = try await pdf.geometry(page: page.intValue)
@@ -266,6 +278,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 }
                 guard !Task.isCancelled, ticket == serial else { return }
                 frameData = prepared; failure.isHidden = true
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas frame published: view=%@ ticket=%d window=%d", String(describing: ObjectIdentifier(self)), ticket, window != nil)
+                #endif
                 warning.isHidden = prepared.unsupported == 0 && (snapshot.page.pdfPage == nil || pdfTexture != nil)
                 metal.setNeedsDisplay()
             } catch {
@@ -325,6 +340,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                     self.inFlight -= 1
                     if self.drawDeferred { self.drawDeferred = false; self.metal.setNeedsDisplay() }
                     guard ticket == self.serial else { return }
+                    #if XNOTES_UI_TESTING
+                    NSLog("Canvas GPU completed: view=%@ ticket=%d failed=%d items=%d", String(describing: ObjectIdentifier(self)), ticket, failed, frameData.totalItems)
+                    #endif
                     if failed { self.showFailure() }
                     else {
                         self.accessibilityValue = "\(frameData.totalItems)"
@@ -342,6 +360,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        #if XNOTES_UI_TESTING
+        NSLog("Canvas window changed: view=%@ ticket=%d window=%d", String(describing: ObjectIdentifier(self)), serial, window != nil)
+        #endif
         if window == nil { deactivate(); loading?.cancel(); requested = nil; serial += 1 }
         else {
             // 离屏时取消的准备任务必须重新启动；已有旧帧不能代表新 revision 已准备完成。
