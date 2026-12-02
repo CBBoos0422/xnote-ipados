@@ -403,7 +403,6 @@ private struct DocumentSessionScreen: View {
                             else { HStack(spacing: Space.none) { tools } }
                         }
                         .padding(.leading, reserved)
-                        .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
                     }
                     .overlay {
                         if !editor.isCanvas && !focusedWriting { FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages } }
@@ -433,6 +432,21 @@ private struct DocumentSessionScreen: View {
                                 .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
                                 .padding(Space.s8)
                                 .padding(.top, minTouchTarget + Space.s8)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if focusedWriting && editor.failed {
+                            HStack(spacing: Space.s8) {
+                                Text(LocalizedStringKey(editor.saveKey)).font(.system(size: TextSize.body))
+                                Button { Task { do { try await editor.save() } catch { failure = true } } } label: {
+                                    WorkspaceIcon(key: "document.save", symbol: "arrow.clockwise")
+                                }.buttonStyle(WorkspaceButtonStyle())
+                            }
+                            .padding(Space.s8).frame(maxWidth: WorkspaceMetrics.sidebar)
+                            .background(palette.paper)
+                            .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
+                            .overlay(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius).stroke(palette.line))
+                            .padding(Space.s8).accessibilityIdentifier("workspace.focusSaveFailure")
                         }
                     }
                     .overlay(alignment: .bottomTrailing) { testControls }
@@ -513,6 +527,7 @@ private struct DocumentSessionScreen: View {
         if toolsCollapsed {
             Button { toolsCollapsed = false } label: { WorkspaceIcon(key: "workspace.expandTools", symbol: symbol(editor.tool)) }
                 .buttonStyle(WorkspaceButtonStyle(selected: true)).accessibilityIdentifier("workspace.expandTools")
+                .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         } else {
         ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
             Button { editor.tool = tool } label: { WorkspaceIcon(key: "tool." + tool.rawValue, symbol: symbol(tool)) }
@@ -522,6 +537,7 @@ private struct DocumentSessionScreen: View {
         }
         Button { colorsOnly = false; brushSettings.toggle() } label: { WorkspaceIcon(key: "brush.settings", symbol: "slider.horizontal.3") }
             .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("brush.settings")
+            .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         if editor.tool == .lasso {
             Menu {
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
