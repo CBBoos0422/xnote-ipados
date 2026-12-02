@@ -37,3 +37,9 @@ UI 流程独立为 `network` 组，仍在同一个模拟器顺序执行。新增
 - PR：[笔记网络 #22](https://github.com/CBBoos0422/xnote-ipados/pull/22)，基于书写功能 #21。
 - 首轮源码 `e6192424`：[运行 46931890415](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46931890415)。Swift/Metal 70/70 成功，新增网络测试 4/4 成功（Intel macOS）。应用构建及 UI 尚未完成。
 - 2026-12-03 01:02（北京时间）GitHub 官方公告 Actions 服务故障，工作流可能延迟或无法启动；本次随后已分配机器。该公告不作为应用失败的原因结论，具体错误仍以各步骤日志为准：[事故记录](https://www.githubstatus.com/incidents/121bhnw0ptrb)。
+
+- 最新功能源码 `92c88597`：[运行 46932536371](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46932536371)。70/70 Swift/Metal、KMP 探针与正式核心/Swift 互操作、模拟器应用和无签名 ARM64 设备目标编译通过。首次尝试在 `simctl bootstatus` 阶段超时，UI 尚未执行；日志长期为 `Waiting on System App`，`ps`、设备状态、系统/guest 日志与截图诊断也出现 20 秒超时，根因未确定。未修改 300 秒启动预算。
+- 已下载首轮诊断包 `swift-ipad-reports-26.0-en-light-portrait`（artifact `15636386584`），本地 SHA-256 核对为 `651b47402838d2aa2fcc8e9758146446b3a697606f6ca2a461b11a8eae530128`。在保留证据后，对相同源码发起一次失败任务重试。重试结果待补，不能把编译成功写作 UI 验收通过。
+
+- 书写分支同源码第二次尝试的核心 UI 8/8 成功，内容组在套索删除操作期间中断：应用最后成功完成的帧为 revision 6，随后没有新删除帧，系统报告 SpringBoard 崩溃；多份 SimMetalHost 报告为系统 SpringBoard/backboardd 的 GPU 提交被拒。新笔刷用例仍未执行，不再把重复重跑作为验证结论。
+- 基于两次系统故障证据，将新增 `network` 组前置到核心/内容组之前；阶段矩阵先执行 iOS 18.5 英文夜间横屏，再执行其余三个原定场景。四个场景、全部测试、失败 gate、300 秒启动限制均保留，日常主运行时仍为 26.0。新增矩阵覆盖检查，防止调整顺序遗漏语言/主题/运行时。

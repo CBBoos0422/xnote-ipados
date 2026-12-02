@@ -223,6 +223,10 @@ jobs:
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 8
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
+      - name: Note network UI navigation and recording
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' network 2>&1 | tee tmp/ci/ui-network.log
       - name: Core UI navigation and recording
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 12
@@ -231,10 +235,6 @@ jobs:
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' content 2>&1 | tee tmp/ci/ui-content.log
-      - name: Note network UI navigation and recording
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
-        timeout-minutes: 8
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' network 2>&1 | tee tmp/ci/ui-network.log
       - name: Collect interrupted UI diagnostics
         if: ${{ always() && steps.simulator.outputs.udid != '' }}
         timeout-minutes: 2
