@@ -24,7 +24,9 @@ class SharedManifestCompatibilityTest {
         val samples = SampleBatch(doubleArrayOf(10.0, 20.0, 0.2, 0.0, 60.0, 90.0, 0.8, 30.0))
         for (kind in listOf("pressure", "uniform", "calligraphy", "highlighter")) {
             val brush = com.xnotes.shared.stroke.InkBrush(kind, 0.25)
-            var note = shared.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 800.0, 1000.0, 300.0).addLayer(0, "ink", "笔迹")
+            val session = com.xnotes.shared.session.DocumentSession(shared.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 800.0, 1000.0, 300.0), "brush-reference")
+            session.addLayer(0, "ink", "笔迹")
+            var note = session.snapshot.document
             note = note.appendItem(0, shared.styledStrokeJSONAtScale(samples, 7.0, brush, "ink", -16777216, 0.5))
             repeat(2) {
                 val decoded = read(zip(mapOf("manifest.json" to note.manifestJSON().encodeToByteArray(), BundleIdentity.ENTRY to note.identityJSON()!!.encodeToByteArray())))

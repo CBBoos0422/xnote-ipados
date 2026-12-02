@@ -13,7 +13,7 @@ final class WritingBrushTests: XCTestCase {
         let title = app.staticTexts["document.title"].label
         let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
         func count(_ value: String) {
-            expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: page); waitForExpectations(timeout: 20)
+            expectation(for: NSPredicate(format: "value == %@ AND label CONTAINS %@", value, "visible:\(value);"), evaluatedWith: page); waitForExpectations(timeout: 20)
         }
         func evidence(_ value: String) {
             expectation(for: NSPredicate(format: "label == %@", value), evaluatedWith: app.staticTexts["test.brushEvidence"]); waitForExpectations(timeout: 15)
