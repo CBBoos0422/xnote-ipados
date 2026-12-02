@@ -1,6 +1,6 @@
 import Foundation
 
-public enum CatalogError: Error, Equatable { case invalidName, invalidIdentity, missingFolder, cycle, duplicateName, corruptCatalog, documentInUse }
+public enum CatalogError: Error, Equatable { case invalidName, invalidIdentity, missingFolder, cycle, duplicateName, corruptCatalog, documentInUse, invalidLink }
 
 public struct ReadingPosition: Codable, Sendable, Equatable {
     public var page: Int
@@ -16,6 +16,8 @@ public struct CatalogEntry: Codable, Sendable, Equatable {
     public var trashedAt: Date?
     public var lastOpened: Date?
     public var reading: ReadingPosition?
+    public var pinned: Bool?
+    public var graphPosition: NetworkPoint?
     public init() {}
 }
 public struct CatalogFolder: Codable, Sendable, Identifiable, Equatable {
@@ -24,10 +26,31 @@ public struct CatalogFolder: Codable, Sendable, Identifiable, Equatable {
     public var parent: String?
 }
 public struct CatalogSnapshot: Codable, Sendable, Equatable {
-    public var version = 1
+    public var version = 2
     public var entries: [String: CatalogEntry] = [:]
     public var folders: [String: CatalogFolder] = [:]
+    public var links: [NoteLink] = []
     public init() {}
+    private enum CodingKeys: String, CodingKey { case version, entries, folders, links }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        version = try values.decode(Int.self, forKey: .version)
+        entries = try values.decode([String: CatalogEntry].self, forKey: .entries)
+        folders = try values.decode([String: CatalogFolder].self, forKey: .folders)
+        if version == 1 { links = try values.decodeIfPresent([NoteLink].self, forKey: .links) ?? [] }
+        else { links = try values.decode([NoteLink].self, forKey: .links) }
+    }
+    public func outgoing(_ id: String, among ids: Set<String>) -> [String] {
+        guard ids.contains(id), entries[id]?.trashedAt == nil else { return [] }
+        return links.filter { $0.source == id && ids.contains($0.target) && entries[$0.target]?.trashedAt == nil }.map(\.target).sorted()
+    }
+    public func incoming(_ id: String, among ids: Set<String>) -> [String] {
+        guard ids.contains(id), entries[id]?.trashedAt == nil else { return [] }
+        return links.filter { $0.target == id && ids.contains($0.source) && entries[$0.source]?.trashedAt == nil }.map(\.source).sorted()
+    }
+    public func neighbors(_ id: String, among ids: Set<String>) -> Set<String> {
+        Set(outgoing(id, among: ids) + incoming(id, among: ids))
+    }
     public func path(_ id: String) -> String {
         var names: [String] = [], cursor: String? = id, seen = Set<String>()
         while let current = cursor, seen.insert(current).inserted, let folder = folders[current] { names.insert(folder.name, at: 0); cursor = folder.parent }
@@ -62,6 +85,26 @@ public actor DocumentCatalog {
     public func trash(_ id: String, at date: Date = Date()) throws { try edit(id) { $0.trashedAt = date } }
     public func restore(_ id: String) throws { try edit(id) { $0.trashedAt = nil } }
     public func opened(_ id: String, at date: Date = Date()) throws { try edit(id) { $0.lastOpened = date } }
+    public func pin(_ id: String, pinned: Bool) throws { try edit(id) { $0.pinned = pinned } }
+    public func position(_ id: String, at point: NetworkPoint?) throws {
+        guard point?.valid != false else { throw CatalogError.invalidIdentity }
+        try edit(id) { $0.graphPosition = point }
+    }
+    public func connect(source: String, target: String) throws {
+        let link = NoteLink(source: source, target: target)
+        guard link.valid, state.entries[source]?.trashedAt == nil, state.entries[target]?.trashedAt == nil else { throw CatalogError.invalidLink }
+        guard !state.links.contains(link) else { return }
+        var next = state
+        next.entries[source] = next.entries[source] ?? CatalogEntry()
+        next.entries[target] = next.entries[target] ?? CatalogEntry()
+        next.links.append(link); try commit(next)
+    }
+    public func disconnect(source: String, target: String) throws {
+        let link = NoteLink(source: source, target: target)
+        guard link.valid else { throw CatalogError.invalidLink }
+        var next = state; next.links.removeAll { $0 == link }
+        if next != state { try commit(next) }
+    }
     public func reading(_ id: String, position: ReadingPosition?) throws {
         guard position?.valid != false else { throw CatalogError.invalidIdentity }
         try edit(id) { $0.reading = position }
@@ -85,6 +128,7 @@ public actor DocumentCatalog {
         try update(&entry); next.entries[id] = entry; try commit(next)
     }
     private func commit(_ next: CatalogSnapshot) throws {
+        var next = next; next.version = 2
         try Self.validate(next)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         try writer(encoder.encode(next), url); state = next
@@ -95,7 +139,11 @@ public actor DocumentCatalog {
         return value
     }
     private static func validate(_ value: CatalogSnapshot) throws {
-        guard value.version == 1 else { throw CatalogError.corruptCatalog }
+        guard value.version == 1 || value.version == 2 else { throw CatalogError.corruptCatalog }
+        guard Set(value.links).count == value.links.count else { throw CatalogError.invalidLink }
+        for link in value.links {
+            guard link.valid, value.entries[link.source] != nil, value.entries[link.target] != nil else { throw CatalogError.invalidLink }
+        }
         var siblingNames = Set<String>()
         for (id, folder) in value.folders {
             guard UUID(uuidString: id) != nil && folder.id == id else { throw CatalogError.invalidIdentity }
@@ -109,7 +157,7 @@ public actor DocumentCatalog {
             }
         }
         for (id, entry) in value.entries {
-            guard UUID(uuidString: id) != nil, entry.reading?.valid != false else { throw CatalogError.invalidIdentity }
+            guard UUID(uuidString: id) != nil, entry.reading?.valid != false, entry.graphPosition?.valid != false else { throw CatalogError.invalidIdentity }
             if let title = entry.title { _ = try name(title) }
             if let folder = entry.folder, value.folders[folder] == nil { throw CatalogError.missingFolder }
         }

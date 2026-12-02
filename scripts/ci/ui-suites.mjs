@@ -10,6 +10,10 @@ export const uiSuites = {
   content: {
     tests: ['CanvasLayersTests', 'DrawingToolsTests', 'LibraryManagementTests', 'PDFNavigationRecoveryTests', 'PDFWorkspaceTests', 'WritingBrushTests'],
     screenshots: ['11-pdf-ink-portable_', '12-canvas-layers_', '13-brush-lasso_', '14-pdf-pages-recovered_', '16-library-management_', '19-writing-brushes_']
+  },
+  network: {
+    tests: ['NoteNetworkTests'],
+    screenshots: ['20-note-chooser_', '21-note-backlinks_', '22-note-network_']
   }
 };
 

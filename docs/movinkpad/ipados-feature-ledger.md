@@ -31,6 +31,7 @@
 | page.display | 模板、背景、边距、页码、书签、搜索、阅读位置 | ui/Editor.kt、core/template | NOTE/PDF | 6，对应菜单逐项核对 |
 | canvas.display | 路标、小地图、背景、视图位置 | core/infinite、ui/InfiniteToolbar.kt | CANVAS | 5/6，视口与重开 |
 | files | 文件树、最近/固定、创建/重命名/移动/删除/回收站/恢复 | ui/Backstage.kt | 全部 | 2/7，失败/冲突与持久化 |
+| notes.network | 收藏、手动关联、反向链接、关系图 | 用户 2026-12-03 新增需求 | APP | 已实现，runner 待验证；[实现与验收](ipados-note-network-2026-12-03.md) |
 | workspace | 单窗格、首页替换、双窗格、同文档双位置、焦点、关闭 | ui/PaneHomeState.kt、SplitDocumentPicker.kt | 全部 | 7，共享会话不覆盖 |
 | export.bundle | 可编辑包分享与跨设备导入 | format/DocumentCodec.kt、CanvasCodec.kt、BundleIdentity.kt | 全部 | 1/4，两轮往返 |
 | export.pdf | 文档/选页 PDF、批量 PDF/ZIP | ui/Editor.kt、platform/Pdf.kt | 全部 | 6，页数/文本/原件与取消 |

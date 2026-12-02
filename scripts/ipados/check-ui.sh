@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 udid="$1"
 case_name="${TEST_CASE_NAME:-en-light-portrait}"
 suite="${2:-all}"
-case "$suite" in all|build|core|content) ;; *) echo "Unknown UI suite: $suite" >&2; exit 2 ;; esac
+case "$suite" in all|build|core|content|network) ;; *) echo "Unknown UI suite: $suite" >&2; exit 2 ;; esac
 mkdir -p tmp/ci/ui
 options=(-project ios/XNotes.xcodeproj -scheme XNotes -destination "platform=iOS Simulator,id=$udid" -configuration Debug -derivedDataPath tmp/ipados-ui CODE_SIGNING_ALLOWED=NO "ARCHS=$SIMULATOR_ARCH" ONLY_ACTIVE_ARCH=YES 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG XNOTES_UI_TESTING' -parallel-testing-enabled NO)
 if [ "$suite" = all ] || [ "$suite" = build ]; then

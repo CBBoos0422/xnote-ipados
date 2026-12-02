@@ -17,6 +17,9 @@ struct DocumentLibraryScreen: View {
     @State private var folder: String?
     @State private var browseMode = "folder"
     @State private var naming: LibraryNameRequest?
+    @State private var linksFor: LinkSource?
+    @State private var graphPresented = false
+    @AppStorage("library.cards") private var cards = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
@@ -25,7 +28,9 @@ struct DocumentLibraryScreen: View {
         GeometryReader { area in
             Group {
                 if let editor {
-                    DocumentSessionScreen(editor: editor, sidebar: $sidebar, close: close)
+                    DocumentSessionScreen(editor: editor, sidebar: $sidebar, close: close,
+                                          connections: { editor.suspendInput(); linksFor = LinkSource(id: editor.id) },
+                                          network: { editor.suspendInput(); graphPresented = true })
                         .id(editor.id)
                         .overlay(alignment: .topLeading) {
                             if sidebar {
@@ -64,6 +69,14 @@ struct DocumentLibraryScreen: View {
                 else { try await library.addFolder(name: name, parent: request.parent) }
             }
         }
+        .sheet(item: $linksFor) { source in
+            NoteLinkSheet(library: library, sourceID: source.id) { id in linksFor = nil; replace(with: id) }
+        }
+        .fullScreenCover(isPresented: $graphPresented) {
+            NoteNetworkScreen(library: library, currentID: editor?.id,
+                              opened: { id in graphPresented = false; replace(with: id) },
+                              closed: { graphPresented = false })
+        }
         .alert("document.operationFailed", isPresented: $failure) {
             Button("common.ok", role: .cancel) { }
         } message: { Text(LocalizedStringKey(errorKey)) }
@@ -95,7 +108,20 @@ struct DocumentLibraryScreen: View {
                 }
                 search
                 browserControls
-                documentRows
+                HStack {
+                    Text(String(format: NSLocalizedString("library.count", comment: ""), filtered.count))
+                        .font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+                    Spacer()
+                    Button { cards = true } label: { WorkspaceIcon(key: "library.cards", symbol: "square.grid.2x2") }
+                        .buttonStyle(WorkspaceButtonStyle(selected: cards)).accessibilityIdentifier("library.cards")
+                    Button { cards = false } label: { WorkspaceIcon(key: "library.list", symbol: "list.bullet") }
+                        .buttonStyle(WorkspaceButtonStyle(selected: !cards)).accessibilityIdentifier("library.list")
+                }
+                if cards && !filtered.isEmpty {
+                    ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: WorkspaceMetrics.noteCardWidth), spacing: Space.s16)], spacing: Space.s16) {
+                        ForEach(filtered, id: \.id) { record in documentButton(record, card: true) }
+                    } }
+                } else { documentRows }
             }
             .padding(Space.s24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -114,6 +140,11 @@ struct DocumentLibraryScreen: View {
     @ViewBuilder private var scopeButtons: some View {
         scopeButton("folder", key: "files.root", symbol: "books.vertical")
         scopeButton("recent", key: "files.recent", symbol: "clock")
+        scopeButton("pinned", key: "files.pinned", symbol: "star")
+        Button { editor?.suspendInput(); graphPresented = true } label: {
+            Label("network.title", systemImage: "point.3.connected.trianglepath.dotted")
+                .padding(.horizontal, Space.s8).frame(maxWidth: .infinity, alignment: .leading)
+        }.buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.network")
         scopeButton("trash", key: "files.trash", symbol: "trash")
     }
     private func scopeButton(_ mode: String, key: String, symbol: String) -> some View {
@@ -191,6 +222,7 @@ struct DocumentLibraryScreen: View {
         library.documents.filter { record in
             let entry = library.catalogState.entries[record.id]
             guard (entry?.trashedAt != nil) == (browseMode == "trash") else { return false }
+            if browseMode == "pinned" && entry?.pinned != true { return false }
             if !query.isEmpty { return record.title.localizedCaseInsensitiveContains(query) }
             return browseMode != "folder" || entry?.folder == folder
         }.sorted { left, right in
@@ -204,6 +236,7 @@ struct DocumentLibraryScreen: View {
                 Menu {
                     Button("files.root") { folder = nil; browseMode = "folder"; query = "" }.accessibilityIdentifier("files.scope.root")
                     Button("files.recent") { browseMode = "recent"; query = "" }.accessibilityIdentifier("files.scope.recent")
+                    Button("files.pinned") { browseMode = "pinned"; query = "" }.accessibilityIdentifier("files.scope.pinned")
                     Button("files.trash") { browseMode = "trash"; query = "" }.accessibilityIdentifier("files.scope.trash")
                 } label: { WorkspaceIcon(key: "files.location", symbol: browseMode == "trash" ? "trash" : "folder") }.accessibilityIdentifier("files.location")
                 Text(browseMode == "folder" ? folder.map { library.catalogState.path($0) } ?? NSLocalizedString("files.root", comment: "") : NSLocalizedString("files." + browseMode, comment: "")).lineLimit(2)
@@ -243,49 +276,77 @@ struct DocumentLibraryScreen: View {
                         .padding(Space.s16).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.emptyArea)
                         .accessibilityElement(children: .combine).accessibilityIdentifier("library.emptyState")
                 }
-                ForEach(filtered, id: \.id) { record in
-                    Button {
-                        if browseMode == "trash" { fileAction { try await library.setTrashed(record.id, trashed: false) } }
-                        else { replace(with: record.id) }
-                    } label: {
-                        HStack(spacing: Space.s8) {
-                            Image(systemName: "doc.text").font(.system(size: TextSize.icon))
-                                .frame(width: minTouchTarget)
-                            VStack(alignment: .leading, spacing: Space.s4) {
-                                Text(record.title).font(.system(size: TextSize.noteTitle, weight: .medium)).lineLimit(1)
-                                HStack(spacing: Space.s8) {
-                                    Text(record.modified, style: .date)
-                                    if !query.isEmpty || browseMode == "recent" {
-                                        Text(library.catalogState.entries[record.id]?.folder.map { library.catalogState.path($0) } ?? NSLocalizedString("files.root", comment: ""))
-                                            .lineLimit(1)
-                                    }
-                                }.font(.system(size: TextSize.body)).opacity(0.65)
-                            }
-                            Spacer(minLength: Space.s8)
-                            if editor?.id == record.id { Image(systemName: "checkmark") }
-                            if browseMode == "trash" { Text("files.restore") }
-                        }.padding(.horizontal, Space.s8).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.libraryRow)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(WorkspaceButtonStyle(selected: editor?.id == record.id))
-                    .accessibilityLabel(Text(record.title))
-                    .accessibilityIdentifier("library.document.\(record.id)")
-                    .contextMenu {
-                        if browseMode == "trash" {
-                            Button("files.restore") { fileAction { try await library.setTrashed(record.id, trashed: false) } }
-                        } else {
-                            Button("files.rename") { naming = LibraryNameRequest(documentID: record.id, parent: nil, initial: record.title) }.accessibilityIdentifier("files.rename")
-                            Menu("files.move") {
-                                Button("files.root") { fileAction { try await library.move(record.id, folder: nil) } }.accessibilityIdentifier("files.destination.root")
-                                ForEach(library.catalogState.folders.values.sorted { library.catalogState.path($0.id) < library.catalogState.path($1.id) }) { destination in
-                                    Button(library.catalogState.path(destination.id)) { fileAction { try await library.move(record.id, folder: destination.id) } }.accessibilityIdentifier("files.destination.\(destination.id)")
-                                }
-                            }.accessibilityIdentifier("files.move")
-                            Button("files.toTrash", role: .destructive) { fileAction { try await library.setTrashed(record.id, trashed: true) } }
-                                .disabled(editor?.id == record.id).accessibilityIdentifier("files.toTrash")
+                ForEach(filtered, id: \.id) { record in documentButton(record, card: false) }
+            }
+        }
+    }
+    private func documentButton(_ record: DocumentRecord, card: Bool) -> some View {
+        Button {
+            if browseMode == "trash" { fileAction { try await library.setTrashed(record.id, trashed: false) } }
+            else { replace(with: record.id) }
+        } label: {
+            if card {
+            VStack(alignment: .leading, spacing: Space.s8) {
+                HStack {
+                    Image(systemName: "doc.text").font(.system(size: TextSize.icon))
+                    Spacer()
+                    if library.catalogState.entries[record.id]?.pinned == true { Image(systemName: "star.fill") }
+                }.foregroundColor(palette.secondary)
+                Text(record.title).font(.system(size: TextSize.noteTitle, weight: .semibold)).lineLimit(2)
+                Spacer(minLength: Space.none)
+                HStack {
+                    Text(record.modified, style: .date)
+                    Spacer()
+                    let count = library.catalogState.neighbors(record.id, among: Set(library.activeDocuments.map(\.id))).count
+                    if count > 0 && browseMode != "trash" { Label("\(count)", systemImage: "link") }
+                    if browseMode == "trash" { Text("files.restore") }
+                }.font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+            }.padding(Space.s16).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.noteCardHeight, alignment: .leading)
+                .background(palette.paper)
+                .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
+                .overlay(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius).stroke(palette.line))
+            } else {
+            HStack(spacing: Space.s8) {
+                Image(systemName: "doc.text").font(.system(size: TextSize.icon))
+                    .frame(width: minTouchTarget)
+                VStack(alignment: .leading, spacing: Space.s4) {
+                    Text(record.title).font(.system(size: TextSize.noteTitle, weight: .medium)).lineLimit(1)
+                    HStack(spacing: Space.s8) {
+                        Text(record.modified, style: .date)
+                        if !query.isEmpty || browseMode == "recent" {
+                            Text(library.catalogState.entries[record.id]?.folder.map { library.catalogState.path($0) } ?? NSLocalizedString("files.root", comment: ""))
+                                .lineLimit(1)
                         }
-                    }
+                    }.font(.system(size: TextSize.body)).opacity(0.65)
                 }
+                Spacer(minLength: Space.s8)
+                if library.catalogState.entries[record.id]?.pinned == true { Image(systemName: "star.fill") }
+                if editor?.id == record.id { Image(systemName: "checkmark") }
+                if browseMode == "trash" { Text("files.restore") }
+            }.padding(.horizontal, Space.s8).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.libraryRow)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(WorkspaceButtonStyle(selected: editor?.id == record.id))
+        .accessibilityLabel(Text(record.title))
+        .accessibilityIdentifier("library.document.\(record.id)")
+        .contextMenu {
+            if browseMode == "trash" {
+                Button("files.restore") { fileAction { try await library.setTrashed(record.id, trashed: false) } }
+            } else {
+                Button(LocalizedStringKey(library.catalogState.entries[record.id]?.pinned == true ? "files.unpin" : "files.pin")) {
+                    fileAction { try await library.pin(record.id, pinned: library.catalogState.entries[record.id]?.pinned != true) }
+                }.accessibilityIdentifier("files.pin")
+                Button("network.links") { linksFor = LinkSource(id: record.id) }.accessibilityIdentifier("files.links")
+                Button("files.rename") { naming = LibraryNameRequest(documentID: record.id, parent: nil, initial: record.title) }.accessibilityIdentifier("files.rename")
+                Menu("files.move") {
+                    Button("files.root") { fileAction { try await library.move(record.id, folder: nil) } }.accessibilityIdentifier("files.destination.root")
+                    ForEach(library.catalogState.folders.values.sorted { library.catalogState.path($0.id) < library.catalogState.path($1.id) }) { destination in
+                        Button(library.catalogState.path(destination.id)) { fileAction { try await library.move(record.id, folder: destination.id) } }.accessibilityIdentifier("files.destination.\(destination.id)")
+                    }
+                }.accessibilityIdentifier("files.move")
+                Button("files.toTrash", role: .destructive) { fileAction { try await library.setTrashed(record.id, trashed: true) } }
+                    .disabled(editor?.id == record.id).accessibilityIdentifier("files.toTrash")
             }
         }
     }
@@ -364,6 +425,8 @@ private struct DocumentSessionScreen: View {
     @ObservedObject var editor: EditingDocument
     @Binding var sidebar: Bool
     let close: () -> Void
+    let connections: () -> Void
+    let network: () -> Void
     @State private var failure = false
     @State private var sharing: SharedArchive?
     @State private var exported: URL?
@@ -487,12 +550,19 @@ private struct DocumentSessionScreen: View {
             Spacer(minLength: Space.none)
             if compact {
                 Menu {
+                    Button("network.links", action: connections).accessibilityIdentifier("document.links")
+                    Button("network.title", action: network).accessibilityIdentifier("document.network")
                     Button("workspace.home", action: close).accessibilityIdentifier("document.close")
                     Button("layers.title") { toggleLayers() }.accessibilityIdentifier("document.layers")
                     Button("document.export", action: exportDocument).disabled(exporting).accessibilityIdentifier("document.export")
                 } label: { WorkspaceIcon(key: "workspace.more", symbol: "ellipsis") }
                     .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("workspace.more")
             } else {
+            Menu {
+                Button("network.links", action: connections).accessibilityIdentifier("document.links")
+                Button("network.title", action: network).accessibilityIdentifier("document.network")
+            } label: { WorkspaceIcon(key: "network.links", symbol: "link") }
+                .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.connections")
             Button { toggleLayers() } label: { WorkspaceIcon(key: "layers.title", symbol: "square.3.layers.3d") }
                 .accessibilityIdentifier("document.layers")
                 .buttonStyle(WorkspaceButtonStyle(selected: layersVisible))
