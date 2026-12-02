@@ -38,7 +38,7 @@
 | settings.backup | 设置导入/导出、字体/代码主题导入 | ui/PreferencesPane.kt | APP | 6/7，配置验证与错误 |
 | ai | 供应商/模型/深度/会话/草稿/附件/截图/PDF工具/搜索/回收站 | ui/AskAi.kt、ai | APP | 8，模拟服务与生命周期 |
 | platform | 中英文、主题、横竖屏、键鼠、Scene、可访问性 | ios/App、Android UI 对照 | APP | 0/7，UI 自动化与差异说明 |
-| pencil | 接触、预测、估计修正、取消、hover、双击、挤压、旋转 | ios/Canvas/PencilCaptureView.swift | 全部 | 3/7，自动回放与真机分开 |
+| pencil | 接触、预测、估计修正、取消、hover、双击、挤压、旋转 | ios/Canvas/PencilCaptureView.swift | 全部 | 3/7，[双击与手势隔离实施/证据](ipados-pencil-input-2026-12-02.md)；自动回放与真机分开，未完成全部能力验收 |
 
 导出范围以实际入口为准：已定位 PDF、批量 PDF/ZIP、可编辑包和 PNG。SVG 导入/剪贴板解析不等于存在 SVG 导出，不凭类型名增加功能承诺。录音/同步标记等既有模型负载必须保留；未确认开放的录音入口不在本轮新增。
 
