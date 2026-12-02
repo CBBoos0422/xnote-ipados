@@ -1,9 +1,10 @@
 import UIKit
 import InkRenderer
+import PencilInput
 import XNotesCore
 import simd
 
-enum DrawingTool: String, CaseIterable { case pen, highlighter, eraser, lasso }
+typealias DrawingTool = PencilTool
 
 private struct InkStyle: Sendable {
     let width: Double
@@ -203,7 +204,7 @@ final class InkInputController {
             display?(nil, stroke.erased)
             return
         }
-        let fresh = samples.filter { $0.timestamp > stroke.lastTime }
+        let fresh = PencilSamples.freshIndices(samples.map(\.timestamp), after: stroke.lastTime).map { samples[$0] }
         let initial = stroke.capture.actualCount
         let data = pack(fresh, stroke: stroke)
         if !fresh.isEmpty {
@@ -215,7 +216,7 @@ final class InkInputController {
             }
             stroke.lastTime = fresh.last!.timestamp
         }
-        let prediction = pack(predicted.filter { $0.timestamp >= stroke.lastTime }, stroke: stroke)
+        let prediction = pack(PencilSamples.freshIndices(predicted.map(\.timestamp), after: stroke.lastTime).map { predicted[$0] }, stroke: stroke)
         try stroke.capture.replacePredictions(batch: bridge.samples(data: prediction))
         enqueue(stroke, data: data, predicted: prediction)
     }
@@ -223,7 +224,7 @@ final class InkInputController {
         var packed = [Double](); packed.reserveCapacity(samples.count * 4)
         for sample in samples {
             let p = stroke.viewport.pagePoint(sample.location)
-            let pressure = sample.maximumForce > 0 ? min(1, max(0, sample.force / sample.maximumForce)) : 0.5
+            let pressure = PencilSamples.pressure(force: sample.force, maximum: sample.maximumForce)
             packed += [p.x, p.y, pressure, max(0, ((fixedTime ?? sample.timestamp) - stroke.origin) * 1000)]
         }
         return packed.withUnsafeBytes { Data($0) }

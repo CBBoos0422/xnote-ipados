@@ -25,13 +25,15 @@ iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑�
 
 本 Fork 后续只推进 iPadOS，Android 功能源码保持冻结，用作功能参考与独立格式兼容对照。正式 KMP 核心位于 `shared/`，不接入 Android 生产运行路径。
 
+Pencil 输入开发分支接入二代 Pencil 系统双击偏好、笔画内延后切换和接触期间的手指平移/缩放隔离；新增正式路径采样去重与压力归一化测试。沿用当前浮动工具栏和笔刷设置界面。当前设备验收目标为 iPad Pro 2018 / iPadOS 26 / Pencil 二代，runner 回放不能替代实际双击、掌触和延迟测试；本轮状态与真机步骤见 [Pencil 输入记录](docs/movinkpad/ipados-pencil-input-2026-12-02.md)。
+
 当前 UI 开发分支增加笔记主页搜索、可收起的左侧笔记栏、圆角可拖动的绘图和翻页工具栏，位置在重启后保留。编辑时只保留紧凑文档栏，扩大纸面区域；开发探针导航改为显式诊断启动时显示。真实交互验收与已发现的问题见[工作区 UI 记录](docs/movinkpad/ipados-workspace-ui-2026-11-30.md)，未通过检查的提交不视为可用版本。
 
-后续开发分支已接入 PDF 导入、原页与笔迹合成、可编辑便携包分享、无限画布、可撤销图层侧栏、笔刷粗细/颜色及套索平移/删除/跨层移动，正在请求 runner 验证。保持同一主页/侧栏和圆角浮动工具栏；实现、runner 结果及未完成项见[编辑器扩展记录](docs/movinkpad/ipados-editor-expansion-2026-11-30.md)。PDF 文字标注、部分擦除和其余复杂工具仍待开发；未运行的编译和真实文件提供者/Pencil 测试不记为通过。
+后续开发分支已接入 PDF 导入、原页与笔迹合成、可编辑便携包分享、无限画布、可撤销图层侧栏、笔刷粗细/颜色及套索平移/删除/跨层移动，已通过下述 Intel runner 基线验证。保持同一主页/侧栏和圆角浮动工具栏；实现、runner 结果及未完成项见[编辑器扩展记录](docs/movinkpad/ipados-editor-expansion-2026-11-30.md)。PDF 文字标注、部分擦除和其余复杂工具仍待开发；未运行的编译和真实文件提供者/Pencil 测试不记为通过。
 
-新增开发分支继续提供页面缩略图/页码跳转，以及文档库中 PDF 原件缺失或损坏后的哈希校验重新关联；本批与前述功能一起等待 runner 验证，见[页面导航与原件恢复](docs/movinkpad/ipados-pdf-navigation-recovery-2026-11-30.md)。
+新增开发分支继续提供页面缩略图/页码跳转，以及文档库中 PDF 原件缺失或损坏后的哈希校验重新关联；本批与前述功能一起完成了下述基线验证，见[页面导航与原件恢复](docs/movinkpad/ipados-pdf-navigation-recovery-2026-11-30.md)。
 
-阶段 3–7 首批继续接入页面删除/排序、套索等比缩放/直角旋转、无限画布阅读位置恢复，以及主页和左侧栏的重命名、嵌套文件夹、移动、最近打开、回收站与恢复。沿用圆角浮动工具栏和黑白布局；文件库操作位于笔记长按菜单，页面管理位于页面侧栏。回收站暂不永久删除或自动清理；双窗格、复杂混排和完整导出尚未完成。新增测试已编写，Apple 编译和 UI 仍待 runner 验证，见[阶段进展](docs/movinkpad/ipados-stages-3-7-2026-11-30.md)。
+阶段 3–7 首批继续接入页面删除/排序、套索等比缩放/直角旋转、无限画布阅读位置恢复，以及主页和左侧栏的重命名、嵌套文件夹、移动、最近打开、回收站与恢复。沿用圆角浮动工具栏和黑白布局；文件库操作位于笔记长按菜单，页面管理位于页面侧栏。回收站暂不永久删除或自动清理；双窗格、复杂混排和完整导出尚未完成。Apple 两种目标编译和现有 12 项 UI 流程已通过英文浅色基线，扩展矩阵与真机仍待验收，见[阶段进展](docs/movinkpad/ipados-stages-3-7-2026-11-30.md)。
 
 已开始 P0 输入状态探针，Swift 单元测试 3 项通过，见 [起步记录](docs/movinkpad/ipados-input-probe-2026-11-05.md)。已建立最低支持 iPadOS 15.6 的 Xcode 输入探针工程，无签名模拟器构建及启动通过，Swift/Kotlin 采样模型修改与编解码已在 iOS 模拟器执行验证；尚无可日常使用的 iPad 笔记应用，见 [P0 环境与工程记录](docs/movinkpad/ipados-p0-environment-2026-11-05.md)。范围、架构、实施阶段和验收门槛见 [iPadOS 第一版移植计划](docs/movinkpad/ipados-port-plan-2026-11-05.md)。
 
@@ -49,7 +51,7 @@ iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑�
 
 ## 更多资料
 
-- macOS ARM64 容量不足时，当前开发分支默认使用 Intel `macos-15-intel`，保留手动 ARM64 验证入口；Xcode 26.0.1 与最低 iPadOS 15.6 不变。模拟器改用 x86_64，真机目标仍为 ARM64，见 [Intel runner 记录](docs/movinkpad/ipados-intel-runner-2026-12-01.md)。
+- macOS ARM64 容量不足时，当前开发分支默认使用 Intel `macos-15-intel`，保留手动 ARM64 验证入口；Xcode 26.0.1 与最低 iPadOS 15.6 不变。模拟器改用 x86_64，真机目标仍为 ARM64，见 [Intel runner 记录](docs/movinkpad/ipados-intel-runner-2026-12-01.md)。最新基线通过 58 项 Swift 测试、12 项 UI 流程及格式往返；启动失败分析和验证范围见 [2026-12-02 复验报告](docs/movinkpad/ipados-intel-retest-2026-12-02.md)。
 
 - 本 Fork 的自动验证：[GitHub Actions](https://github.com/CBBoos0422/xnote-ipados/actions/workflows/ipados.yml)。按变更运行 Swift 测试、iPad 模拟器与无签名设备目标编译、KMP/Swift 互操作及 iOS 探针；格式变化及阶段验收额外运行冻结 Android 编解码器对照，普通 iPad UI PR 不再运行完整 Android 产品构建/回归。日志和测试报告保留 7 天，阶段产物 30 天；模拟器结果不代表真机或完整编辑器验收。历史完整云端验证见[验收记录](docs/movinkpad/github-runner-2026-11-29.md)。
 

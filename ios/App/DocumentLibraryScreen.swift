@@ -252,6 +252,9 @@ struct DocumentLibraryScreen: View {
     /// 新文档先取得独立 owner，旧文档保存且关闭成功才替换界面。
     /// 打开失败保留旧会话；busy 阻止并发切换和等待期间继续书写。
     private func replace(with id: String?, source: URL? = nil, canvas: Bool = false) {
+        #if XNOTES_UI_TESTING
+        NSLog("Library replace requested: busy=%d existing=%d import=%d", busy, id != nil, source != nil)
+        #endif
         guard !busy else { return }
         if let id, id == editor?.id { sidebar = false; return }
         busy = true
@@ -260,6 +263,9 @@ struct DocumentLibraryScreen: View {
         let previousOwner = owner
         let candidateOwner = UUID()
         Task {
+            #if XNOTES_UI_TESTING
+            NSLog("Library replace task started")
+            #endif
             defer { busy = false }
             var candidate: EditingDocument?
             do {
@@ -271,7 +277,13 @@ struct DocumentLibraryScreen: View {
                 if id == nil && browseMode != "folder" { folder = nil; browseMode = "folder" }
                 if let previous { try await library.release(previous.id, owner: previousOwner) }
                 editor = candidate; owner = candidateOwner; sidebar = false; query = ""
+                #if XNOTES_UI_TESTING
+                NSLog("Library replace published")
+                #endif
             } catch {
+                #if XNOTES_UI_TESTING
+                NSLog("Library replace failed: %@", error.localizedDescription)
+                #endif
                 if let candidate { try? await library.release(candidate.id, owner: candidateOwner) }
                 if let request = error as? MissingPDF { missingPDF = request; return }
                 if error as? DocumentStoreError == .duplicateDocument { errorKey = "document.duplicate" }
@@ -318,6 +330,8 @@ private struct DocumentSessionScreen: View {
     @State private var layersVisible = false
     @State private var pagesVisible = false
     @State private var brushSettings = false
+    @State private var pencilPaletteSerial = 0
+    @State private var colorsOnly = false
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
     #endif
@@ -357,6 +371,15 @@ private struct DocumentSessionScreen: View {
             }
         }
         .background(palette.surface)
+        .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
+        .onChange(of: editor.id) { _ in
+            brushSettings = false; pencilPaletteSerial = editor.pencilPaletteRequest
+        }
+        .onChange(of: editor.pencilPaletteRequest) { serial in
+            colorsOnly = editor.pencilPalette == .colors
+            if (serial - pencilPaletteSerial) % 2 != 0 { brushSettings.toggle() }
+            pencilPaletteSerial = serial
+        }
         .sheet(item: $sharing, onDismiss: {
             if let exported { Task { await DocumentLibraryModel.shared.releaseExport(exported) }; self.exported = nil }
         }) { ArchiveShare(url: $0.url) }
@@ -403,9 +426,9 @@ private struct DocumentSessionScreen: View {
                 .accessibilityLabel(Text(LocalizedStringKey("tool." + tool.rawValue)))
                 .accessibilityIdentifier("tool.\(tool.rawValue)")
         }
-        Button { brushSettings.toggle() } label: { WorkspaceIcon(key: "brush.settings", symbol: "slider.horizontal.3") }
+        Button { colorsOnly = false; brushSettings.toggle() } label: { WorkspaceIcon(key: "brush.settings", symbol: "slider.horizontal.3") }
             .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("brush.settings")
-            .popover(isPresented: $brushSettings) { BrushSettings(editor: editor) }
+            .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         if editor.tool == .lasso {
             Menu {
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
@@ -461,6 +484,13 @@ private struct DocumentSessionScreen: View {
                 Button("test.replay") { editor.testInkReplay += 1 }.accessibilityIdentifier("test.inkReplay")
                 Button("Cancel replay") { editor.testInkCancel += 1 }.accessibilityIdentifier("test.inkCancel")
                 Text(editor.testInkEvidence()).accessibilityIdentifier("test.inkEvidence")
+                if ProcessInfo.processInfo.arguments.contains("--pencil-ui-testing") {
+                    Button("Pencil down") { editor.testPencilPhase = 1 }.accessibilityIdentifier("test.pencilDown")
+                    Button("Pencil up") { editor.testPencilPhase = 2 }.accessibilityIdentifier("test.pencilUp")
+                    Button("Pencil cancel") { editor.testPencilPhase = 3 }.accessibilityIdentifier("test.pencilCancel")
+                    Button("System eraser action") { editor.pencilAction(.switchEraser) }.accessibilityIdentifier("test.pencilTap")
+                    Text(editor.tool.rawValue).accessibilityIdentifier("test.pencilTool")
+                }
                 if ProcessInfo.processInfo.arguments.contains("--tools-ui-testing") {
                     Text(editor.testStyleEvidence()).accessibilityIdentifier("test.styleEvidence")
                     Text("\(editor.selectedTokens.count)").accessibilityIdentifier("test.selectionEvidence")

@@ -85,6 +85,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     #if XNOTES_UI_TESTING
     private var replaySerial = 0
     private var cancelSerial = 0
+    private var pencilPhase = 0
+    private var replayPencilID: UUID?
     #endif
 
     override init(frame: CGRect) {
@@ -100,10 +102,11 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         metal.delegate = self; addSubview(metal)
         capture.backgroundColor = .clear; capture.isOpaque = false; addSubview(capture)
         capture.receive = { [weak self] event in self?.receive(event) }
+        capture.preferredAction = { [weak self] action in self?.input.editor?.pencilAction(action) }
         input.display = { [weak self] mesh, erased in
             self?.wet = mesh; self?.erased = erased; self?.metal.setNeedsDisplay()
         }
-        input.failed = { [weak self] in self?.showFailure() }
+        input.failed = { [weak self] in self?.deactivate(); self?.showFailure() }
         input.retire = { [weak self] id in self?.capture.forgetEstimates(for: id) }
         for outline in [selectionUnderlay, selectionOutline] {
             outline.fillColor = UIColor.clear.cgColor; outline.lineDashPattern = [6, 4]
@@ -122,9 +125,11 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panPage(_:)))
         pan.minimumNumberOfTouches = 1; pan.maximumNumberOfTouches = 1
         pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pan.cancelsTouchesInView = false
         addGestureRecognizer(pan)
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(zoomPage(_:)))
         pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pinch.cancelsTouchesInView = false
         addGestureRecognizer(pinch)
         guard let device = metal.device, let rendererTask = resources.renderer else { showFailure(); return }
         commands = device.makeCommandQueue()
@@ -132,6 +137,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         Task {
             do {
                 renderer = try await rendererTask.value
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas renderer attached: view=%@ window=%d", String(describing: ObjectIdentifier(self)), window != nil)
+                #endif
                 metal.setNeedsDisplay()
             } catch {
                 #if XNOTES_UI_TESTING
@@ -153,7 +161,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews(); metal.frame = bounds; capture.frame = bounds
         if lastViewSize != bounds.size || viewport == nil {
-            capture.invalidate(); input.invalidate()
+            deactivate()
             if let viewport, lastViewSize.width > 0 { remember(viewport, size: lastViewSize) }
             lastViewSize = bounds.size
             if bounds.width > 0, bounds.height > 0 {
@@ -169,7 +177,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     func bind(_ editor: EditingDocument) {
         if input.editor !== editor || inputEpoch != editor.inputEpoch {
-            capture.invalidate(); input.invalidate()
+            deactivate()
             input.editor = editor; inputEpoch = editor.inputEpoch
         }
         updateSelection()
@@ -183,9 +191,26 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             cancelSerial = editor.testInkCancel
             replayInput(cancelled: true)
         }
+        if editor.testPencilPhase != pencilPhase {
+            pencilPhase = editor.testPencilPhase
+            replayPencilContact(phase: pencilPhase)
+        }
         #endif
     }
     private func receive(_ event: PencilCaptureView.Event) {
+        // 接触即隔离手指，包括锁定层/纸外落笔；禁用也清空已有手势的累计位移。
+        if case let .began(id, _) = event {
+            input.editor?.pencilBegan(id)
+            setFingerGestures(enabled: false)
+        }
+        defer {
+            switch event {
+            case let .ended(id, _): input.editor?.pencilEnded(id, cancelled: false)
+            case let .cancelled(id): input.editor?.pencilEnded(id, cancelled: true)
+            default: break
+            }
+            setFingerGestures(enabled: input.editor?.pencil.allowsFingerGestures ?? true)
+        }
         guard let viewport, let frameData else { return }
         if case .began = event, frameData.activeLayer != input.editor?.activeLayer { return }
         // 书写提交不依赖旧帧的几何；后台重建期间也必须接收下一笔。
@@ -194,7 +219,14 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
            frameData.revision != input.editor?.revision { return }
         input.receive(event, viewport: viewport, frame: frameData)
     }
-    @objc private func deactivate() { capture.invalidate(); input.invalidate() }
+    private func setFingerGestures(enabled: Bool) {
+        for gesture in gestureRecognizers ?? [] where gesture is UIPanGestureRecognizer || gesture is UIPinchGestureRecognizer {
+            if gesture.isEnabled != enabled { gesture.isEnabled = enabled }
+        }
+    }
+    @objc private func deactivate() {
+        capture.invalidate(); input.invalidate(); input.editor?.invalidatePencil(); setFingerGestures(enabled: true)
+    }
     private func updateSelection() {
         let bounds = input.editor?.selectionBounds
         let points = selectionPreview ?? (input.editor?.tool == .lasso ? bounds.map(InkInputController.corners) : nil)
@@ -213,6 +245,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let newPage = requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID
         requested = (snapshot.revision, snapshot.index, snapshot.sessionID); lastSnapshot = snapshot
         serial += 1; let ticket = serial
+        #if XNOTES_UI_TESTING
+        NSLog("Canvas frame requested: view=%@ ticket=%d revision=%lld page=%d window=%d", String(describing: ObjectIdentifier(self)), ticket, snapshot.revision, snapshot.index, window != nil)
+        #endif
         infinite = snapshot.infinite; setWorkspaceAppearance(dark: workspaceDark)
         pageSize = CGSize(width: snapshot.page.width, height: snapshot.page.height)
         if newPage { viewport = nil; setNeedsLayout() }
@@ -221,8 +256,14 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         loading?.cancel()
         loading = Task {
             do {
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas frame task started: view=%@ ticket=%d", String(describing: ObjectIdentifier(self)), ticket)
+                #endif
                 // 第一版纸张保留白底及原色；应用外壳仍遵循黑白主题。夜间纸张反色另做一致性验证。
                 let prepared = try await builder.build(snapshot)
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas frame prepared: view=%@ ticket=%d current=%d cancelled=%d items=%d", String(describing: ObjectIdentifier(self)), ticket, serial, Task.isCancelled, prepared.totalItems)
+                #endif
                 if let page = snapshot.page.pdfPage, pdfTexturePage != page.int32Value,
                    let pdf = input.editor?.pdfRenderer, let device = metal.device {
                     let geometry = try await pdf.geometry(page: page.intValue)
@@ -237,6 +278,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 }
                 guard !Task.isCancelled, ticket == serial else { return }
                 frameData = prepared; failure.isHidden = true
+                #if XNOTES_UI_TESTING
+                NSLog("Canvas frame published: view=%@ ticket=%d window=%d", String(describing: ObjectIdentifier(self)), ticket, window != nil)
+                #endif
                 warning.isHidden = prepared.unsupported == 0 && (snapshot.page.pdfPage == nil || pdfTexture != nil)
                 metal.setNeedsDisplay()
             } catch {
@@ -296,6 +340,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                     self.inFlight -= 1
                     if self.drawDeferred { self.drawDeferred = false; self.metal.setNeedsDisplay() }
                     guard ticket == self.serial else { return }
+                    #if XNOTES_UI_TESTING
+                    NSLog("Canvas GPU completed: view=%@ ticket=%d failed=%d items=%d", String(describing: ObjectIdentifier(self)), ticket, failed, frameData.totalItems)
+                    #endif
                     if failed { self.showFailure() }
                     else {
                         self.accessibilityValue = "\(frameData.totalItems)"
@@ -313,6 +360,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        #if XNOTES_UI_TESTING
+        NSLog("Canvas window changed: view=%@ ticket=%d window=%d", String(describing: ObjectIdentifier(self)), serial, window != nil)
+        #endif
         if window == nil { deactivate(); loading?.cancel(); requested = nil; serial += 1 }
         else {
             // 离屏时取消的准备任务必须重新启动；已有旧帧不能代表新 revision 已准备完成。
@@ -342,6 +392,25 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         Task { do { try await editor.saveReadingPosition() } catch { editor.reportReadingFailure() } }
     }
     #if XNOTES_UI_TESTING
+    /// 接触回放走正式事件入口；测试按钮模拟系统动作，不冒充硬件双击。
+    private func replayPencilContact(phase: Int) {
+        guard ProcessInfo.processInfo.arguments.contains("--pencil-ui-testing"), let viewport else { return }
+        func sample(_ x: Double, _ t: Double) -> PencilCaptureView.Sample {
+            PencilCaptureView.Sample(timestamp: t, location: viewport.viewPoint(CGPoint(x: x, y: 500)),
+                force: 1, maximumForce: 2, altitude: .pi / 3, azimuth: 0.5, roll: nil,
+                estimationIndex: nil, estimated: [], awaitingUpdate: [])
+        }
+        if phase == 1 {
+            let id = UUID(); replayPencilID = id
+            receive(.began(id, sample(300, 1)))
+            receive(.moved(id, actual: [sample(400, 1.01), sample(600, 1.02), sample(601, 1.02), sample(450, 1.015)],
+                           predicted: [sample(3000, 1.03)]))
+        } else if let id = replayPencilID {
+            if phase == 2 { receive(.ended(id, [sample(800, 1.03)])) }
+            else { receive(.cancelled(id)) }
+            replayPencilID = nil
+        }
+    }
     /// 只在测试构建出现，经过正式输入处理器；仍不等同于真实 Pencil 硬件事件。
     private func replayInput(cancelled: Bool = false) {
         guard ProcessInfo.processInfo.arguments.contains("--ink-ui-testing"), let viewport else { return }

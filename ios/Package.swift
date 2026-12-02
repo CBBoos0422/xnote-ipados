@@ -5,6 +5,7 @@ let package = Package(
     name: "XNotesProbes",
     platforms: [.macOS(.v12), .iOS("15.6")],
     products: [
+        .library(name: "PencilInput", targets: ["PencilInput"]),
         .library(name: "InkRenderer", targets: ["InkRenderer"]),
         .library(name: "InputProbe", targets: ["InputProbe"]),
         .library(name: "LocalStorage", targets: ["LocalStorage"]),
@@ -13,6 +14,8 @@ let package = Package(
         .library(name: "DocumentStore", targets: ["DocumentStore"])
     ],
     targets: [
+        .target(name: "PencilInput"),
+        .testTarget(name: "PencilInputTests", dependencies: ["PencilInput"]),
         .target(name: "InkRenderer"),
         .testTarget(name: "InkRendererTests", dependencies: ["InkRenderer"]),
         .systemLibrary(name: "CZlib"),

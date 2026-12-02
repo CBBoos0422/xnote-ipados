@@ -3,6 +3,50 @@ import XCTest
 /// 确定性输入回放经过正式处理器；这些断言不替代真实 Pencil、防误触或延迟验收。
 final class PagedInkTests: XCTestCase {
     @MainActor
+    func testPencilContactDefersActionAndBlocksFingerViewportChanges() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(); prepareUITestApp(app)
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        app.launchArguments += ["--ink-ui-testing", "--pencil-ui-testing", "-AppleLanguages", "(\(language))"]
+        XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
+        app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20))
+        app.buttons["library.create"].tap()
+        let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
+        func count(_ value: String) {
+            expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: page)
+            waitForExpectations(timeout: 15)
+        }
+        count("0")
+        app.buttons["test.pencilDown"].tap()
+        let before = page.label
+        // 模拟接触保持期间仍注入真实模拟器手指手势；不宣称真实掌触已验收。
+        let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.45))
+        from.press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55)))
+        page.pinch(withScale: 1.5, velocity: 1)
+        XCTAssertEqual(page.label, before)
+        app.buttons["test.pencilTap"].tap()
+        XCTAssertEqual(app.staticTexts["test.pencilTool"].label, "pen")
+        app.buttons["test.pencilUp"].tap()
+        count("1")
+        XCTAssertEqual(app.staticTexts["test.pencilTool"].label, "eraser")
+        XCTAssertEqual(app.staticTexts["test.inkEvidence"].label, "1:4:0:0")
+        app.buttons["test.pencilTap"].tap()
+        XCTAssertEqual(app.staticTexts["test.pencilTool"].label, "pen")
+        app.buttons["test.pencilDown"].tap(); app.buttons["test.pencilTap"].tap()
+        app.buttons["test.pencilCancel"].tap()
+        XCTAssertEqual(app.staticTexts["test.pencilTool"].label, "pen")
+        XCTAssertEqual(app.staticTexts["test.inkEvidence"].label, "1:4:0:0")
+        page.pinch(withScale: 1.5, velocity: 1)
+        expectation(for: NSPredicate(format: "NOT label CONTAINS %@", "zoom:100;"), evaluatedWith: page)
+        waitForExpectations(timeout: 10)
+        app.buttons["document.undo"].tap(); count("0")
+        app.buttons["document.redo"].tap(); count("1")
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "17-pencil-contact"; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
+    @MainActor
     func testRapidStrokesWhilePreviousFrameIsBuilding() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
