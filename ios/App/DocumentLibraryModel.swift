@@ -87,6 +87,12 @@ final class EditingDocument: ObservableObject {
     @Published var eraserWidth: Double = UserDefaults.standard.double(forKey: "brush.eraserWidth").clampedBrush(fallback: 24)
     @Published var penColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.penColor") ?? "") ?? .black
     @Published var markerColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.markerColor") ?? "") ?? .black
+    @Published var penNib: PenNib = PenNib(rawValue: UserDefaults.standard.string(forKey: "brush.penNib") ?? "") ?? .pressure {
+        didSet { UserDefaults.standard.set(penNib.rawValue, forKey: "brush.penNib") }
+    }
+    @Published var markerOpacity: Double = UserDefaults.standard.double(forKey: "brush.markerOpacity").clampedOpacity {
+        didSet { UserDefaults.standard.set(markerOpacity.clampedOpacity, forKey: "brush.markerOpacity") }
+    }
     @Published private(set) var selectedTokens = Set<String>()
     @Published private(set) var selectionBounds: CGRect?
     var brushWidth: Double {
@@ -271,13 +277,13 @@ final class EditingDocument: ObservableObject {
         try session.transformStrokes(tokens: Array(selectedTokens), centerX: bounds.midX, centerY: bounds.midY, scale: scale, radians: radians)
         try changed()
     }
-    func appendInk(samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216) throws -> String {
-        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: argb, smoothScale: smoothScale)
+    func appendInk(samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216) throws -> String {
+        let json = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
         let token = try session.append(page: page, itemJSON: json, acceptsCorrections: true)
         try changed(); return token
     }
-    func correctInk(token: String, samples: SampleBatch, width: Double, highlighter: Bool, smoothScale: Double, layer: String, argb: Int32 = -16777216) throws {
-        let json = try NoteCodec().strokeJSONAtScale(samples: samples, width: width, highlighter: highlighter, layerId: layer, argb: argb, smoothScale: smoothScale)
+    func correctInk(token: String, samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, layer: String, argb: Int32 = -16777216) throws {
+        let json = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
         if try session.correct(token: token, itemJSON: json) { try changed() }
     }
     func finishCorrections(token: String) { session.finishCorrections(token: token) }
@@ -320,6 +326,19 @@ final class EditingDocument: ObservableObject {
               let config = object["config"] as? [String: Any], let width = config["base_width"] as? NSNumber,
               let color = config["rgba"] as? [NSNumber], let samples = object["samples"] as? [[NSNumber]], let first = samples.first else { return "empty" }
         return "\(width.intValue):\(color.map { $0.stringValue }.joined(separator: ",")):\(first[0].intValue)"
+    }
+    func testBrushEvidence() -> String {
+        guard let page = try? session.snapshot.document.page(index: pageIndex) else { return "error" }
+        return (0..<page.itemCount).compactMap { index -> String? in
+            guard let item = try? page.item(index: index),
+                  let object = try? JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
+                  let tool = object["tool"] as? String, let config = object["config"] as? [String: Any],
+                  let pressure = config["pressure_enabled"] as? Bool,
+                  let direction = config["direction_strength"] as? NSNumber,
+                  let width = config["base_width"] as? NSNumber else { return nil }
+            let alpha = (config["highlighter_alpha"] as? NSNumber)?.doubleValue ?? 1
+            return "\(tool):\(pressure ? 1 : 0):\(Int((direction.doubleValue * 100).rounded())):\(Int((alpha * 100).rounded())):\(width.intValue)"
+        }.joined(separator: "|")
     }
     func replayStorageSample() throws {
         let points = KotlinDoubleArray(size: 8)

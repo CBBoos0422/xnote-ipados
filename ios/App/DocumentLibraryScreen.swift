@@ -605,6 +605,9 @@ private struct DocumentSessionScreen: View {
                 }
                 if ProcessInfo.processInfo.arguments.contains("--tools-ui-testing") {
                     Text(editor.testStyleEvidence()).accessibilityIdentifier("test.styleEvidence")
+                    if ProcessInfo.processInfo.arguments.contains("--brush-ui-testing") {
+                        Text(editor.testBrushEvidence()).accessibilityIdentifier("test.brushEvidence")
+                    }
                     Text("\(editor.selectedTokens.count)").accessibilityIdentifier("test.selectionEvidence")
                 }
             }

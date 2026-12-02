@@ -11,6 +11,9 @@ private struct InkStyle: Sendable {
     let highlighter: Bool
     let scale: Double
     let argb: Int32
+    let kind: String
+    let opacity: Double
+    func brush() throws -> InkBrush { try InkBrush(kind: kind, opacity: opacity) }
 }
 
 private struct LiveRequest: Sendable {
@@ -29,7 +32,7 @@ private actor LiveInkBuilder {
     func build(_ request: LiveRequest) throws -> InkMesh {
         if identity != request.id || request.reset {
             identity = request.id
-            ink = try AppleLiveInk(width: request.style.width, highlighter: request.style.highlighter, smoothScale: request.style.scale)
+            ink = try AppleLiveInk(width: request.style.width, brush: request.style.brush(), smoothScale: request.style.scale)
             lastPoint = Data()
         }
         guard let ink else { throw InkRenderError.unavailable }
@@ -44,12 +47,15 @@ private actor LiveInkBuilder {
         if !request.predicted.isEmpty, !lastPoint.isEmpty {
             let bridge = AppleInkBuffer()
             let samples = try bridge.samples(data: lastPoint + request.predicted)
-            let tail = DocumentCanvasSnapshot.floats(try bridge.finishedGeometry(samples: samples,
-                width: request.style.width, highlighter: request.style.highlighter, smoothScale: request.style.scale))
+            let brush = try request.style.brush()
+            let tail = DocumentCanvasSnapshot.floats(try bridge.configuredGeometry(samples: samples,
+                width: request.style.width, pressureEnabled: brush.pressureEnabled, minimumFactor: brush.minimumFactor,
+                directionStrength: brush.directionStrength, straight: false, smoothScale: request.style.scale,
+                holdEnds: brush.holdEnds, finished: false))
             ribbon.append(contentsOf: tail.dropFirst(3))
         }
         let bits = UInt32(bitPattern: request.style.argb)
-        let color = SIMD4<Float>(Float((bits >> 16) & 255) / 255, Float((bits >> 8) & 255) / 255, Float(bits & 255) / 255, request.style.highlighter ? 0.9 : 1)
+        let color = SIMD4<Float>(Float((bits >> 16) & 255) / 255, Float((bits >> 8) & 255) / 255, Float(bits & 255) / 255, request.style.highlighter ? Float(request.style.opacity) : 1)
         return try InkMesh(ribbon: ribbon, color: color,
                            blend: request.style.highlighter ? .multiply : .sourceOver)
     }
@@ -74,9 +80,9 @@ final class InkInputController {
         var token: String?
         var polygon: [SIMD2<Float>] = []
         var moveBounds: CGRect?
-        init(id: UUID, viewport: CanvasViewport, page: Int32, layer: String, tool: DrawingTool, origin: TimeInterval, width: Double, argb: Int32) {
+        init(id: UUID, viewport: CanvasViewport, page: Int32, layer: String, tool: DrawingTool, origin: TimeInterval, width: Double, argb: Int32, kind: String, opacity: Double) {
             self.id = id; self.viewport = viewport; self.page = page; self.layer = layer; self.tool = tool; self.origin = origin
-            style = InkStyle(width: width, highlighter: tool == .highlighter, scale: viewport.scale, argb: argb)
+            style = InkStyle(width: width, highlighter: tool == .highlighter, scale: viewport.scale, argb: argb, kind: kind, opacity: opacity)
         }
     }
     weak var editor: EditingDocument?
@@ -105,7 +111,8 @@ final class InkInputController {
                 let page = try editor.canvasSnapshot().page
                 guard editor.isCanvas || (point.x >= 0 && point.y >= 0 && point.x <= page.width && point.y <= page.height) else { return }
                 let stroke = Stroke(id: id, viewport: viewport, page: editor.pageIndex, layer: layer,
-                                    tool: editor.tool, origin: sample.timestamp, width: editor.brushWidth, argb: editor.brushColor.argb)
+                                    tool: editor.tool, origin: sample.timestamp, width: editor.brushWidth, argb: editor.brushColor.argb,
+                                    kind: editor.tool == .highlighter ? "highlighter" : editor.penNib.rawValue, opacity: editor.markerOpacity)
                 if stroke.tool == .lasso, let bounds = editor.selectionBounds, bounds.insetBy(dx: -8 / viewport.scale, dy: -8 / viewport.scale).contains(point) {
                     stroke.moveBounds = bounds
                 }
@@ -146,7 +153,7 @@ final class InkInputController {
                     try editor.erase(tokens: Array(stroke.erased))
                 } else {
                     stroke.token = try editor.appendInk(samples: stroke.capture.finish(), width: stroke.style.width,
-                        highlighter: stroke.style.highlighter, smoothScale: stroke.style.scale, page: stroke.page, layer: stroke.layer, argb: stroke.style.argb)
+                        brush: stroke.style.brush(), smoothScale: stroke.style.scale, page: stroke.page, layer: stroke.layer, argb: stroke.style.argb)
                     if stroke.estimates.isEmpty, let token = stroke.token { editor.finishCorrections(token: token) }
                     else { completed[id] = stroke; completedOrder.append(id); trimCompleted() }
                 }
@@ -164,7 +171,7 @@ final class InkInputController {
                 }
                 if let token = stroke.token {
                     try editor.correctInk(token: token, samples: stroke.capture.completedSamples(), width: stroke.style.width,
-                        highlighter: stroke.style.highlighter, smoothScale: stroke.style.scale, layer: stroke.layer, argb: stroke.style.argb)
+                        brush: stroke.style.brush(), smoothScale: stroke.style.scale, layer: stroke.layer, argb: stroke.style.argb)
                     if stroke.estimates.isEmpty { discardCompleted(id) }
                 } else {
                     enqueue(stroke, data: bridge.packed(samples: stroke.capture.previewSamples()), predicted: Data(), reset: true)

@@ -20,6 +20,33 @@ class SharedManifestCompatibilityTest {
         .first { File(it, "settings.gradle.kts").isFile }
     private val android = DocumentCodec(FakeImageCodec(), FakeTextMeasurer())
     private val shared = NoteCodec()
+    @Test fun newWritingStylesSurviveTwoFrozenAndroidRounds() {
+        val samples = SampleBatch(doubleArrayOf(10.0, 20.0, 0.2, 0.0, 60.0, 90.0, 0.8, 30.0))
+        for (kind in listOf("pressure", "uniform", "calligraphy", "highlighter")) {
+            val brush = com.xnotes.shared.stroke.InkBrush(kind, 0.25)
+            var note = shared.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 800.0, 1000.0, 300.0).addLayer(0, "ink", "笔迹")
+            note = note.appendItem(0, shared.styledStrokeJSONAtScale(samples, 7.0, brush, "ink", -16777216, 0.5))
+            repeat(2) {
+                val decoded = read(zip(mapOf("manifest.json" to note.manifestJSON().encodeToByteArray(), BundleIdentity.ENTRY to note.identityJSON()!!.encodeToByteArray())))
+                val stroke = decoded.pages.single().items.single() as Stroke
+                assertEquals(when (kind) { "calligraphy" -> Tool.CALLIGRAPHY; "highlighter" -> Tool.HIGHLIGHTER; else -> Tool.PEN }, stroke.tool)
+                assertEquals(brush.pressureEnabled, stroke.config.pressureEnabled)
+                assertEquals(brush.minimumFactor, stroke.config.pressureMinFactor, 0.0)
+                assertEquals(brush.directionStrength, stroke.config.directionStrength, 0.0)
+                assertEquals(7.0, stroke.config.baseWidth, 0.0)
+                assertEquals(0.5, stroke.smoothScale, 0.0)
+                assertEquals("ink", stroke.layerId)
+                if (kind == "highlighter") assertEquals(0.25, stroke.config.highlighterAlpha, 0.0)
+                val geometry = stroke.geometry()
+                assertTrue(geometry.hw(0) > 0)
+                if (kind == "uniform") assertEquals(3.5, geometry.hw(0), 0.0001)
+                val archive = entries(write(decoded))
+                note = shared.open(archive.getValue("manifest.json").decodeToString(), archive.getValue(BundleIdentity.ENTRY).decodeToString())
+                assertEquals("[[10,20,0.2],[60,90,0.8]]", note.page(0).item(0).propertyJSON("samples"))
+                assertEquals("8a5894d4-5696-40ab-bbf7-b0dd458b4265", note.documentId)
+            }
+        }
+    }
     @Test fun transformedStrokeAndPageOrderRemainEditableByAndroid() {
         val session = com.xnotes.shared.session.DocumentSession(shared.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 100.0, 200.0, 300.0), "transform-reference")
         val token = session.append(0, shared.strokeJSON(SampleBatch(doubleArrayOf(10.0, 0.0, 0.5, 0.0, 20.0, 0.0, 0.7, 1.0)), 4.0, false, "default", -16777216))

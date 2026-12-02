@@ -31,4 +31,5 @@ enum WorkspaceMetrics {
     static let librarySplitWidth: CGFloat = 760
     static let libraryRow: CGFloat = 72
     static let emptyArea: CGFloat = 200
+    static let brushPanel: CGFloat = 360
 }

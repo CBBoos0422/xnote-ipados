@@ -144,3 +144,13 @@
 "workspace.collapseTools" = "Collapse drawing tools";
 "workspace.expandTools" = "Expand drawing tools";
 "workspace.more" = "More document actions";
+"brush.nib" = "Pen style";
+"brush.nib.pressure" = "Pressure";
+"brush.nib.uniform" = "Monoline";
+"brush.nib.calligraphy" = "Calligraphy";
+"brush.nib.pressure.hint" = "Press harder for a thicker line.";
+"brush.nib.uniform.hint" = "A consistent width for diagrams and tidy notes.";
+"brush.nib.calligraphy.hint" = "Pressure and stroke direction shape the line. Pencil tilt is not used.";
+"brush.opacity" = "Highlighter intensity";
+"brush.thinner" = "Decrease width";
+"brush.thicker" = "Increase width";

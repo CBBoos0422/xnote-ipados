@@ -2,6 +2,7 @@ package com.xnotes.shared
 
 import com.xnotes.shared.stroke.StrokeEngine
 import com.xnotes.shared.stroke.WetRibbon
+import com.xnotes.shared.stroke.InkBrush
 import com.xnotes.shared.format.NoteItem
 import com.xnotes.shared.format.NoteFormatException
 import com.xnotes.shared.format.boundary
@@ -59,18 +60,18 @@ class AppleInkBuffer {
     /** 仅用于不可变、已完成笔画的后台重建；实时输入采用 WetRibbon 增量路径。 */
     @Throws(IllegalArgumentException::class)
     fun finishedGeometry(samples: SampleBatch, width: Double, highlighter: Boolean, smoothScale: Double): NSData =
-        configuredGeometry(samples, width, !highlighter, if (highlighter) 1.0 else 0.35, 0.0, false, smoothScale)
+        configuredGeometry(samples, width, !highlighter, if (highlighter) 1.0 else 0.35, 0.0, false, smoothScale, true, true)
 
     @Throws(IllegalArgumentException::class)
     fun configuredGeometry(samples: SampleBatch, width: Double, pressureEnabled: Boolean, minimumFactor: Double,
-                           directionStrength: Double, straight: Boolean, smoothScale: Double): NSData {
+                           directionStrength: Double, straight: Boolean, smoothScale: Double, holdEnds: Boolean, finished: Boolean): NSData {
         require(width.isFinite() && width > 0 && smoothScale.isFinite() && smoothScale > 0)
         require(minimumFactor.isFinite() && minimumFactor in 0.0..1.0 && directionStrength.isFinite() && directionStrength >= 0)
         val n = samples.count
         val geometry = StrokeEngine.build(
             DoubleArray(n) { samples.x(it) }, DoubleArray(n) { samples.y(it) },
             DoubleArray(n) { samples.pressure(it) }, null, width, pressureEnabled,
-            minimumFactor, directionStrength, smooth = !straight, holdEnds = true, smoothScale = smoothScale,
+            minimumFactor, directionStrength, smooth = !straight, holdEnds = holdEnds, finished = finished, smoothScale = smoothScale,
         )
         val output = FloatArray(n * 3)
         for (i in 0 until n) {
@@ -86,12 +87,12 @@ class AppleInkBuffer {
 
 /** 一个串行绘制工作队列拥有一条实时笔画；不与 UI 主线程共享此可变实例。 */
 @OptIn(ExperimentalForeignApi::class)
-class AppleLiveInk @Throws(IllegalArgumentException::class) constructor(width: Double, highlighter: Boolean, smoothScale: Double) {
+class AppleLiveInk @Throws(IllegalArgumentException::class) constructor(width: Double, brush: InkBrush, smoothScale: Double) {
     private val ribbon: WetRibbon
     private var elapsed = 0.0
     init {
         require(width.isFinite() && width > 0 && smoothScale.isFinite() && smoothScale > 0)
-        ribbon = WetRibbon(width, !highlighter, if (highlighter) 1.0 else 0.35, 0.0, 0.0, 1.0, true, true, smoothScale)
+        ribbon = WetRibbon(width, brush.pressureEnabled, brush.minimumFactor, brush.directionStrength, 0.0, 1.0, true, brush.holdEnds, smoothScale)
     }
     @Throws(IllegalArgumentException::class)
     fun append(data: NSData) {
