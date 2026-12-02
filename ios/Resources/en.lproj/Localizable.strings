@@ -138,3 +138,9 @@
 "document.export" = "Share editable note";
 "document.duplicate" = "This note already exists. Open the existing note to keep its edits.";
 "document.missingPDF" = "The original PDF is missing. Import a portable note with its original PDF.";
+"workspace.emptyTrash" = "Trash is empty";
+"workspace.focus" = "Focus on writing";
+"workspace.exitFocus" = "Exit focus mode";
+"workspace.collapseTools" = "Collapse drawing tools";
+"workspace.expandTools" = "Expand drawing tools";
+"workspace.more" = "More document actions";

@@ -1,7 +1,7 @@
 # Pencil 二代输入与手指手势隔离（2026-12-02）
 
 用户要求：先完善日常手写，增加正式 Pencil 输入测试；使用 Intel GitHub runner，保持现有主页、侧栏和圆角浮动工具栏。
-状态：源码已实现；66 项 Swift/Metal 单测、KMP、两种应用构建和格式往返通过；UI 复验中，真机待验证。
+状态：源码已实现；Intel runner 英文浅色回归通过（66 项 Swift/Metal、13 项 UI、KMP、两种应用构建及格式往返）；中文/夜间/iOS 18.5 和真机待验证。
 本轮边界：提交、推送、草稿 PR、runner 验证；不修改 Android 生产源码，不 Archive、签名、安装或发布。
 
 ## 实现
@@ -45,6 +45,18 @@ PageManagement 的 AX 附件显示 `document.page` 为 `loading`。进程 42008 
 两项 DocumentLibrary 失败仍保留：后台保存用例在初次创建后的 `document.title` 存在性断言失败（尚未写入样本或重启）；另一项初次纸面 `value == 0` 超时。前者事件记录的点击 `(895.5, 130.5)` 位于按钮矩形 `(839, 106.5, 113, 48)` 中心，失败时界面仍为空首页，没有 busy 或错误对话框。后者 AX 值为 `loading`，共享管线已在 0.018 秒内准备完成，后续 draw 日志为 `frame=0 renderer=1`。现有日志无法确定创建 action 是否执行、几何任务是否发布，故新增仅测试构建的创建入口、画布任务/发布、窗口挂接和 GPU 完成日志，继续诊断，不延长等待断言。
 
 复验产物 `15605530404`，GitHub 摘要 `sha256:740f996d5bf734ee8a3a15b8fc8cb3f43e8bcaf68cf4b441a652176d60059210`；按范围读取日志、AX/点击记录及 `17-pencil-contact` 截图，没有对整个 ZIP 重算摘要。门禁仍失败，不合并。
+
+### 诊断版本运行
+
+源码 `9445d48306428fe58ed96ab492dcd483a67f3a30` 只增加测试构建日志，没有修改功能或等待时限。[运行 46885639801 / attempt 1](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46885639801/attempts/1) 的 Swift/Metal 66 项、KMP、冻结格式参考、模拟器应用及无签名设备目标构建通过；模拟器停在 `Waiting on System App`，耗尽 300 秒总启动预算，UI、探针和 iOS 格式往返步骤未执行。
+
+诊断产物 `15607903710` 已完整下载，SHA-256 重算与 GitHub 一致：`27f600691aa7c1873cb3db71ad71281ae9f79e40b5634dd0b442205995ae5c50`。数据卷仍有 106 GiB 空间；日志出现 backboardd 到 Accessibility UI Server 的 XPC 发送失败，截图、模拟器内部日志和服务采样也发生诊断超时。宿主 hidd 采样处于事件等待，现有证据不能断言 HID 死锁或磁盘不足。此时尚未启动应用，因此没有取得文档库入口/画布发布的新日志。
+
+保留失败后，对同一提交请求一次失败任务重试，复用成功的 KMP/格式产物；未修改启动门槛。最终结果另行登记，不能用这次环境失败覆盖上一提交仍存在的两项 UI 断言失败。
+
+[Attempt 2](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46885639801/attempts/2) 的模拟器启动、存储/PDF 探针、iOS Swift/Kotlin 互操作、两轮格式往返通过。Core UI 8/8 通过（412.492 秒），新增 Pencil 流程 37.644 秒；两个文档库流程分别 52.060 和 71.832 秒通过。Content UI 5/5 通过（333.610 秒），总计 13/13；`ci-gate` 成功。此前断言失败本轮没有复现，但诊断日志不构成功能修复，不声称间歇问题已消除。
+
+本轮截图、录像和 `.xcresult` 上传到产物 `15610543697`，GitHub 摘要 `sha256:dc2a642ffbb2ba96da61d80f88dd6b3d21fa06f672395851e59f99c5ffabab8d`；保留 7 天，未下载整包重算摘要。中文/夜间/iOS 18.5 扩展矩阵未运行，不据英文浅色通过合并 PR。PR #19 仍为草稿。
 
 ## 用户设备验收表（全部待执行）
 

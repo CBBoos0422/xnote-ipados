@@ -4,6 +4,7 @@ import SwiftUI
 enum TextSize {
     static let body: CGFloat = 13
     static let heading: CGFloat = 18
+    static let noteTitle: CGFloat = 16
     static let title: CGFloat = 28
     static let icon: CGFloat = 19
 }
@@ -27,4 +28,7 @@ enum WorkspaceMetrics {
     static let thumbnailWidth: CGFloat = 72
     static let inkSwatch: CGFloat = 20
     static let pagePreviewHeight: CGFloat = 120
+    static let librarySplitWidth: CGFloat = 760
+    static let libraryRow: CGFloat = 72
+    static let emptyArea: CGFloat = 200
 }
