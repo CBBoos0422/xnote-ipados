@@ -6,6 +6,7 @@ import DocumentStore
 import LocalStorage
 import XNotesCore
 import PDFPlatform
+import PencilInput
 
 struct MissingPDF: Error, Identifiable {
     let documentID: String
@@ -62,7 +63,25 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var failed = false
-    @Published var tool: DrawingTool = .pen
+    @Published var tool: DrawingTool = .pen {
+        didSet { if pencil.tool != tool { pencil.select(tool) } }
+    }
+    private(set) var pencil = PencilInteractionState()
+    @Published private(set) var pencilPaletteRequest = 0
+    private(set) var pencilPalette: PencilPalette = .attributes
+    func pencilBegan(_ id: UUID) { pencil.begin(id) }
+    func pencilEnded(_ id: UUID, cancelled: Bool) { applyPencil(pencil.finish(id, cancelled: cancelled)) }
+    func invalidatePencil() { pencil.invalidate() }
+    func pencilAction(_ action: PencilAction) { applyPencil(pencil.request(action)) }
+    private func applyPencil(_ effects: [PencilEffect]) {
+        // 状态机已归约整个动作批次，只发布最终工具，避免 didSet 覆盖历史。
+        if effects.contains(where: { if case .tool = $0 { return true }; return false }) { tool = pencil.tool }
+        let palettes = effects.compactMap { effect -> PencilPalette? in
+            if case let .togglePalette(kind) = effect { return kind }; return nil
+        }
+        if let last = palettes.last { pencilPalette = last }
+        pencilPaletteRequest += palettes.count
+    }
     @Published var penWidth: Double = UserDefaults.standard.double(forKey: "brush.penWidth").clampedBrush(fallback: 6)
     @Published var markerWidth: Double = UserDefaults.standard.double(forKey: "brush.markerWidth").clampedBrush(fallback: 24)
     @Published var eraserWidth: Double = UserDefaults.standard.double(forKey: "brush.eraserWidth").clampedBrush(fallback: 24)
@@ -281,6 +300,7 @@ final class EditingDocument: ObservableObject {
     #if XNOTES_UI_TESTING
     @Published var testInkReplay = 0
     @Published var testInkCancel = 0
+    @Published var testPencilPhase = 0
     func testInkEvidence() -> String {
         guard let page = try? session.snapshot.document.page(index: pageIndex) else { return "error" }
         var samples = 0, predictionPoints = 0, correctedPoints = 0

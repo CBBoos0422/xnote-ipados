@@ -182,4 +182,4 @@
 ### iPadOS 最低系统与验收设备
 
 - 最低支持 iPadOS 15.6。较新 Apple Pencil API 按系统版本和硬件能力启用，不提高全应用最低版本以绕过兼容实现。
-- 当前用户暂时没有 iPad / Apple Pencil 验收设备；继续源码与模拟器开发，真机性能和输入验收明确保留为待完成。
+- 当前用户可提供 iPad Pro 2018、iPadOS 26、Apple Pencil（二代）；开发电脑为 Windows，macOS 编译使用 GitHub runner。具体屏幕尺寸、系统补丁版本及真机性能和输入结果待记录，不能因设备已具备就视为完成验收。
