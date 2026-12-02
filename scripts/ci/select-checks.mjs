@@ -31,11 +31,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const selected = selectChecks(paths, {full,milestone});
   const scenarios = [{runtime:'26.0', name:'en-light-portrait', language:'en', appearance:'light', orientation:'portrait'}];
   if (milestone) {
-    // 先取得另一运行时的诊断证据；四种场景全部保留，日常主环境仍为 26.0。
-    scenarios.unshift({runtime:'18.5',name:'en-dark-landscape',language:'en',appearance:'dark',orientation:'landscape'});
-    scenarios.push(
+    // 优先覆盖中文与两种运行时；四种场景全部保留，日常主环境仍为 26.0。
+    scenarios.unshift(
       {runtime:'26.0',name:'zh-dark-landscape',language:'zh-Hans',appearance:'dark',orientation:'landscape'},
-      {runtime:'18.5',name:'zh-light-portrait',language:'zh-Hans',appearance:'light',orientation:'portrait'});
+      {runtime:'18.5',name:'zh-light-portrait',language:'zh-Hans',appearance:'light',orientation:'portrait'},
+      {runtime:'18.5',name:'en-dark-landscape',language:'en',appearance:'dark',orientation:'landscape'});
   }
   for (const [key,value] of Object.entries({...selected,matrix:JSON.stringify({include:scenarios}),retention:milestone?30:7})) {
     appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
