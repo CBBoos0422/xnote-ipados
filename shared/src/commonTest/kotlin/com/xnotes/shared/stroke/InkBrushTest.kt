@@ -3,12 +3,13 @@ package com.xnotes.shared.stroke
 import com.xnotes.shared.SampleBatch
 import com.xnotes.shared.format.NoteCodec
 import com.xnotes.shared.session.DocumentSession
+import com.xnotes.shared.session.SessionException
 import kotlin.test.*
 
 class InkBrushTest {
     private val codec = NoteCodec()
     private val samples = SampleBatch(doubleArrayOf(10.0, 10.0, 0.2, 0.0, 40.0, 20.0, 0.8, 20.0))
-    private fun ink(kind: String, alpha: Double = 0.9) = codec.styledStrokeJSONAtScale(samples, 6.0, InkBrush(kind, alpha), "default", -16777216, 0.5)
+    private fun ink(kind: String, alpha: Double = 0.9, points: SampleBatch = samples) = codec.styledStrokeJSONAtScale(points, 6.0, InkBrush(kind, alpha), "default", -16777216, 0.5)
 
     @Test fun defaultsKeepExistingFormatAndUniformPreservesRawPressure() {
         for (marker in listOf(false, true)) assertEquals(
@@ -26,13 +27,15 @@ class InkBrushTest {
             val session = DocumentSession(document, kind)
             val token = session.append(0, ink(kind, 0.25), true)
             val saved = session.snapshot
-            assertTrue(session.correct(token, ink(kind, 0.75)))
+            if (kind == "highlighter") assertFailsWith<SessionException> { session.correct(token, ink(kind, 0.75)) }
+            val corrected = ink(kind, 0.25, SampleBatch(doubleArrayOf(12.0, 10.0, 0.9, 0.0, 40.0, 20.0, 0.8, 20.0)))
+            assertTrue(session.correct(token, corrected))
             assertEquals(ink(kind, 0.25), saved.document.page(0).item(0).json)
             assertTrue(session.undo()); assertFalse(session.canUndo)
             assertFalse(session.correct(token, ink(kind)))
             assertTrue(session.redo())
             val reopened = codec.open(session.snapshot.document.manifestJSON(), document.identityJSON())
-            assertEquals(ink(kind, 0.75), reopened.page(0).item(0).json)
+            assertEquals(corrected, reopened.page(0).item(0).json)
         }
     }
 
@@ -47,6 +50,23 @@ class InkBrushTest {
         for (i in 0..40) assertEquals(3.0, uniform.hw(i), 0.00001)
         assertTrue(geometry("calligraphy", true).hw(20) > geometry("calligraphy", false).hw(20))
         assertTrue(geometry("pressure", false).hw(35) > geometry("pressure", false).hw(5))
+    }
+
+    @Test fun calligraphySelectionTransformRetainsStyleAndUndo() {
+        val session = DocumentSession(codec.createCanvas("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 300.0), "calligraphy-selection")
+        val token = session.append(0, ink("calligraphy"), true)
+        val before = session.snapshot
+        session.transformStrokes(listOf(token), 0.0, 0.0, 1.25, kotlin.math.PI / 2)
+        val item = session.snapshot.document.page(0).item(0)
+        assertEquals("\"calligraphy\"", item.propertyJSON("tool"))
+        assertTrue(item.propertyJSON("config")!!.contains("\"base_width\":7.5"))
+        assertTrue(item.propertyJSON("config")!!.contains("\"direction_strength\":0.6"))
+        assertNotEquals(before.document.page(0).item(0).propertyJSON("samples"), item.propertyJSON("samples"))
+        assertFalse(session.correct(token, ink("calligraphy")))
+        assertTrue(session.undo())
+        assertEquals(before.document.manifestJSON(), session.snapshot.document.manifestJSON())
+        assertTrue(session.redo())
+        assertEquals(item.json, codec.open(session.snapshot.document.manifestJSON(), before.document.identityJSON()).page(0).item(0).json)
     }
 
     @Test fun invalidStylesAndOpacityAreRejectedAtTheBoundary() {
