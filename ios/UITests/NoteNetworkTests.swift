@@ -40,7 +40,8 @@ final class NoteNetworkTests: XCTestCase {
         let before = nodeA.frame
         nodeA.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1,
             thenDragTo: nodeA.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 35, dy: 70)))
-        XCTAssertGreaterThan(nodeA.frame.midY, before.midY + 30)
+        XCTAssertEqual(nodeA.frame.midX - before.midX, 35, accuracy: 8)
+        XCTAssertEqual(nodeA.frame.midY - before.midY, 70, accuracy: 8)
         capture("22-note-network")
         nodeB.tap(); title(app, equals: "Network-B-" + suffix)
         app.buttons["document.close"].tap(); XCTAssertTrue(rowB.waitForExistence(timeout: 15))

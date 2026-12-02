@@ -132,7 +132,7 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
-    timeout-minutes: 58
+    timeout-minutes: 62
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
       SIMULATOR_RUNTIME_VERSION: ${{ matrix.runtime }}
@@ -226,7 +226,7 @@ jobs:
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
       - name: Note network UI navigation and recording
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' network 2>&1 | tee tmp/ci/ui-network.log
       - name: Core UI navigation and recording
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}

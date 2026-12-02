@@ -1,7 +1,7 @@
 # iPadOS 书写笔刷扩展（2026-12-02）
 
 用户要求：在现有 iPad 书写体验上增加功能，沿用浮动工具栏与专注书写布局。
-状态：已实现；本地脚本检查通过，Swift/KMP 编译及模拟器验收等待本次 runner；待真机验证。
+状态：已实现；本地脚本、Swift/KMP、格式对照与应用编译通过；书写 UI 流程尚未验收，待真机验证。
 本轮边界：继续已授权的功能分支、PR 与 GitHub runner 验证；Android 生产源码冻结，仅扩展独立格式对照测试。不做 Archive、签名、IPA、设备安装或发布。
 
 ## 新能力
@@ -31,3 +31,5 @@
 - `83ac2b9b` 的 [运行 46920963613](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46920963613) 首次尝试：Linux 格式任务在 Gradle 配置阶段从 Maven Central / Gradle 插件仓库下载依赖时收到 HTTP 429，尚未进入测试；已保存日志，不能记作断言失败或功能通过。
 - 同次尝试的 KMP/JVM/Native/Swift 互操作、66 项 Swift/Metal 单测、模拟器与无签名 ARM64 目标编译、iOS 存储/PDF/共享核心探针通过。核心 UI 为 7/8：新建空白页 16:30:35.452 已发布，GPU 完成回调到 16:30:47.663 才返回，超过原有 10 秒断言等待。内容组前四项通过，PDF 笔迹就绪断言失败；16:45:15 出现 `MTLCommandBufferErrorDomain error 2`，16:45:23/36/37 三份 SimMetalHost 崩溃记录分别涉及 backboardd、SpringBoard 的 GPU 提交被拒与一次 SIGSEGV。新书写用例停在终止旧进程，12 分钟组预算耗尽，未执行功能断言。
 - 已保留失败截图/日志、录像、xcresult 和 SimMetalHost `.ips`；据环境证据对相同源码发起一次失败任务重试，不提高断言等待、不改测试内容，也不据重试通过声称模拟器根因已修复。
+- 同源码第二次尝试：冻结格式对照、66 项 Swift/Metal、KMP/Swift 互操作、两种目标编译及探针通过，核心 UI 8/8 成功。内容组的 CanvasLayers 通过，DrawingTools 在套索删除后的对象数断言失败：应用最后完成帧为 revision 6，未观察到删除后的新帧；随后 SpringBoard 崩溃，测试无法继续启动应用。诊断中多份 SimMetalHost 报告记录 SpringBoard/backboardd GPU 提交被拒（`SubmissionsIgnored`）。这只能证明系统/GPU 同时异常，不能据此排除应用问题；新 WritingBrushTests 仍未执行。
+- 第二次尝试的 artifact 为 `15637029317`，已按范围读取核心/内容组日志及崩溃记录，未对整包做本地哈希验证。没有第三次盲目重跑；后续笔记网络分支保留书写测试，并在完整阶段矩阵中先验证 iOS 18.5，再覆盖 iOS 26、中文和夜间。对应进展见 `ipados-note-network-2026-12-03.md`。

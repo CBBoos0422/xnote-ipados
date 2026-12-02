@@ -216,12 +216,11 @@ struct NoteNetworkScreen: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(Text(note.title)).accessibilityIdentifier("network.node.\(note.id)")
                     .accessibilityAddTraits(note.id == currentID ? .isSelected : [])
-                    .highPriorityGesture(DragGesture(minimumDistance: Space.s8).onChanged { value in
-                        let origin = dragOrigins[note.id] ?? dragged[note.id] ?? positions[note.id] ?? NetworkPoint(x: 0, y: 0)
-                        if dragOrigins[note.id] == nil { dragOrigins[note.id] = origin }
-                        let scale = max(0.001, viewport.scale)
-                        dragged[note.id] = NetworkPoint(x: min(100_000, max(-100_000, origin.x + Double(value.translation.width / scale))), y: min(100_000, max(-100_000, origin.y + Double(value.translation.height / scale))))
-                    }.onEnded { _ in
+                    // 节点自身会移动，手势必须在固定坐标中取位移；抬手样本也要提交。
+                    .highPriorityGesture(DragGesture(minimumDistance: Space.s8, coordinateSpace: .global).onChanged { value in
+                        updateDrag(note.id, translation: value.translation, viewport: viewport)
+                    }.onEnded { value in
+                        updateDrag(note.id, translation: value.translation, viewport: viewport)
                         dragOrigins.removeValue(forKey: note.id)
                         guard let moved = dragged[note.id] else { return }
                         Task { do { try await library.graphPosition(note.id, point: moved) } catch { await arrange(); failed = true } }
@@ -235,6 +234,13 @@ struct NoteNetworkScreen: View {
                     .position(point(note.id, using: viewport))
             }
         }.simultaneousGesture(MagnificationGesture().updating($zoomGesture) { value, state, _ in state = value }.onEnded { zoom = min(4, max(0.25, zoom * $0)) })
+    }
+    private func updateDrag(_ id: String, translation: CGSize, viewport: NetworkViewport) {
+        let origin = dragOrigins[id] ?? dragged[id] ?? positions[id] ?? NetworkPoint(x: 0, y: 0)
+        if dragOrigins[id] == nil { dragOrigins[id] = origin }
+        let scale = max(0.001, viewport.scale)
+        dragged[id] = NetworkPoint(x: min(100_000, max(-100_000, origin.x + Double(translation.width / scale))),
+                                   y: min(100_000, max(-100_000, origin.y + Double(translation.height / scale))))
     }
     private func resetView() {
         positions.merge(dragged) { _, moved in moved }; dragged = [:]
