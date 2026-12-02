@@ -11,14 +11,14 @@ internal fun NoteManifest.transformStroke(pageIndex: Int, itemIndex: Int, cx: Do
     return replacingPage(pageIndex, page.replacing(items))
 }
 
-/** 首批仅处理已支持的普通笔/荧光笔，未知字段原样保留；有方向的笔刷需独立变换语义。 */
+/** 书法笔沿用 Android 的变换语义：变换采样后按新行笔方向重建粗细；不固化旧几何。 */
 internal fun NoteItem.transformedStroke(cx: Double, cy: Double, scale: Double, radians: Double): String {
     val fields = payload.fields()
-    require(kind == "stroke" && fields["tool"]?.string() in setOf("pen", "highlighter"))
+    require(kind == "stroke" && fields["tool"]?.string() in setOf("pen", "calligraphy", "highlighter"))
     require(fields["cuts"]?.elements()?.isEmpty() != false)
     val config = fields.getValue("config")
     val style = config.fields()
-    require(style["direction_strength"]?.number()?.let { it == 0.0 } != false)
+    require(fields["tool"]?.string() == "calligraphy" || style["direction_strength"]?.number()?.let { it == 0.0 } != false)
     require(style["speed_strength"]?.number()?.let { it == 0.0 } != false)
     require(style["taper_enabled"]?.boolean() != true && style["neon"]?.boolean() != true)
     val width = style.getValue("base_width").number() * scale

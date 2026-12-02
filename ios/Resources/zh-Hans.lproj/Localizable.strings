@@ -144,3 +144,13 @@
 "workspace.collapseTools" = "折叠绘图工具";
 "workspace.expandTools" = "展开绘图工具";
 "workspace.more" = "更多文档操作";
+"brush.nib" = "笔刷样式";
+"brush.nib.pressure" = "压感笔";
+"brush.nib.uniform" = "等宽笔";
+"brush.nib.calligraphy" = "书法笔";
+"brush.nib.pressure.hint" = "随下笔力度改变粗细。";
+"brush.nib.uniform.hint" = "保持均匀粗细，适合图示和工整笔记。";
+"brush.nib.calligraphy.hint" = "随力度和行笔方向改变粗细，不使用笔身倾斜。";
+"brush.opacity" = "荧光笔浓度";
+"brush.thinner" = "减小粗细";
+"brush.thicker" = "增大粗细";

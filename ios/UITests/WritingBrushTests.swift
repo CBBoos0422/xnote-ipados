@@ -1,0 +1,71 @@
+import XCTest
+
+final class WritingBrushTests: XCTestCase {
+    @MainActor func testBrushStylesOpacityFineWidthAndReopen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        prepareUITestApp(app)
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        app.launchArguments += ["--ink-ui-testing", "--tools-ui-testing", "--brush-ui-testing", "-AppleLanguages", "(\(language))"]
+        app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20)); app.buttons["library.create"].tap()
+        XCTAssertTrue(app.staticTexts["document.title"].waitForExistence(timeout: 20))
+        let title = app.staticTexts["document.title"].label
+        let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
+        func count(_ value: String) {
+            expectation(for: NSPredicate(format: "value == %@ AND label CONTAINS %@", value, "visible:\(value);"), evaluatedWith: page); waitForExpectations(timeout: 20)
+        }
+        func evidence(_ value: String) {
+            expectation(for: NSPredicate(format: "label == %@", value), evaluatedWith: app.staticTexts["test.brushEvidence"]); waitForExpectations(timeout: 15)
+        }
+        func dismiss() { page.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)).tap() }
+        count("0")
+        app.buttons["tool.pen"].tap(); app.buttons["brush.settings"].tap()
+        XCTAssertTrue(app.buttons["brush.nib.uniform"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["brush.nib.uniform"].label, language == "zh-Hans" ? "等宽笔" : "Monoline")
+        app.buttons["brush.nib.uniform"].tap(); app.buttons["brush.width.6"].tap()
+        app.buttons["brush.thicker"].tap()
+        XCTAssertEqual(app.staticTexts["brush.currentWidth"].label, "7")
+        app.buttons["brush.thinner"].tap(); app.buttons["brush.thicker"].tap()
+        dismiss(); app.buttons["test.inkReplay"].tap(); count("1")
+        let uniform = "pen:0:0:100:7"
+        evidence(uniform)
+        app.buttons["brush.settings"].tap(); app.buttons["brush.nib.calligraphy"].tap()
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "19-writing-brushes"; screenshot.lifetime = .keepAlways; add(screenshot)
+        dismiss()
+        app.buttons["test.inkCancel"].tap(); count("1"); evidence(uniform)
+        app.buttons["test.inkReplay"].tap(); count("2")
+        let penPair = uniform + "|calligraphy:1:60:100:7"
+        evidence(penPair)
+        app.buttons["tool.lasso"].tap(); app.buttons["test.inkReplay"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "2"), evaluatedWith: app.staticTexts["test.selectionEvidence"])
+        waitForExpectations(timeout: 15)
+        app.buttons["selection.actions"].tap(); app.buttons["selection.enlarge"].tap(); count("2")
+        evidence("pen:0:0:100:8|calligraphy:1:60:100:8")
+        app.buttons["document.undo"].tap(); count("2"); evidence(penPair)
+        app.buttons["tool.highlighter"].tap(); app.buttons["brush.settings"].tap()
+        app.buttons["brush.width.24"].tap(); app.buttons["brush.opacity.25"].tap()
+        dismiss(); app.buttons["test.inkReplay"].tap(); count("3")
+        let all = penPair + "|highlighter:0:0:25:24"
+        evidence(all)
+        app.buttons["document.undo"].tap(); count("2"); evidence(penPair)
+        app.buttons["document.redo"].tap(); count("3"); evidence(all)
+        // Settings affect only subsequent strokes; they must not restyle saved content.
+        app.buttons["brush.settings"].tap(); app.buttons["brush.opacity.75"].tap(); dismiss(); evidence(all)
+        app.buttons["document.save"].tap()
+        expectation(for: NSPredicate(format: "label == %@", language == "zh-Hans" ? "已保存" : "Saved"), evaluatedWith: app.staticTexts["document.saveStatus"])
+        waitForExpectations(timeout: 15)
+        app.terminate(); app.launch()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.document.", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20)); row.tap(); count("3"); evidence(all)
+        // Reopened settings persist independently of the strokes already on the page.
+        app.buttons["tool.highlighter"].tap(); app.buttons["test.inkReplay"].tap(); count("4")
+        evidence(all + "|highlighter:0:0:75:24")
+        app.buttons["tool.pen"].tap(); app.buttons["test.inkReplay"].tap(); count("5")
+        evidence(all + "|highlighter:0:0:75:24|calligraphy:1:60:100:7")
+        // Leave deterministic defaults for other UI flows in the same simulator.
+        app.buttons["brush.settings"].tap(); app.buttons["brush.nib.pressure"].tap(); app.buttons["brush.width.6"].tap(); dismiss()
+        app.buttons["tool.highlighter"].tap(); app.buttons["brush.settings"].tap(); app.buttons["brush.opacity.90"].tap(); dismiss()
+    }
+}

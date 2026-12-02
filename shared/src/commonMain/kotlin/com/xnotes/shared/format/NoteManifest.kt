@@ -1,6 +1,7 @@
 package com.xnotes.shared.format
 
 import com.xnotes.shared.SampleBatch
+import com.xnotes.shared.stroke.InkBrush
 
 class NoteFormatException(message: String) : Exception(message)
 
@@ -219,8 +220,13 @@ class NoteCodec {
 
     @Throws(NoteFormatException::class)
     fun strokeJSONAtScale(samples: SampleBatch, width: Double, highlighter: Boolean, layerId: String, argb: Int, smoothScale: Double): String = boundary {
+        styledStrokeJSONAtScale(samples, width, InkBrush(if (highlighter) "highlighter" else "pressure", 0.90), layerId, argb, smoothScale)
+    }
+
+    @Throws(NoteFormatException::class)
+    fun styledStrokeJSONAtScale(samples: SampleBatch, width: Double, brush: InkBrush, layerId: String, argb: Int, smoothScale: Double): String = boundary {
         require(smoothScale.isFinite() && smoothScale > 0)
-        val plain = strokeJSON(samples, width, highlighter, layerId, argb)
+        val plain = styledStrokeJSON(samples, width, brush, layerId, argb)
         if (smoothScale == 1.0) plain else JsonSlice.parse(plain).with("smooth_scale", JsonSlice.number(smoothScale)).raw
     }
     @Throws(NoteFormatException::class)
@@ -240,22 +246,26 @@ class NoteCodec {
     /** 初始分页闭环的笔/荧光笔记录；样本按 Android 既有量化规则写入。 */
     @Throws(NoteFormatException::class)
     fun strokeJSON(samples: SampleBatch, width: Double, highlighter: Boolean, layerId: String, argb: Int): String = boundary {
+        styledStrokeJSON(samples, width, InkBrush(if (highlighter) "highlighter" else "pressure", 0.90), layerId, argb)
+    }
+
+    private fun styledStrokeJSON(samples: SampleBatch, width: Double, brush: InkBrush, layerId: String, argb: Int): String {
         require(width.isFinite() && width > 0 && samples.count > 0 && layerId.isNotBlank())
         // 使用已抽取的 Android 数值写入算法，不能依赖平台 Double.toString 的差异。
         val out = StringSink()
         val json = JsonWrite(out)
-        json.beginObject().name("kind").value("stroke").name("tool").value(if (highlighter) "highlighter" else "pen")
+        json.beginObject().name("kind").value("stroke").name("tool").value(brush.tool)
         json.name("config").beginObject().name("base_width").value(width)
-            .name("pressure_enabled").value(!highlighter).name("pressure_min_factor").value(if (highlighter) 1.0 else 0.35)
-            .name("direction_strength").value(0.0).name("rgba").beginArray()
+            .name("pressure_enabled").value(brush.pressureEnabled).name("pressure_min_factor").value(brush.minimumFactor)
+            .name("direction_strength").value(brush.directionStrength).name("rgba").beginArray()
             .value((argb ushr 16) and 255).value((argb ushr 8) and 255).value(argb and 255).value((argb ushr 24) and 255).endArray()
-        if (highlighter) json.name("highlighter_alpha").value(0.90)
+        if (brush.highlighter) json.name("highlighter_alpha").value(brush.opacity)
         json.endObject().name("samples").beginArray()
         for (i in 0 until samples.count) json.samplePoint(samples.x(i), samples.y(i), samples.pressure(i), null)
         json.endArray()
         if (layerId != "default") json.name("layer").value(layerId)
         json.endObject()
-        out.toString()
+        return out.toString()
     }
 }
 

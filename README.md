@@ -21,13 +21,15 @@
 
 ## iPadOS 移植计划
 
+书写开发分支新增等宽笔、书法笔、逐级粗细调节与荧光笔浓度。入口沿用「笔/荧光笔 → 设置」，不增加常驻工具栏长度；本轮验证进度与边界见 [书写笔刷扩展](docs/movinkpad/ipados-writing-brushes-2026-12-02.md)。
+
 iPadOS 第一版已进入分阶段开发，目标是在保留现有功能、黑白 UI 语义和 `.xnote` Android 双向兼容的基础上，使用 SwiftUI / UIKit / Metal 实现原生 iPad 版本。首个可体验里程碑为分页手写笔记；开发分支已接入文档库、可靠保存、分页 Metal 画布、缩放平移以及笔、荧光笔和整笔橡皮，正在验证完整输入与保存闭环，尚不能作为已验收的日常笔记应用。输入/PDF 开发探针保留在 Debug 构建中。进度与验证边界见[当前实施记录](docs/movinkpad/ipados-development-2026-11-29.md)，逐项范围见[功能台账](docs/movinkpad/ipados-feature-ledger.md)。首版不移植自定义按键录入，改用 Apple Pencil 系统事件。
 
 本 Fork 后续只推进 iPadOS，Android 功能源码保持冻结，用作功能参考与独立格式兼容对照。正式 KMP 核心位于 `shared/`，不接入 Android 生产运行路径。
 
 Pencil 输入开发分支接入二代 Pencil 系统双击偏好、笔画内延后切换和接触期间的手指平移/缩放隔离；新增正式路径采样去重与压力归一化测试。沿用当前浮动工具栏和笔刷设置界面。当前设备验收目标为 iPad Pro 2018 / iPadOS 26 / Pencil 二代，runner 回放不能替代实际双击、掌触和延迟测试；本轮状态与真机步骤见 [Pencil 输入记录](docs/movinkpad/ipados-pencil-input-2026-12-02.md)。
 
-工作区优化分支增加宽屏文件导航、笔记列表层级、折叠工具栏和「专注书写」；专注时保留绘图工具、隐藏文档顶栏和翻页栏，退出恢复，尺寸变化保留阅读位置与缩放。当前仍在 runner 验证中，见 [界面优化记录](docs/movinkpad/ipados-workspace-polish-2026-12-02.md)。
+工作区优化分支增加宽屏文件导航、笔记列表层级、折叠工具栏和「专注书写」；专注时保留绘图工具、隐藏文档顶栏和翻页栏，退出恢复，尺寸变化保留阅读位置与缩放。Intel runner / iOS 26.0.1 英文浅色回归已通过（66 项 Swift/Metal、13 项 UI）；其他矩阵及真机仍待验证，见 [界面优化记录](docs/movinkpad/ipados-workspace-polish-2026-12-02.md)。
 
 当前 UI 开发分支增加笔记主页搜索、可收起的左侧笔记栏、圆角可拖动的绘图和翻页工具栏，位置在重启后保留。编辑时只保留紧凑文档栏，扩大纸面区域；开发探针导航改为显式诊断启动时显示。真实交互验收与已发现的问题见[工作区 UI 记录](docs/movinkpad/ipados-workspace-ui-2026-11-30.md)，未通过检查的提交不视为可用版本。
 

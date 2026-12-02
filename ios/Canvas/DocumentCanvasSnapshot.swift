@@ -49,7 +49,7 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                 guard item.layerId == layer.id else { continue }
                 guard item.kind == "stroke",
                       let object = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
-                      let tool = object["tool"] as? String, ["pen", "highlighter"].contains(tool),
+                      let tool = object["tool"] as? String, ["pen", "calligraphy", "highlighter"].contains(tool),
                       let config = object["config"] as? [String: Any],
                       let rgba = config["rgba"] as? [NSNumber], rgba.count == 4,
                       (config["neon"] as? Bool) != true,
@@ -57,14 +57,15 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                       ((config["speed_strength"] as? NSNumber)?.doubleValue ?? 0) == 0,
                       (object["cuts"] as? [Any])?.isEmpty ?? true else { unsupported += 1; continue }
                 let highlighter = tool == "highlighter"
-                let width = (config["base_width"] as? NSNumber)?.doubleValue ?? (highlighter ? 16 : 3)
+                let width = (config["base_width"] as? NSNumber)?.doubleValue ?? (highlighter ? 16 : tool == "calligraphy" ? 6 : 3)
                 let batch = try bridge.documentSamples(item: item)
                 let bytes = try bridge.configuredGeometry(samples: batch, width: width,
                     pressureEnabled: (config["pressure_enabled"] as? Bool) ?? !highlighter,
-                    minimumFactor: (config["pressure_min_factor"] as? NSNumber)?.doubleValue ?? (highlighter ? 1 : 0.35),
-                    directionStrength: (config["direction_strength"] as? NSNumber)?.doubleValue ?? 0,
+                    minimumFactor: (config["pressure_min_factor"] as? NSNumber)?.doubleValue ?? (highlighter ? 1 : tool == "calligraphy" ? 0.40 : 0.35),
+                    directionStrength: (config["direction_strength"] as? NSNumber)?.doubleValue ?? (tool == "calligraphy" ? 0.60 : 0),
                     straight: (object["straight"] as? Bool) ?? false,
-                    smoothScale: (object["smooth_scale"] as? NSNumber)?.doubleValue ?? 1)
+                    smoothScale: (object["smooth_scale"] as? NSNumber)?.doubleValue ?? 1,
+                    holdEnds: tool != "calligraphy", finished: true)
                 let ribbon = Self.floats(bytes)
                 var color = SIMD4<Float>(rgba[0].floatValue / 255, rgba[1].floatValue / 255, rgba[2].floatValue / 255, rgba[3].floatValue / 255)
                 if dark && color.x == 0 && color.y == 0 && color.z == 0 { color.x = 1; color.y = 1; color.z = 1 }

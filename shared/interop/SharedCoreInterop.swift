@@ -48,13 +48,32 @@ struct SharedCoreInterop {
         let empty = try bridge.samples(data: Data())
         let emptyGeometry = try bridge.finishedGeometry(samples: empty, width: 3, highlighter: false, smoothScale: 1)
         precondition(emptyGeometry.isEmpty)
-        let live = try AppleLiveInk(width: 3, highlighter: false, smoothScale: 1)
+        let live = try AppleLiveInk(width: 3, brush: InkBrush(kind: "pressure", opacity: 0.9), smoothScale: 1)
         try live.append(data: packedData)
         precondition(live.geometry() == geometry)
-        let straight = try bridge.configuredGeometry(samples: bridged, width: 3, pressureEnabled: false, minimumFactor: 1, directionStrength: 0, straight: true, smoothScale: 1)
+        let straight = try bridge.configuredGeometry(samples: bridged, width: 3, pressureEnabled: false, minimumFactor: 1, directionStrength: 0, straight: true, smoothScale: 1, holdEnds: true, finished: true)
         _ = coordinates.withUnsafeMutableBytes { straight.copyBytes(to: $0) }
         precondition(coordinates[3] == 55 && coordinates[2] == 1.5 && coordinates[5] == 1.5)
         print("PASS: copied Apple sample buffers, invalid batch errors and incremental pen geometry")
+        for kind in ["uniform", "calligraphy", "highlighter"] {
+            let brush = try InkBrush(kind: kind, opacity: 0.25)
+            let styled = try codec.styledStrokeJSONAtScale(samples: bridged, width: 6, brush: brush, layerId: "default", argb: -16777216, smoothScale: 1)
+            let item = try note.appendItem(pageIndex: 0, itemJSON: styled).page(index: 0).item(index: 0)
+            let restored = try bridge.documentSamples(item: item)
+            let dry = try bridge.configuredGeometry(samples: restored, width: 6, pressureEnabled: brush.pressureEnabled,
+                minimumFactor: brush.minimumFactor, directionStrength: brush.directionStrength, straight: false,
+                smoothScale: 1, holdEnds: brush.holdEnds, finished: true)
+            let wet = try AppleLiveInk(width: 6, brush: brush, smoothScale: 1)
+            try wet.append(data: bridge.packed(samples: restored))
+            precondition(!dry.isEmpty && wet.geometry().count == dry.count)
+            if kind != "calligraphy" { precondition(wet.geometry() == dry) }
+            let object = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as! [String: Any]
+            let config = object["config"] as! [String: Any]
+            precondition(object["tool"] as? String == brush.tool)
+            precondition(config["pressure_enabled"] as? Bool == brush.pressureEnabled)
+            if kind == "highlighter" { precondition(config["highlighter_alpha"] as? Double == 0.25) }
+        }
+        print("PASS: uniform/calligraphy/highlighter Swift bridge, live geometry and persisted settings")
         let ink = try codec.strokeJSON(samples: samples, width: 3, highlighter: false, layerId: "default", argb: -16718218)
         let scaled = try codec.strokeJSONAtScale(samples: samples, width: 3, highlighter: false, layerId: "default", argb: -16718218, smoothScale: 0.5)
         let scaledNote = try note.appendItem(pageIndex: 0, itemJSON: scaled)
