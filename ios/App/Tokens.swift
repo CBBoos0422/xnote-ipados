@@ -32,4 +32,10 @@ enum WorkspaceMetrics {
     static let libraryRow: CGFloat = 72
     static let emptyArea: CGFloat = 200
     static let brushPanel: CGFloat = 360
+    static let noteCardWidth: CGFloat = 220
+    static let noteCardHeight: CGFloat = 144
+    static let graphNodeWidth: CGFloat = 116
+    static let graphNodeHeight: CGFloat = 96
+    static let graphLabelOffset: CGFloat = 32
+    static let graphDot: CGFloat = 12
 }

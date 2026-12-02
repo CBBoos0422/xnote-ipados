@@ -154,3 +154,34 @@
 "brush.opacity" = "Highlighter intensity";
 "brush.thinner" = "Decrease width";
 "brush.thicker" = "Increase width";
+
+// Local note network and chooser
+"library.count" = "%d notes";
+"library.cards" = "Card view";
+"library.list" = "List view";
+"files.pinned" = "Pinned";
+"files.pin" = "Pin note";
+"files.unpin" = "Unpin note";
+"network.title" = "Note network";
+"network.links" = "Linked notes";
+"network.linkHint" = "Link related notes manually. Backlinks appear in the linked note automatically.";
+"network.outgoing" = "Links from this note";
+"network.incoming" = "Backlinks to this note";
+"network.add" = "Link another note";
+"network.search" = "Find a note by title";
+"network.noCandidates" = "No other matching notes. Create another note to connect it.";
+"network.noLinks" = "No links yet";
+"network.done" = "Done";
+"network.remove" = "Remove this link";
+"network.saveFailed" = "Changes could not be saved. Your previous links are preserved.";
+"network.close" = "Back to workspace";
+"network.summary" = "%d notes · %d links";
+"network.local" = "Current note and neighbors";
+"network.limit" = "Showing %d of %d matching notes. Search to narrow the graph.";
+"network.empty" = "Start with a note";
+"network.emptyHint" = "Use Linked notes in a note menu to build your network.";
+"network.zoomOut" = "Zoom out";
+"network.zoomIn" = "Zoom in";
+"network.fit" = "Fit graph";
+"network.gestureHint" = "Tap to open · Drag to arrange · Pinch to zoom · Hold for links";
+"network.resetNode" = "Reset node position";

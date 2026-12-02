@@ -394,6 +394,33 @@ final class DocumentLibraryModel: ObservableObject {
         try await catalog.rename(id, title: title); try await refresh()
         if let name = catalogState.entries[id]?.title { editors[id]?.setDisplayTitle(name) }
     }
+    var activeDocuments: [DocumentRecord] { documents.filter { catalogState.entries[$0.id]?.trashedAt == nil } }
+    var connectionCounts: [String: Int] {
+        let ids = Set(activeDocuments.map(\.id))
+        var adjacent: [String: Set<String>] = [:]
+        for link in catalogState.links where ids.contains(link.source) && ids.contains(link.target) {
+            adjacent[link.source, default: []].insert(link.target)
+            adjacent[link.target, default: []].insert(link.source)
+        }
+        return adjacent.mapValues { $0.count }
+    }
+    func pin(_ id: String, pinned: Bool) async throws {
+        guard let catalog, documents.contains(where: { $0.id == id }) else { throw CatalogError.invalidIdentity }
+        try await catalog.pin(id, pinned: pinned); catalogState = await catalog.snapshot()
+    }
+    func connect(source: String, target: String) async throws {
+        let ids = Set(activeDocuments.map(\.id))
+        guard let catalog, ids.contains(source), ids.contains(target), !trashing.contains(source), !trashing.contains(target) else { throw CatalogError.invalidLink }
+        try await catalog.connect(source: source, target: target); catalogState = await catalog.snapshot()
+    }
+    func disconnect(source: String, target: String) async throws {
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        try await catalog.disconnect(source: source, target: target); catalogState = await catalog.snapshot()
+    }
+    func graphPosition(_ id: String, point: NetworkPoint?) async throws {
+        guard let catalog, documents.contains(where: { $0.id == id }) else { throw CatalogError.invalidIdentity }
+        try await catalog.position(id, at: point); catalogState = await catalog.snapshot()
+    }
     func addFolder(name: String, parent: String?) async throws {
         guard let catalog else { throw CatalogError.corruptCatalog }
         try await catalog.addFolder(name: name, parent: parent); try await refresh()

@@ -108,17 +108,26 @@ final class WorkspaceTests: XCTestCase {
         XCUIDevice.shared.orientation = landscape ? .portrait : .landscapeLeft
         expectation(for: NSPredicate { _, _ in (app.frame.width > app.frame.height) == !landscape }, evaluatedWith: app)
         waitForExpectations(timeout: 10)
-        // 直接等待可触达控件，旋转后的几何由系统重新布局。
-        XCTAssertTrue(app.buttons["tool.pen"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["tool.pen"].isHittable)
-        XCTAssertTrue(app.buttons["document.addPage"].isHittable)
-        // 先取得旋转后的屏幕快照，使后续 AX 查询使用当前方向；保留整个工具栏的边界断言。
-        capture("10-workspace-rotated")
+        // 先刷新旋转后的屏幕/AX 快照，再等待两块工具栏完成布局。
+        // 仅等待笔按钮“存在”不能证明底部翻页栏已迁移到新的窗口坐标。
+        capture("rotation-layout-refresh")
+        let pen = app.buttons["tool.pen"], addPage = app.buttons["document.addPage"]
+        let pageHandle = app.descendants(matching: .any).matching(identifier: "workspace.drag.pages").firstMatch
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.frame.contains(handle.frame.union(app.buttons["document.redo"].frame))
+            pen.exists && addPage.exists && pageHandle.exists && pen.isHittable && addPage.isHittable &&
+            app.frame.contains(handle.frame.union(app.buttons["document.redo"].frame)) &&
+            app.frame.contains(pageHandle.frame.union(addPage.frame))
         }, object: app)
         let rotationResult = XCTWaiter.wait(for: [settled], timeout: 10)
-        XCTAssertEqual(rotationResult, .completed, "Window: \(app.frame), tool grip: \(handle.frame), redo: \(app.buttons["document.redo"].frame)")
+        XCTAssertEqual(rotationResult, .completed, "Window: \(app.frame), tool grip: \(handle.frame), redo: \(app.buttons["document.redo"].frame), page grip: \(pageHandle.frame), add page: \(addPage.frame), hittable: \(addPage.isHittable)")
+        capture("10-workspace-rotated")
+        // 可触达性之外，实际点击并撤销，验证旋转后仍能编辑且原笔迹没有丢失。
+        addPage.tap()
+        expectation(for: NSPredicate(format: "label == %@", "2/2"), evaluatedWith: app.staticTexts["document.pageNumber"])
+        waitForExpectations(timeout: 10); count("0")
+        app.buttons["document.undo"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "1/1"), evaluatedWith: app.staticTexts["document.pageNumber"])
+        waitForExpectations(timeout: 10); count("1")
         handle.doubleTap()
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
     }

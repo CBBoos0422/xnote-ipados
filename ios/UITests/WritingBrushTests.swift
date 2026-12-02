@@ -31,6 +31,8 @@ final class WritingBrushTests: XCTestCase {
         let uniform = "pen:0:0:100:7"
         evidence(uniform)
         app.buttons["brush.settings"].tap(); app.buttons["brush.nib.calligraphy"].tap()
+        expectation(for: NSPredicate(format: "selected == true AND enabled == true"), evaluatedWith: app.buttons["brush.nib.calligraphy"])
+        waitForExpectations(timeout: 5)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "19-writing-brushes"; screenshot.lifetime = .keepAlways; add(screenshot)
         dismiss()

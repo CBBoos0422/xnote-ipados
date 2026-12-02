@@ -154,3 +154,34 @@
 "brush.opacity" = "荧光笔浓度";
 "brush.thinner" = "减小粗细";
 "brush.thicker" = "增大粗细";
+
+// Local note network and chooser
+"library.count" = "%d 篇笔记";
+"library.cards" = "卡片视图";
+"library.list" = "列表视图";
+"files.pinned" = "收藏";
+"files.pin" = "收藏笔记";
+"files.unpin" = "取消收藏";
+"network.title" = "笔记网络";
+"network.links" = "关联笔记";
+"network.linkHint" = "手动关联相关笔记，对方会自动显示反向链接。";
+"network.outgoing" = "此笔记链接到";
+"network.incoming" = "链接到此笔记";
+"network.add" = "关联其他笔记";
+"network.search" = "按标题查找笔记";
+"network.noCandidates" = "没有其他匹配笔记，可以先创建另一篇笔记再关联。";
+"network.noLinks" = "暂无关联";
+"network.done" = "完成";
+"network.remove" = "移除此关联";
+"network.saveFailed" = "修改未能保存，已有笔记关联仍然保留。";
+"network.close" = "返回工作区";
+"network.summary" = "%d 篇笔记 · %d 条关联";
+"network.local" = "当前笔记及相邻笔记";
+"network.limit" = "显示 %d / %d 篇匹配笔记，搜索可缩小范围。";
+"network.empty" = "从一篇笔记开始";
+"network.emptyHint" = "从笔记菜单中的“关联笔记”开始构建网络。";
+"network.zoomOut" = "缩小";
+"network.zoomIn" = "放大";
+"network.fit" = "适合窗口";
+"network.gestureHint" = "点按打开 · 拖动整理 · 双指缩放 · 长按关联";
+"network.resetNode" = "重置节点位置";

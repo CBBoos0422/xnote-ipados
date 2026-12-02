@@ -22,7 +22,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: source-checks-${{ github.head_ref || github.ref_name }}
+  # 长时间阶段验收固定在所选 SHA；迟到的 push/PR 事件不能取消它。
+  group: source-checks-${{ github.head_ref || github.ref_name }}-${{ github.event_name == 'workflow_dispatch' && 'acceptance' || 'development' }}
   cancel-in-progress: true
 
 defaults:
@@ -131,7 +132,7 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
-    timeout-minutes: 50
+    timeout-minutes: 68
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
       SIMULATOR_RUNTIME_VERSION: ${{ matrix.runtime }}
@@ -223,10 +224,18 @@ jobs:
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 8
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
+      - name: Note network UI navigation and recording
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 12
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' network 2>&1 | tee tmp/ci/ui-network.log
       - name: Core UI navigation and recording
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' core 2>&1 | tee tmp/ci/ui-core.log
+      - name: Writing UI navigation and recording
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 6
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' writing 2>&1 | tee tmp/ci/ui-writing.log
       - name: Content UI navigation and recording
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 12
