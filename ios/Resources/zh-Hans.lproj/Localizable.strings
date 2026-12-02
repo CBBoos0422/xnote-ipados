@@ -138,3 +138,9 @@
 "document.export" = "分享可编辑笔记";
 "document.duplicate" = "这份笔记已经存在，请打开已有笔记以保留修改。";
 "document.missingPDF" = "缺少 PDF 原件，请导入包含原件的便携笔记。";
+"workspace.emptyTrash" = "回收站为空";
+"workspace.focus" = "专注书写";
+"workspace.exitFocus" = "退出专注书写";
+"workspace.collapseTools" = "折叠绘图工具";
+"workspace.expandTools" = "展开绘图工具";
+"workspace.more" = "更多文档操作";

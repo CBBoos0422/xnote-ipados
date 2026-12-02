@@ -162,11 +162,18 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         super.layoutSubviews(); metal.frame = bounds; capture.frame = bounds
         if lastViewSize != bounds.size || viewport == nil {
             deactivate()
+            // 专注模式、键盘和旋转只改变显示区域，保留用户正在看的纸面位置与相对缩放。
+            let previous = viewport.flatMap { view -> (CGPoint, Double)? in
+                guard lastViewSize.width > 0, lastViewSize.height > 0 else { return nil }
+                return (view.pagePoint(CGPoint(x: lastViewSize.width / 2, y: lastViewSize.height / 2)), view.scale / view.fitScale)
+            }
             if let viewport, lastViewSize.width > 0 { remember(viewport, size: lastViewSize) }
             lastViewSize = bounds.size
             if bounds.width > 0, bounds.height > 0 {
                 viewport = try? CanvasViewport(page: pageSize, view: bounds.size, infinite: infinite)
-                if infinite, let saved = input.editor?.readingPosition {
+                if let previous {
+                    try? viewport?.restore(center: previous.0, zoom: previous.1, view: bounds.size)
+                } else if infinite, let saved = input.editor?.readingPosition {
                     try? viewport?.restore(center: CGPoint(x: saved.x, y: saved.y), zoom: saved.zoom, view: bounds.size)
                 }
             }

@@ -35,7 +35,7 @@ struct DocumentLibraryScreen: View {
                             }
                         }
                 } else {
-                    home
+                    home(wide: area.size.width >= WorkspaceMetrics.librarySplitWidth)
                 }
             }
             .disabled(busy)
@@ -69,39 +69,64 @@ struct DocumentLibraryScreen: View {
         } message: { Text(LocalizedStringKey(errorKey)) }
     }
 
-    private var home: some View {
-        VStack(alignment: .leading, spacing: Space.s24) {
-            HStack {
-                Image(systemName: "book.closed").font(.system(size: TextSize.heading))
-                Text("XNotes").font(.system(size: TextSize.heading, weight: .semibold))
-                Spacer()
-                Text("workspace.local").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+    private func home(wide: Bool) -> some View {
+        HStack(spacing: Space.none) {
+            if wide {
+                VStack(alignment: .leading, spacing: Space.s24) {
+                    brand
+                    navigationScopes
+                    Spacer()
+                    Label("workspace.local", systemImage: "internaldrive")
+                        .font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+                }
+                .padding(Space.s16).frame(width: WorkspaceMetrics.sidebar)
+                .background(palette.surface)
             }
-            HStack {
-                VStack(alignment: .leading, spacing: Space.s8) {
+            VStack(alignment: .leading, spacing: Space.s16) {
+                if !wide { brand }
+                VStack(alignment: .leading, spacing: Space.s4) {
                     Text("library.title").font(.system(size: TextSize.title, weight: .semibold))
                         .accessibilityIdentifier("library.title")
                     Text("workspace.resume").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
                 }
-                Spacer()
-                importButton
-                createButton
-            }
-            search
-            browserControls
-            if library.documents.isEmpty {
-                VStack(spacing: Space.s16) {
-                    Image(systemName: "doc.text").font(.system(size: TextSize.title))
-                    Text("library.empty").font(.system(size: TextSize.heading))
-                    Text("workspace.emptyHint").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
+                HStack(spacing: Space.s8) { createButton; Spacer(minLength: Space.none); importButton }
+                if !wide {
+                    ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.s4) { scopeButtons } }
+                }
+                search
+                browserControls
                 documentRows
             }
+            .padding(Space.s24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(palette.paper)
         }
-        .padding(Space.s24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(palette.paper)
+    }
+    private var brand: some View {
+        HStack(spacing: Space.s8) {
+            Image(systemName: "book.closed").font(.system(size: TextSize.heading))
+            Text("XNotes").font(.system(size: TextSize.heading, weight: .semibold))
+        }.foregroundColor(palette.ink)
+    }
+    private var navigationScopes: some View {
+        VStack(alignment: .leading, spacing: Space.s4) { scopeButtons }
+    }
+    @ViewBuilder private var scopeButtons: some View {
+        scopeButton("folder", key: "files.root", symbol: "books.vertical")
+        scopeButton("recent", key: "files.recent", symbol: "clock")
+        scopeButton("trash", key: "files.trash", symbol: "trash")
+    }
+    private func scopeButton(_ mode: String, key: String, symbol: String) -> some View {
+        Button {
+            browseMode = mode; folder = nil; query = ""
+        } label: {
+            Label(LocalizedStringKey(key), systemImage: symbol)
+                .padding(.horizontal, Space.s8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(WorkspaceButtonStyle(selected: browseMode == mode))
+        .accessibilityIdentifier("library.scope.\(mode)")
+        .accessibilityAddTraits(browseMode == mode ? .isSelected : [])
     }
     private var noteSidebar: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
@@ -112,9 +137,9 @@ struct DocumentLibraryScreen: View {
                     .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("workspace.hideSidebar")
             }
             search
+            navigationScopes
+            HStack(spacing: Space.s4) { createButton; importButton }
             browserControls
-            createButton
-            importButton
             documentRows
         }
         .padding(Space.s8).background(palette.paper)
@@ -130,7 +155,7 @@ struct DocumentLibraryScreen: View {
                 .accessibilityIdentifier("library.search")
             if !query.isEmpty {
                 Button { query = "" } label: { WorkspaceIcon(key: "workspace.clearSearch", symbol: "xmark") }
-                    .buttonStyle(WorkspaceButtonStyle())
+                    .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.clearSearch")
             }
         }
         .padding(.horizontal, Space.s8).frame(minHeight: minTouchTarget)
@@ -206,7 +231,17 @@ struct DocumentLibraryScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.s4) {
                 if filtered.isEmpty {
-                    Text("workspace.noResults").font(.system(size: TextSize.body)).foregroundColor(palette.secondary).padding(Space.s16)
+                    VStack(spacing: Space.s8) {
+                        Image(systemName: query.isEmpty ? (browseMode == "trash" ? "trash" : "doc.text") : "magnifyingglass")
+                            .font(.system(size: TextSize.title))
+                        Text(LocalizedStringKey(!query.isEmpty ? "workspace.noResults" : browseMode == "trash" ? "workspace.emptyTrash" : "library.empty"))
+                            .font(.system(size: TextSize.heading, weight: .medium))
+                        if query.isEmpty && browseMode != "trash" {
+                            Text("workspace.emptyHint").font(.system(size: TextSize.body))
+                        }
+                    }.foregroundColor(palette.secondary).multilineTextAlignment(.center)
+                        .padding(Space.s16).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.emptyArea)
+                        .accessibilityElement(children: .combine).accessibilityIdentifier("library.emptyState")
                 }
                 ForEach(filtered, id: \.id) { record in
                     Button {
@@ -214,16 +249,22 @@ struct DocumentLibraryScreen: View {
                         else { replace(with: record.id) }
                     } label: {
                         HStack(spacing: Space.s8) {
-                            Image(systemName: "doc.text")
+                            Image(systemName: "doc.text").font(.system(size: TextSize.icon))
+                                .frame(width: minTouchTarget)
                             VStack(alignment: .leading, spacing: Space.s4) {
-                                Text(record.title).lineLimit(1)
-                                Text(record.modified, style: .date).font(.system(size: TextSize.body))
-                                    .opacity(0.65)
+                                Text(record.title).font(.system(size: TextSize.noteTitle, weight: .medium)).lineLimit(1)
+                                HStack(spacing: Space.s8) {
+                                    Text(record.modified, style: .date)
+                                    if !query.isEmpty || browseMode == "recent" {
+                                        Text(library.catalogState.entries[record.id]?.folder.map { library.catalogState.path($0) } ?? NSLocalizedString("files.root", comment: ""))
+                                            .lineLimit(1)
+                                    }
+                                }.font(.system(size: TextSize.body)).opacity(0.65)
                             }
                             Spacer(minLength: Space.s8)
                             if editor?.id == record.id { Image(systemName: "checkmark") }
                             if browseMode == "trash" { Text("files.restore") }
-                        }.padding(.horizontal, Space.s8).frame(maxWidth: .infinity, minHeight: minTouchTarget)
+                        }.padding(.horizontal, Space.s8).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.libraryRow)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(WorkspaceButtonStyle(selected: editor?.id == record.id))
@@ -332,6 +373,8 @@ private struct DocumentSessionScreen: View {
     @State private var brushSettings = false
     @State private var pencilPaletteSerial = 0
     @State private var colorsOnly = false
+    @State private var focusedWriting = false
+    @State private var toolsCollapsed = false
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
     #endif
@@ -339,20 +382,45 @@ private struct DocumentSessionScreen: View {
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
 
     var body: some View {
+        GeometryReader { window in
         VStack(spacing: Space.none) {
-            header
+            if !focusedWriting { header(compact: window.size.width < WorkspaceMetrics.compactWidth) }
             GeometryReader { area in
-                let vertical = area.size.width < WorkspaceMetrics.compactWidth && area.size.height > minTouchTarget * 8 + Space.s16
+                let reserved = focusedWriting ? minTouchTarget + Space.s8 : Space.none
+                let available = max(minTouchTarget, area.size.width - reserved - Space.s16)
+                let toolCount: CGFloat = toolsCollapsed ? 3 : editor.tool == .lasso ? 9 : 8
+                let panelLength = (toolCount + 1) * minTouchTarget + Space.s8
+                let vertical = available < panelLength && area.size.height >= panelLength + Space.s16
                 PagedCanvas(editor: editor)
                     .id(editor.id)
                     .overlay {
                         FloatingWorkspacePanel(name: "tools", vertical: vertical, x: 0.5, y: 0) {
                             if vertical { VStack(spacing: Space.none) { tools } }
+                            else if available < panelLength {
+                                ScrollView(.horizontal, showsIndicators: true) { HStack(spacing: Space.none) { tools } }
+                                    .frame(width: max(minTouchTarget, available - minTouchTarget - Space.s8), height: minTouchTarget)
+                            }
                             else { HStack(spacing: Space.none) { tools } }
                         }
+                        .padding(.leading, reserved)
+                        .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
                     }
                     .overlay {
-                        if !editor.isCanvas { FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages } }
+                        if !editor.isCanvas && !focusedWriting { FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages } }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if focusedWriting {
+                            Button { focusedWriting = false } label: {
+                                WorkspaceIcon(key: "workspace.exitFocus", symbol: "arrow.down.right.and.arrow.up.left")
+                            }
+                            .buttonStyle(WorkspaceButtonStyle())
+                            .background(palette.paper)
+                            .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
+                            .overlay(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius).stroke(palette.line))
+                            .padding(Space.s8)
+                            .accessibilityIdentifier("workspace.exitFocus")
+                            .keyboardShortcut("f", modifiers: [.command, .shift])
+                        }
                     }
                     .overlay(alignment: .topTrailing) {
                         if pagesVisible && !editor.isCanvas {
@@ -369,6 +437,7 @@ private struct DocumentSessionScreen: View {
                     }
                     .overlay(alignment: .bottomTrailing) { testControls }
             }
+        }
         }
         .background(palette.surface)
         .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
@@ -387,39 +456,64 @@ private struct DocumentSessionScreen: View {
             Button("common.ok", role: .cancel) { }
         } message: { Text("document.preserved") }
     }
-    private var header: some View {
-        HStack(spacing: Space.s8) {
-            Button { sidebar.toggle() } label: { WorkspaceIcon(key: "workspace.toggleSidebar", symbol: "sidebar.left") }
+    private func header(compact: Bool) -> some View {
+        HStack(spacing: Space.s4) {
+            Button { sidebar.toggle(); layersVisible = false; pagesVisible = false } label: { WorkspaceIcon(key: "workspace.toggleSidebar", symbol: "sidebar.left") }
                 .buttonStyle(WorkspaceButtonStyle(selected: sidebar)).accessibilityIdentifier("workspace.sidebarToggle")
+            if !compact {
             Button(action: close) { WorkspaceIcon(key: "workspace.home", symbol: "house") }
                 .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.close")
-            Text(editor.title).font(.system(size: TextSize.body, weight: .semibold)).lineLimit(1)
-                .accessibilityIdentifier("document.title")
+            }
+            VStack(alignment: .leading, spacing: Space.s4) {
+                Text(editor.title).font(.system(size: TextSize.body, weight: .semibold)).lineLimit(1)
+                    .accessibilityIdentifier("document.title")
+                Text(LocalizedStringKey(editor.saveKey)).font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+                    .lineLimit(1).accessibilityIdentifier("document.saveStatus")
+            }.frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: Space.none)
-            Button { layersVisible.toggle(); pagesVisible = false } label: { WorkspaceIcon(key: "layers.title", symbol: "square.3.layers.3d") }
+            if compact {
+                Menu {
+                    Button("workspace.home", action: close).accessibilityIdentifier("document.close")
+                    Button("layers.title") { toggleLayers() }.accessibilityIdentifier("document.layers")
+                    Button("document.export", action: exportDocument).disabled(exporting).accessibilityIdentifier("document.export")
+                } label: { WorkspaceIcon(key: "workspace.more", symbol: "ellipsis") }
+                    .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("workspace.more")
+            } else {
+            Button { toggleLayers() } label: { WorkspaceIcon(key: "layers.title", symbol: "square.3.layers.3d") }
                 .accessibilityIdentifier("document.layers")
                 .buttonStyle(WorkspaceButtonStyle(selected: layersVisible))
-            Button {
-                guard !exporting else { return }
-                exporting = true
-                Task {
-                    defer { exporting = false }
-                    do {
-                        let url = try await DocumentLibraryModel.shared.exportDocument(editor)
-                        exported = url; sharing = SharedArchive(url: url)
-                    } catch { failure = true }
-                }
-            } label: { WorkspaceIcon(key: "document.export", symbol: "square.and.arrow.up") }
+            Button(action: exportDocument) { WorkspaceIcon(key: "document.export", symbol: "square.and.arrow.up") }
                 .disabled(exporting).buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.export")
-            Text(LocalizedStringKey(editor.saveKey)).font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
-                .lineLimit(1).accessibilityIdentifier("document.saveStatus")
+            }
+            Button {
+                sidebar = false; layersVisible = false; pagesVisible = false; brushSettings = false
+                editor.suspendInput(); focusedWriting = true
+            } label: { WorkspaceIcon(key: "workspace.focus", symbol: "arrow.up.left.and.arrow.down.right") }
+                .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("workspace.focus")
+                .keyboardShortcut("f", modifiers: [.command, .shift])
             Button { Task { do { try await editor.save() } catch { failure = true } } } label: {
                 WorkspaceIcon(key: "document.save", symbol: "checkmark.circle")
             }.buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.save")
         }
         .padding(.horizontal, Space.s8).frame(height: WorkspaceMetrics.header).background(palette.paper)
     }
+    private func toggleLayers() { layersVisible.toggle(); pagesVisible = false; sidebar = false }
+    private func exportDocument() {
+        guard !exporting else { return }
+        exporting = true
+        Task {
+            defer { exporting = false }
+            do {
+                let url = try await DocumentLibraryModel.shared.exportDocument(editor)
+                exported = url; sharing = SharedArchive(url: url)
+            } catch { failure = true }
+        }
+    }
     @ViewBuilder private var tools: some View {
+        if toolsCollapsed {
+            Button { toolsCollapsed = false } label: { WorkspaceIcon(key: "workspace.expandTools", symbol: symbol(editor.tool)) }
+                .buttonStyle(WorkspaceButtonStyle(selected: true)).accessibilityIdentifier("workspace.expandTools")
+        } else {
         ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
             Button { editor.tool = tool } label: { WorkspaceIcon(key: "tool." + tool.rawValue, symbol: symbol(tool)) }
                 .buttonStyle(WorkspaceButtonStyle(selected: editor.tool == tool))
@@ -428,7 +522,6 @@ private struct DocumentSessionScreen: View {
         }
         Button { colorsOnly = false; brushSettings.toggle() } label: { WorkspaceIcon(key: "brush.settings", symbol: "slider.horizontal.3") }
             .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("brush.settings")
-            .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         if editor.tool == .lasso {
             Menu {
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
@@ -446,6 +539,9 @@ private struct DocumentSessionScreen: View {
             } label: { WorkspaceIcon(key: "selection.actions", symbol: "ellipsis") }
                 .disabled(editor.selectedTokens.isEmpty).accessibilityIdentifier("selection.actions")
         }
+        Button { brushSettings = false; toolsCollapsed = true } label: { WorkspaceIcon(key: "workspace.collapseTools", symbol: "chevron.compact.left") }
+            .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("workspace.collapseTools")
+        }
         Button { perform { try editor.undo() } } label: { WorkspaceIcon(key: "document.undo", symbol: "arrow.uturn.backward") }
             .disabled(!editor.canUndo).buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.undo")
         Button { perform { try editor.redo() } } label: { WorkspaceIcon(key: "document.redo", symbol: "arrow.uturn.forward") }
@@ -453,7 +549,7 @@ private struct DocumentSessionScreen: View {
     }
     private var pages: some View {
         HStack(spacing: Space.none) {
-            Button { pagesVisible.toggle(); layersVisible = false } label: { WorkspaceIcon(key: "pages.title", symbol: "rectangle.grid.1x2") }
+            Button { pagesVisible.toggle(); layersVisible = false; sidebar = false } label: { WorkspaceIcon(key: "pages.title", symbol: "rectangle.grid.1x2") }
                 .accessibilityIdentifier("document.pages")
             Button { perform { try editor.navigate(by: -1) } } label: { WorkspaceIcon(key: "document.previousPage", symbol: "chevron.left") }
                 .disabled(editor.pageIndex == 0).accessibilityIdentifier("document.previousPage")
