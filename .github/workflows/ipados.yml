@@ -22,7 +22,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: source-checks-${{ github.head_ref || github.ref_name }}
+  # 长时间阶段验收固定在所选 SHA；迟到的 push/PR 事件不能取消它。
+  group: source-checks-${{ github.head_ref || github.ref_name }}-${{ github.event_name == 'workflow_dispatch' && 'acceptance' || 'development' }}
   cancel-in-progress: true
 
 defaults:
