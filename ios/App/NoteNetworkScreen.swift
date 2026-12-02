@@ -206,12 +206,15 @@ struct NoteNetworkScreen: View {
                 .gesture(DragGesture().updating($panGesture) { value, state, _ in state = value.translation }.onEnded { pan.width += $0.translation.width; pan.height += $0.translation.height })
             ForEach(visible, id: \.id) { note in
                 Button { opened(note.id) } label: {
-                    VStack(spacing: Space.s4) {
+                    // 圆点固定在节点坐标上；标题单独下移，连线不会终止在文字中。
+                    ZStack {
                         Circle().fill(palette.ink).frame(width: WorkspaceMetrics.graphDot, height: WorkspaceMetrics.graphDot)
                             .padding(Space.s4)
                             .overlay(Circle().stroke(note.id == currentID ? palette.ink : .clear, lineWidth: 1))
                         Text(note.title).font(.system(size: TextSize.body)).lineLimit(2).multilineTextAlignment(.center)
+                            .frame(width: WorkspaceMetrics.graphNodeWidth - Space.s8)
                             .padding(.horizontal, Space.s4).background(palette.paper)
+                            .offset(y: WorkspaceMetrics.graphLabelOffset)
                     }.frame(width: WorkspaceMetrics.graphNodeWidth, height: WorkspaceMetrics.graphNodeHeight)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(Text(note.title)).accessibilityIdentifier("network.node.\(note.id)")
