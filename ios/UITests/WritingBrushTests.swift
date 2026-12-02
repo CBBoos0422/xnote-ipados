@@ -38,6 +38,12 @@ final class WritingBrushTests: XCTestCase {
         app.buttons["test.inkReplay"].tap(); count("2")
         let penPair = uniform + "|calligraphy:1:60:100:7"
         evidence(penPair)
+        app.buttons["tool.lasso"].tap(); app.buttons["test.inkReplay"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "2"), evaluatedWith: app.staticTexts["test.selectionEvidence"])
+        waitForExpectations(timeout: 15)
+        app.buttons["selection.actions"].tap(); app.buttons["selection.enlarge"].tap(); count("2")
+        evidence("pen:0:0:100:8|calligraphy:1:60:100:8")
+        app.buttons["document.undo"].tap(); count("2"); evidence(penPair)
         app.buttons["tool.highlighter"].tap(); app.buttons["brush.settings"].tap()
         app.buttons["brush.width.24"].tap(); app.buttons["brush.opacity.25"].tap()
         dismiss(); app.buttons["test.inkReplay"].tap(); count("3")
