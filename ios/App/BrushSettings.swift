@@ -35,10 +35,15 @@ struct BrushSettings: View {
             if !colorsOnly && editor.tool == .lasso { Text("selection.hint") }
             if !colorsOnly && editor.tool == .pen {
                 Text("brush.nib")
-                HStack(spacing: Space.none) {
+                HStack(spacing: Space.s8) {
                     ForEach(PenNib.allCases, id: \.rawValue) { nib in
-                        Button(LocalizedStringKey("brush.nib." + nib.rawValue)) { editor.penNib = nib }
+                        Button { editor.penNib = nib } label: {
+                            Text(LocalizedStringKey("brush.nib." + nib.rawValue))
+                                .multilineTextAlignment(.center).padding(.horizontal, Space.s8)
+                                .frame(maxWidth: .infinity, minHeight: minTouchTarget)
+                        }
                             .buttonStyle(WorkspaceButtonStyle(selected: editor.penNib == nib))
+                            .accessibilityAddTraits(editor.penNib == nib ? .isSelected : [])
                             .accessibilityIdentifier("brush.nib." + nib.rawValue)
                     }
                 }
