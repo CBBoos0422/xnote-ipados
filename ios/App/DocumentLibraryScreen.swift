@@ -359,6 +359,10 @@ private struct DocumentSessionScreen: View {
             }
         }
         .background(palette.surface)
+        .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
+        .onChange(of: editor.id) { _ in
+            brushSettings = false; pencilPaletteSerial = editor.pencilPaletteRequest
+        }
         .onChange(of: editor.pencilPaletteRequest) { serial in
             colorsOnly = editor.pencilPalette == .colors
             if (serial - pencilPaletteSerial) % 2 != 0 { brushSettings.toggle() }

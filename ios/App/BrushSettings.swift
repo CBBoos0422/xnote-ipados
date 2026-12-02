@@ -28,7 +28,7 @@ struct BrushSettings: View {
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
-            Text(LocalizedStringKey("tool." + editor.tool.rawValue)).font(.system(size: TextSize.heading, weight: .semibold))
+            Text(LocalizedStringKey(colorsOnly ? "brush.color" : "tool." + editor.tool.rawValue)).font(.system(size: TextSize.heading, weight: .semibold))
             if !colorsOnly && editor.tool == .lasso { Text("selection.hint") }
             if !colorsOnly && editor.tool != .lasso {
                 Text(LocalizedStringKey(editor.tool == .eraser ? "brush.eraserSize" : "brush.width"))

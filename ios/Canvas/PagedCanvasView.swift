@@ -106,7 +106,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         input.display = { [weak self] mesh, erased in
             self?.wet = mesh; self?.erased = erased; self?.metal.setNeedsDisplay()
         }
-        input.failed = { [weak self] in self?.showFailure() }
+        input.failed = { [weak self] in self?.deactivate(); self?.showFailure() }
         input.retire = { [weak self] id in self?.capture.forgetEstimates(for: id) }
         for outline in [selectionUnderlay, selectionOutline] {
             outline.fillColor = UIColor.clear.cgColor; outline.lineDashPattern = [6, 4]
