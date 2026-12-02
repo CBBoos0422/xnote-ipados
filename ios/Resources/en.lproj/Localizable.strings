@@ -183,5 +183,5 @@
 "network.zoomOut" = "Zoom out";
 "network.zoomIn" = "Zoom in";
 "network.fit" = "Fit graph";
-"network.gestureHint" = "Tap to open · Drag a note to arrange · Pinch to zoom";
+"network.gestureHint" = "Tap to open · Drag to arrange · Pinch to zoom · Hold for links";
 "network.resetNode" = "Reset node position";

@@ -183,5 +183,5 @@
 "network.zoomOut" = "缩小";
 "network.zoomIn" = "放大";
 "network.fit" = "适合窗口";
-"network.gestureHint" = "点按打开 · 拖动节点整理 · 双指缩放";
+"network.gestureHint" = "点按打开 · 拖动整理 · 双指缩放 · 长按关联";
 "network.resetNode" = "重置节点位置";

@@ -1,7 +1,7 @@
 # 笔记选择页与本地笔记网络（2026-12-03）
 
 用户要求：继续深化功能，加入笔记选择页与类似 Obsidian 的笔记网络，次日验收。
-状态：已实现；Windows 本地脚本检查通过，Swift/Xcode/模拟器测试待 runner 验证，真机未验收。
+状态：已实现；Windows 本地脚本检查及首轮 70 项 Swift/Metal 测试通过，应用编译与 UI 待 runner 验证，真机未验收。
 本轮边界：只开发 iPadOS，功能分支提交、推送、PR 与 Intel runner 验证；不签名、安装或发布。保留中文/夜间/iOS 18.5 通过后合并的条件。
 
 ## 使用流程
@@ -31,3 +31,9 @@ UI 沿用黑白灰、圆角、48 pt 触控区与既有浮动书写工具。节�
 UI 流程独立为 `network` 组，仍在同一个模拟器顺序执行。新增组预算 8 分钟，总 job 预算由 50 增至 58 分钟；既有断言等待时间不变。成功产物应包含 `.xcresult`、录像和截图 `20-note-chooser`、`21-note-backlinks`、`22-note-network`。在实际产物和断言通过前，不将其记为已验收。
 
 次日重点验收：选择页可读性 → 收藏定位 → A 关联 B → B 的反向链接 → 图中打开 A → 原笔迹仍在 → 重启关系仍在 → 回收站恢复。中文、夜间、iOS 18.5、真实 Pencil 与目标设备性能分别记录，不能用该新增流程代替。
+
+## Runner 证据
+
+- PR：[笔记网络 #22](https://github.com/CBBoos0422/xnote-ipados/pull/22)，基于书写功能 #21。
+- 首轮源码 `e6192424`：[运行 46931890415](https://github.com/CBBoos0422/xnote-ipados/actions/runs/46931890415)。Swift/Metal 70/70 成功，新增网络测试 4/4 成功（Intel macOS）。应用构建及 UI 尚未完成。
+- 2026-12-03 01:02（北京时间）GitHub 官方公告 Actions 服务故障，工作流可能延迟或无法启动；本次随后已分配机器。该公告不作为应用失败的原因结论，具体错误仍以各步骤日志为准：[事故记录](https://www.githubstatus.com/incidents/121bhnw0ptrb)。

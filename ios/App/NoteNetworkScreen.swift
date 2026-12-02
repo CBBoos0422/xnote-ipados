@@ -15,6 +15,7 @@ struct NoteLinkSheet: View {
     @State private var query = ""
     @State private var busy = false
     @State private var failed = false
+    @FocusState private var searchFocused: Bool
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
     private var notes: [DocumentRecord] { library.activeDocuments.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
     private var ids: Set<String> { Set(notes.map(\.id)) }
@@ -40,6 +41,7 @@ struct NoteLinkSheet: View {
                     VStack(alignment: .leading, spacing: Space.s8) {
                         Text("network.add").font(.system(size: TextSize.heading, weight: .semibold))
                         TextField("network.search", text: $query).textFieldStyle(.plain)
+                            .focused($searchFocused)
                             .padding(Space.s8).frame(minHeight: minTouchTarget).background(palette.surface)
                             .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
                             .accessibilityIdentifier("network.search")
@@ -59,7 +61,7 @@ struct NoteLinkSheet: View {
                 Button("network.done") { dismiss() }.frame(minHeight: minTouchTarget).accessibilityIdentifier("network.done")
             } }
             .alert("network.saveFailed", isPresented: $failed) { Button("common.ok", role: .cancel) {} }
-        }.navigationViewStyle(.stack)
+        }.navigationViewStyle(.stack).tint(palette.ink)
     }
     private func section(_ key: String, records: [DocumentRecord], removal: Bool) -> some View {
         VStack(alignment: .leading, spacing: Space.s8) {
@@ -82,7 +84,7 @@ struct NoteLinkSheet: View {
     }
     private func change(_ action: @escaping () async throws -> Void) {
         guard !busy else { return }; busy = true
-        Task { defer { busy = false }; do { try await action() } catch { failed = true } }
+        Task { defer { busy = false }; do { try await action(); searchFocused = false } catch { failed = true } }
     }
 }
 
@@ -114,7 +116,10 @@ struct NoteNetworkScreen: View {
     }
     private var visible: [DocumentRecord] { Array(filtered.prefix(NoteNetworkLayout.limit)) }
     private var visibleIDs: Set<String> { Set(visible.map(\.id)) }
-    private var edges: [NoteLink] { library.catalogState.links.filter { visibleIDs.contains($0.source) && visibleIDs.contains($0.target) } }
+    private var edges: [NoteLink] {
+        let ids = visibleIDs
+        return library.catalogState.links.filter { ids.contains($0.source) && ids.contains($0.target) }
+    }
     private var layoutKey: String {
         visible.map(\.id).joined(separator: ",") + "|" + edges.map { $0.source + ">" + $0.target }.sorted().joined(separator: ",")
     }
@@ -173,27 +178,28 @@ struct NoteNetworkScreen: View {
             .sheet(item: $linksFor) { source in NoteLinkSheet(library: library, sourceID: source.id, opened: opened) }
             .alert("network.saveFailed", isPresented: $failed) { Button("common.ok", role: .cancel) {} }
     }
-    private func scale(for size: CGSize) -> CGFloat {
+    // 视口边界每次绘制只求一次；拖动期间不因节点移动重新拟合，避免坐标跳动。
+    private func viewport(for size: CGSize) -> NetworkViewport {
         let values = Array(positions.values)
-        let spanX = max(300, (values.map(\.x).max() ?? 0) - (values.map(\.x).min() ?? 0))
-        let spanY = max(300, (values.map(\.y).max() ?? 0) - (values.map(\.y).min() ?? 0))
-        return min(max(1, size.width - WorkspaceMetrics.graphNodeWidth) / CGFloat(spanX),
-                   max(1, size.height - WorkspaceMetrics.graphNodeHeight * 2) / CGFloat(spanY)) * min(4, max(0.25, zoom * zoomGesture))
+        let minX = values.map(\.x).min() ?? 0, maxX = values.map(\.x).max() ?? 0
+        let minY = values.map(\.y).min() ?? 0, maxY = values.map(\.y).max() ?? 0
+        let fit = min(max(1, size.width - WorkspaceMetrics.graphNodeWidth) / CGFloat(max(300, maxX - minX)),
+                      max(1, size.height - WorkspaceMetrics.graphNodeHeight * 2) / CGFloat(max(300, maxY - minY)))
+        return NetworkViewport(center: NetworkPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2),
+                               origin: CGPoint(x: size.width / 2 + pan.width + panGesture.width, y: size.height / 2 + pan.height + panGesture.height),
+                               scale: fit * min(4, max(0.25, zoom * zoomGesture)))
     }
-    private func point(_ id: String, in size: CGSize) -> CGPoint {
+    private func point(_ id: String, using viewport: NetworkViewport) -> CGPoint {
         let value = dragged[id] ?? positions[id] ?? NetworkPoint(x: 0, y: 0)
-        let values = Array(positions.values)
-        let cx = ((values.map(\.x).max() ?? 0) + (values.map(\.x).min() ?? 0)) / 2
-        let cy = ((values.map(\.y).max() ?? 0) + (values.map(\.y).min() ?? 0)) / 2
-        let scale = scale(for: size)
-        return CGPoint(x: size.width / 2 + CGFloat(value.x - cx) * scale + pan.width + panGesture.width,
-                       y: size.height / 2 + CGFloat(value.y - cy) * scale + pan.height + panGesture.height)
+        return CGPoint(x: viewport.origin.x + CGFloat(value.x - viewport.center.x) * viewport.scale,
+                       y: viewport.origin.y + CGFloat(value.y - viewport.center.y) * viewport.scale)
     }
     private func graph(size: CGSize) -> some View {
-        ZStack {
+        let viewport = viewport(for: size)
+        return ZStack {
             Canvas { context, _ in
                 for edge in edges {
-                    var path = Path(); path.move(to: point(edge.source, in: size)); path.addLine(to: point(edge.target, in: size))
+                    var path = Path(); path.move(to: point(edge.source, using: viewport)); path.addLine(to: point(edge.target, using: viewport))
                     context.stroke(path, with: .color(palette.line), lineWidth: 1)
                 }
             }.contentShape(Rectangle())
@@ -202,15 +208,18 @@ struct NoteNetworkScreen: View {
                 Button { opened(note.id) } label: {
                     VStack(spacing: Space.s4) {
                         Circle().fill(palette.ink).frame(width: WorkspaceMetrics.graphDot, height: WorkspaceMetrics.graphDot)
+                            .padding(Space.s4)
+                            .overlay(Circle().stroke(note.id == currentID ? palette.ink : .clear, lineWidth: 1))
                         Text(note.title).font(.system(size: TextSize.body)).lineLimit(2).multilineTextAlignment(.center)
                             .padding(.horizontal, Space.s4).background(palette.paper)
                     }.frame(width: WorkspaceMetrics.graphNodeWidth, height: WorkspaceMetrics.graphNodeHeight)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(Text(note.title)).accessibilityIdentifier("network.node.\(note.id)")
+                    .accessibilityAddTraits(note.id == currentID ? .isSelected : [])
                     .highPriorityGesture(DragGesture(minimumDistance: Space.s8).onChanged { value in
                         let origin = dragOrigins[note.id] ?? dragged[note.id] ?? positions[note.id] ?? NetworkPoint(x: 0, y: 0)
                         if dragOrigins[note.id] == nil { dragOrigins[note.id] = origin }
-                        let scale = max(0.001, scale(for: size))
+                        let scale = max(0.001, viewport.scale)
                         dragged[note.id] = NetworkPoint(x: min(100_000, max(-100_000, origin.x + Double(value.translation.width / scale))), y: min(100_000, max(-100_000, origin.y + Double(value.translation.height / scale))))
                     }.onEnded { _ in
                         dragOrigins.removeValue(forKey: note.id)
@@ -223,7 +232,7 @@ struct NoteNetworkScreen: View {
                             Task { do { try await library.graphPosition(note.id, point: nil); dragged.removeValue(forKey: note.id); await arrange() } catch { failed = true } }
                         }
                     }
-                    .position(point(note.id, in: size))
+                    .position(point(note.id, using: viewport))
             }
         }.simultaneousGesture(MagnificationGesture().updating($zoomGesture) { value, state, _ in state = value }.onEnded { zoom = min(4, max(0.25, zoom * $0)) })
     }
@@ -242,4 +251,10 @@ struct NoteNetworkScreen: View {
             positions = next; dragged = [:]; dragOrigins = [:]; loading = false
         } catch { if !Task.isCancelled && layoutRequest == request { loading = false; failed = true } }
     }
+}
+
+private struct NetworkViewport {
+    let center: NetworkPoint
+    let origin: CGPoint
+    let scale: CGFloat
 }

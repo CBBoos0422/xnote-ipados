@@ -395,6 +395,15 @@ final class DocumentLibraryModel: ObservableObject {
         if let name = catalogState.entries[id]?.title { editors[id]?.setDisplayTitle(name) }
     }
     var activeDocuments: [DocumentRecord] { documents.filter { catalogState.entries[$0.id]?.trashedAt == nil } }
+    var connectionCounts: [String: Int] {
+        let ids = Set(activeDocuments.map(\.id))
+        var adjacent: [String: Set<String>] = [:]
+        for link in catalogState.links where ids.contains(link.source) && ids.contains(link.target) {
+            adjacent[link.source, default: []].insert(link.target)
+            adjacent[link.target, default: []].insert(link.source)
+        }
+        return adjacent.mapValues { $0.count }
+    }
     func pin(_ id: String, pinned: Bool) async throws {
         guard let catalog, documents.contains(where: { $0.id == id }) else { throw CatalogError.invalidIdentity }
         try await catalog.pin(id, pinned: pinned); catalogState = await catalog.snapshot()

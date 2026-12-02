@@ -83,7 +83,8 @@ struct DocumentLibraryScreen: View {
     }
 
     private func home(wide: Bool) -> some View {
-        HStack(spacing: Space.none) {
+        let counts = library.connectionCounts
+        return HStack(spacing: Space.none) {
             if wide {
                 VStack(alignment: .leading, spacing: Space.s24) {
                     brand
@@ -119,7 +120,7 @@ struct DocumentLibraryScreen: View {
                 }
                 if cards && !filtered.isEmpty {
                     ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: WorkspaceMetrics.noteCardWidth), spacing: Space.s16)], spacing: Space.s16) {
-                        ForEach(filtered, id: \.id) { record in documentButton(record, card: true) }
+                        ForEach(filtered, id: \.id) { record in documentButton(record, card: true, connections: counts[record.id, default: 0]) }
                     } }
                 } else { documentRows }
             }
@@ -280,7 +281,7 @@ struct DocumentLibraryScreen: View {
             }
         }
     }
-    private func documentButton(_ record: DocumentRecord, card: Bool) -> some View {
+    private func documentButton(_ record: DocumentRecord, card: Bool, connections: Int = 0) -> some View {
         Button {
             if browseMode == "trash" { fileAction { try await library.setTrashed(record.id, trashed: false) } }
             else { replace(with: record.id) }
@@ -297,8 +298,7 @@ struct DocumentLibraryScreen: View {
                 HStack {
                     Text(record.modified, style: .date)
                     Spacer()
-                    let count = library.catalogState.neighbors(record.id, among: Set(library.activeDocuments.map(\.id))).count
-                    if count > 0 && browseMode != "trash" { Label("\(count)", systemImage: "link") }
+                    if connections > 0 && browseMode != "trash" { Label("\(connections)", systemImage: "link") }
                     if browseMode == "trash" { Text("files.restore") }
                 }.font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
             }.padding(Space.s16).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.noteCardHeight, alignment: .leading)
