@@ -138,6 +138,9 @@ public actor LibraryBackup {
             try FileManager.default.removeItem(at: url)
         }
         guard usedResources == Set(value.resources) else { throw LibraryBackupError.invalidBackup }
+        // 普通导入允许延后清理已发布 PDF 的事务；整库切换前必须先完成这些恢复，
+        // 不能让新库首次打开时才发现未解决的对象引用或磁盘错误。
+        try await publisher.recover()
         let catalogFolder = candidate.appendingPathComponent("XNotesCatalog", isDirectory: true)
         try FileManager.default.createDirectory(at: catalogFolder, withIntermediateDirectories: false)
         try DocumentRepository.atomicWrite(catalogData, to: catalogFolder.appendingPathComponent("catalog.json"))
