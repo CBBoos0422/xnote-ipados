@@ -9,7 +9,17 @@ final class LibraryBackupTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["test.importPDF"].waitForExistence(timeout: 20)); app.buttons["test.importPDF"].tap()
         let title = app.staticTexts["document.title"]; XCTAssertTrue(title.waitForExistence(timeout: 30)); let original = title.label
-        app.buttons["test.storageReplay"].tap(); app.buttons["document.close"].tap()
+        let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
+        func ready(_ count: String) {
+            expectation(for: NSPredicate(format: "value == %@ AND label CONTAINS %@", count, "pdf:true"), evaluatedWith: page)
+            waitForExpectations(timeout: 20)
+        }
+        // 标题出现不代表 PDF 画布已就绪；先确认回放与保存，再检验备份是否保留内容。
+        ready("0"); app.buttons["test.storageReplay"].tap(); ready("1")
+        app.buttons["document.save"].tap()
+        expectation(for: NSPredicate(format: "label == %@", language == "zh-Hans" ? "已保存" : "Saved"), evaluatedWith: app.staticTexts["document.saveStatus"])
+        waitForExpectations(timeout: 15)
+        app.buttons["document.close"].tap()
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.document.", original)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15)); let rowID = row.identifier
         app.buttons["library.transfer"].tap()
@@ -22,9 +32,8 @@ final class LibraryBackupTests: XCTestCase {
         XCTAssertTrue(app.buttons["backup.confirm"].waitForExistence(timeout: 15)); app.buttons["backup.confirm"].tap()
         status(app, "backup.restored"); app.buttons["backup.done"].tap()
         let restored = app.buttons[rowID]; XCTAssertTrue(restored.waitForExistence(timeout: 15)); restored.tap()
-        let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 15))
-        expectation(for: NSPredicate(format: "value == %@ AND label CONTAINS %@", "1", "pdf:true"), evaluatedWith: page); waitForExpectations(timeout: 20)
+        ready("1")
         app.buttons["test.verifyPortable"].tap()
         expectation(for: NSPredicate(format: "label == %@", "valid"), evaluatedWith: app.staticTexts["test.portableEvidence"]); waitForExpectations(timeout: 20)
         app.buttons["document.close"].tap(); XCTAssertTrue(restored.waitForExistence(timeout: 15))
