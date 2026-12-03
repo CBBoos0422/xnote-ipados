@@ -34,7 +34,11 @@ final class LibraryBackupTests: XCTestCase {
         app.buttons["files.save"].tap()
         expectation(for: NSPredicate(format: "label == %@", "Restored copy"), evaluatedWith: app.buttons[rowID]); waitForExpectations(timeout: 10)
         app.buttons["library.transfer"].tap(); XCTAssertTrue(app.buttons["backup.previous"].waitForExistence(timeout: 10))
-        app.buttons["backup.previous"].tap(); app.buttons["backup.confirmPrevious"].tap(); status(app, "backup.restored")
+        app.buttons["backup.previous"].tap()
+        // iPad 的系统确认弹层会将 SwiftUI 按钮暴露为父子两个辅助功能节点。
+        let confirmPrevious = app.sheets.buttons.matching(identifier: "backup.confirmPrevious").firstMatch
+        XCTAssertTrue(confirmPrevious.waitForExistence(timeout: 10)); confirmPrevious.tap()
+        status(app, "backup.restored")
         app.buttons["backup.done"].tap(); XCTAssertTrue(app.buttons[rowID].waitForExistence(timeout: 15)); XCTAssertEqual(app.buttons[rowID].label, original)
         app.terminate(); app.launch()
         XCTAssertTrue(app.buttons[rowID].waitForExistence(timeout: 20)); XCTAssertEqual(app.buttons[rowID].label, original)
