@@ -400,7 +400,7 @@ final class DocumentLibraryModel: ObservableObject {
     func hasPreviousLibrary() -> Bool { (try? location().hasPrevious()) ?? false }
     func exportLibrary() async throws -> URL {
         try beginMaintenance(); defer { maintenance = false }
-        try await refresh()
+        try await refresh(duringMaintenance: true)
         guard let repository, let catalog else { throw DocumentStoreError.missingDocument }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Backup-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -426,7 +426,7 @@ final class DocumentLibraryModel: ObservableObject {
             _ = try DocumentCatalog(url: candidate.directory.appendingPathComponent("XNotesCatalog/catalog.json"))
             try Task.checkCancellation()
             try location.activate(candidate.id, expectedDirectory: activeDirectory); published = true
-            try loadLocation(); try await refresh()
+            try loadLocation(); try await refresh(duringMaintenance: true)
         } catch {
             if !published { try? FileManager.default.removeItem(at: candidate.directory) }
             throw error
@@ -436,14 +436,15 @@ final class DocumentLibraryModel: ObservableObject {
         try beginMaintenance(); defer { maintenance = false }
         guard let activeDirectory else { throw DocumentStoreError.missingDocument }
         try location().switchBack(expectedDirectory: activeDirectory)
-        try loadLocation(); try await refresh()
+        try loadLocation(); try await refresh(duringMaintenance: true)
     }
     func receiveFile(_ source: URL, title: String) async throws {
         try available(); operations += 1; defer { operations -= 1 }
         _ = try await transfers().importFile(source, title: title)
         try await refresh()
     }
-    func refresh() async throws {
+    func refresh(duringMaintenance: Bool = false) async throws {
+        guard !maintenance || duringMaintenance else { throw LibraryBackupError.libraryBusy }
         operations += 1; defer { operations -= 1 }
         guard let repository, let catalog else { throw DocumentStoreError.missingDocument }
         if recovery == nil {

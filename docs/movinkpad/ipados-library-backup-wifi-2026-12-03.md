@@ -29,3 +29,7 @@ Network.framework 绑定 Wi-Fi 接口与本地 IPv4，使用临时端口。请�
 - Windows 初次脚本执行缺少 Bash，指定 Git Bash 后被沙盒拒绝创建 MSYS 命名对象；在授权的沙盒外执行已有测试，17/17 通过。工程生成、套件覆盖、8 个黄金包哈希及 diff 检查通过。Swift/Xcode 不能在此 Windows 环境运行，实际结果待补。
 
 待设备验证：iPad Pro 2018 / iPadOS 26 的本地网络授权、真实电脑浏览器上传、大文件/空间不足、锁屏中断、系统文件提供者导入分享及换设备恢复。
+
+## 首轮 runner
+
+PR [#23](https://github.com/CBBoos0422/xnote-ipados/pull/23)，首轮源码 `ceed22c5`，运行 [47036113724](https://github.com/CBBoos0422/xnote-ipados/actions/runs/47036113724)。Swift package 编译成功；76 项测试执行，3 项 Wi-Fi 测试及原有 70 项回归通过。3 项备份测试中的 7 个 URL 相等断言失败，实际差异均为临时目录 URL 末尾 `/`：辅助函数未声明目录 URL，存储层标准化后有尾部斜杠。改为创建明确的目录 URL，保持原断言和恢复行为；内容、哈希、身份、目录与网络比对没有报告失败。首轮仍记作失败，后续修订需完整复验。同修订还阻止其他窗口在整库操作期间刷新旧库数据，不修改已提交的笔记格式。

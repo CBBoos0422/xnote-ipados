@@ -155,7 +155,9 @@ public final class WiFiUploadServer: @unchecked Sendable {
             guard let address = item.pointee.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
                   String(cString: item.pointee.ifa_name).hasPrefix("en"), (item.pointee.ifa_flags & UInt32(IFF_UP)) != 0 else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 { return String(cString: host) }
+            if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                return String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            }
         }
         return nil
     }
