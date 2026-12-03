@@ -132,7 +132,7 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
-    timeout-minutes: 68
+    timeout-minutes: 74
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
       SIMULATOR_RUNTIME_VERSION: ${{ matrix.runtime }}
@@ -221,9 +221,14 @@ jobs:
           sleep 3
           xcrun simctl io "$SIMULATOR_UDID" screenshot tmp/ci/ipad.png
       - name: Build UI test application
+        id: ui_build
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 8
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
+      - name: Library backup UI and recording
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
+        timeout-minutes: 6
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' transfer 2>&1 | tee tmp/ci/ui-transfer.log
       - name: Note network UI navigation and recording
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 12

@@ -1,0 +1,31 @@
+# 整库备份、恢复与 Wi-Fi 上传（2026-12-03）
+
+用户要求：将笔记、关联、文件夹、收藏完整打包，换设备恢复笔记网络，并增加 Wi-Fi 文件上传。
+状态：源码已实现；17 项本地 CI 脚本、黄金包哈希、工程生成及套件覆盖检查通过；Swift、Xcode、UI 与设备网络验证待 runner/真机执行。
+本轮边界：继续 iPadOS 分支、PR 与 Intel runner 验证；不改 Android 生产源码，不签名、安装或发布。
+
+## 用户流程
+
+首页右上「备份与传输」。关闭所有窗口中的笔记后，导出 `XNotes.xnotebook`，通过系统分享面板保存到“文件”或传往另一设备。备份包含全部已保存笔记（包括回收站）、原 PDF、文件夹树、重命名、收藏、关联边、图谱位置及已有阅读位置；不包含 API 密钥、AI 历史、输入偏好或旧库的历史版本。
+
+选择备份后先展示笔记、文件夹、关联、收藏和回收站数量；确认后验证全部载荷。目标是独立新库，成功后一次性切换，原库保留，可点「切回上一个笔记库」。不进行同名或同 UUID 自动覆盖/合并。未发布的候选不对首页可见；应用被终止时仍指向完整旧库或已完整发布的新库。旧库与中断候选暂不自动清理，需保留足够存储空间。
+
+整库 ZIP 格式版本 1：`library.json` 记录文档身份、标题、修改时间和 SHA-256，`catalog.json` 保留目录及网络；`notes/<uuid>.xnote` 保留原笔记载荷（内部画布仍由 manifest 的 format 标识）；`pdf/<sha256>.pdf` 只存一份共享底稿。恢复到新对象库并建立文档持久引用。不允许缺失、多余、重复、路径穿越、身份不一致或哈希不符的条目。上限沿用 ZIP 流式实现的 16 GiB 总载荷，另限制 20,000 篇笔记和 16 MiB 目录/清单；超限明确失败，不截断。
+
+## Wi-Fi 接收
+
+手动开启后，在同一 Wi-Fi 的电脑浏览器打开完整链接。链接含本次随机访问令牌；网页将令牌从地址栏移除，并只在上传请求头使用。只接收 PDF、xnote、xcanvas、xnotebook，无笔记库浏览/下载接口，文件进入独立接收列表，必须在 iPad 确认导入或恢复。上传备份不能自动切换笔记库。关闭面板或应用离开前台停止监听；完整接收文件留存，未完成传输清理。
+
+Network.framework 绑定 Wi-Fi 接口与本地 IPv4，使用临时端口。请求校验 Host、Origin、随机令牌、文件名和 Content-Length，拒绝重复头、分块传输及任意路径。流式写盘，每文件 1 GiB，上限 10 文件/2 GiB；3 个并发连接，30 秒无数据及 300 秒总时长限制。HTTP 在局域网内不加密，界面提示只在可信网络使用；不使用云端中转、Bonjour 或新增生产依赖。IPv6-only、跨子网、后台接收、断点续传暂未支持。
+
+依据 Apple 的 [NWListener](https://developer.apple.com/documentation/network/nwlistener)、[Wi-Fi 接口限制](https://developer.apple.com/documentation/network/nwparameters/requiredinterfacetype) 和 [本地网络用途说明](https://developer.apple.com/documentation/bundleresources/information-property-list/nslocalnetworkusagedescription) 接入，保持最低 iPadOS 15.6。
+
+## 验证设计与证据
+
+- 新 Swift 测试覆盖空设备恢复、两轮往返、PDF 去重和持久引用、未知资源字节、嵌套目录/收藏/回收站/图谱位置、损坏清单/缺失条目/路径穿越/哈希不符、发布失败、取消及重新打开库指针。
+- Wi-Fi 测试覆盖真实回环 HTTP 上传、错误令牌拒绝、尚未导入的文件隔离、传输中停止后的半文件清理，以及 Host/Origin/文件名/大小/重复头/分块拒绝。回环测试不代表跨设备 Wi-Fi 或系统权限已验收。
+- 新 XCUITest 用正式导出/预览/恢复路径，检查恢复后笔迹、改名后切回原库及重启；测试构建仅替代系统文件选择/分享，不冒充真实文件提供者验收。输出 `23-library-transfer`、`24-library-restore`、MP4 和 xcresult。
+- 新 UI 组独立预算 6 分钟，总 job 随新增组从 68 调整为 74 分钟；已有组、断言和启动预算不变。
+- Windows 初次脚本执行缺少 Bash，指定 Git Bash 后被沙盒拒绝创建 MSYS 命名对象；在授权的沙盒外执行已有测试，17/17 通过。工程生成、套件覆盖、8 个黄金包哈希及 diff 检查通过。Swift/Xcode 不能在此 Windows 环境运行，实际结果待补。
+
+待设备验证：iPad Pro 2018 / iPadOS 26 的本地网络授权、真实电脑浏览器上传、大文件/空间不足、锁屏中断、系统文件提供者导入分享及换设备恢复。

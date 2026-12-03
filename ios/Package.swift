@@ -11,9 +11,12 @@ let package = Package(
         .library(name: "LocalStorage", targets: ["LocalStorage"]),
         .library(name: "PDFPlatform", targets: ["PDFPlatform"]),
         .library(name: "NoteArchive", targets: ["NoteArchive"]),
-        .library(name: "DocumentStore", targets: ["DocumentStore"])
+        .library(name: "DocumentStore", targets: ["DocumentStore"]),
+        .library(name: "LocalTransfer", targets: ["LocalTransfer"])
     ],
     targets: [
+        .target(name: "LocalTransfer"),
+        .testTarget(name: "LocalTransferTests", dependencies: ["LocalTransfer"]),
         .target(name: "PencilInput"),
         .testTarget(name: "PencilInputTests", dependencies: ["PencilInput"]),
         .target(name: "InkRenderer"),

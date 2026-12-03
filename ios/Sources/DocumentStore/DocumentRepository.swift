@@ -142,6 +142,14 @@ public actor DocumentRepository {
         sessions.removeValue(forKey: id)
     }
 
+    // 仅供尚未发布的整库恢复目录使用，保留备份内排序日期。
+    func restoreModified(_ id: String, date: Date) throws {
+        guard date.timeIntervalSince1970.isFinite, sessions[id] == nil else { throw DocumentStoreError.staleSession }
+        let old = try record(id)
+        let next = DocumentRecord(id: old.id, title: old.title, generation: old.generation, sha256: old.sha256, modified: date)
+        try Self.atomicWrite(JSONEncoder().encode(next), to: current(id))
+    }
+
     /// prepare/publish 也是恢复协议的边界；测试可在两步之间模拟进程退出。
     func prepare(id: String, title: String, previous: DocumentRecord?, manifest: Data, identity: Data, importedArchive: URL? = nil) throws -> Transaction {
         try Task.checkCancellation()

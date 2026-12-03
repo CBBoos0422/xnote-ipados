@@ -138,7 +138,7 @@ public actor DocumentCatalog {
         guard !value.isEmpty, value.count <= 200, !value.contains("/"), !value.contains("\\"), !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw CatalogError.invalidName }
         return value
     }
-    private static func validate(_ value: CatalogSnapshot) throws {
+    public static func validate(_ value: CatalogSnapshot) throws {
         guard value.version == 1 || value.version == 2 else { throw CatalogError.corruptCatalog }
         guard Set(value.links).count == value.links.count else { throw CatalogError.invalidLink }
         for link in value.links {

@@ -1,0 +1,47 @@
+import XCTest
+
+final class LibraryBackupTests: XCTestCase {
+    @MainActor func testExportReviewRestoreSwitchBackAndReopen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(); prepareUITestApp(app)
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        app.launchArguments += ["--document-ui-testing", "--backup-ui-testing", "-AppleLanguages", "(\(language))"]
+        app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20)); app.buttons["library.create"].tap()
+        let title = app.staticTexts["document.title"]; XCTAssertTrue(title.waitForExistence(timeout: 15)); let original = title.label
+        app.buttons["test.storageReplay"].tap(); app.buttons["document.close"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.document.", original)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15)); let rowID = row.identifier
+        app.buttons["library.transfer"].tap()
+        XCTAssertTrue(app.buttons["backup.export"].waitForExistence(timeout: 10)); capture("23-library-transfer")
+        app.buttons["backup.export"].tap(); status(app, "backup.exported")
+        app.buttons["test.reviewBackup"].tap()
+        XCTAssertTrue(app.staticTexts["backup.summary"].waitForExistence(timeout: 20)); capture("24-library-restore")
+        app.buttons["backup.cancel"].tap()
+        XCTAssertTrue(app.buttons["test.reviewBackup"].waitForExistence(timeout: 10)); app.buttons["test.reviewBackup"].tap()
+        XCTAssertTrue(app.buttons["backup.confirm"].waitForExistence(timeout: 15)); app.buttons["backup.confirm"].tap()
+        status(app, "backup.restored"); app.buttons["backup.done"].tap()
+        let restored = app.buttons[rowID]; XCTAssertTrue(restored.waitForExistence(timeout: 15)); restored.tap()
+        let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 15))
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: page); waitForExpectations(timeout: 10)
+        app.buttons["document.close"].tap(); XCTAssertTrue(restored.waitForExistence(timeout: 15))
+        restored.press(forDuration: 1); app.buttons["files.rename"].tap()
+        let field = app.textFields["files.name"]; XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: original.count) + "Restored copy")
+        app.buttons["files.save"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "Restored copy"), evaluatedWith: app.buttons[rowID]); waitForExpectations(timeout: 10)
+        app.buttons["library.transfer"].tap(); XCTAssertTrue(app.buttons["backup.previous"].waitForExistence(timeout: 10))
+        app.buttons["backup.previous"].tap(); app.buttons["backup.confirmPrevious"].tap(); status(app, "backup.restored")
+        app.buttons["backup.done"].tap(); XCTAssertTrue(app.buttons[rowID].waitForExistence(timeout: 15)); XCTAssertEqual(app.buttons[rowID].label, original)
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons[rowID].waitForExistence(timeout: 20)); XCTAssertEqual(app.buttons[rowID].label, original)
+    }
+    @MainActor private func status(_ app: XCUIApplication, _ key: String) {
+        expectation(for: NSPredicate(format: "value == %@", key), evaluatedWith: app.staticTexts["backup.status"])
+        waitForExpectations(timeout: 30)
+    }
+    @MainActor private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+    }
+}

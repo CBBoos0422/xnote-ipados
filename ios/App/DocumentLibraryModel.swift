@@ -358,6 +358,15 @@ final class DocumentLibraryModel: ObservableObject {
     static let shared = DocumentLibraryModel()
     @Published private(set) var documents: [DocumentRecord] = []
     @Published private(set) var catalogState = CatalogSnapshot()
+    @Published private(set) var maintenance = false
+    @Published private(set) var locationVersion = UUID()
+    private var activeDirectory: URL?
+    private let backup = LibraryBackup(validator: DocumentLibraryModel.validateArchive)
+    nonisolated static let validateArchive: DocumentRepository.Validator = { manifest, identity in
+        guard let text = String(data: manifest, encoding: .utf8), let metadata = String(data: identity, encoding: .utf8),
+              let id = try NoteCodec().open(manifestJSON: text, identityJSON: metadata).documentId else { throw DocumentStoreError.invalidIdentity }
+        return id
+    }
     private var catalog: DocumentCatalog?
     private var repository: DocumentRepository?
     private var editors: [String: EditingDocument] = [:]
@@ -369,17 +378,73 @@ final class DocumentLibraryModel: ObservableObject {
     private var recovery: Task<Void, Error>?
 
     private init() {
+        do { try loadLocation() } catch { repository = nil }
+    }
+    private func loadLocation() throws {
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let directory = try LibraryLocation(support: support).directory()
+        let nextCatalog = try DocumentCatalog(url: directory.appendingPathComponent("XNotesCatalog/catalog.json"))
+        let nextRepository = try DocumentRepository(directory: directory.appendingPathComponent("XNotesDocuments"), validator: Self.validateArchive)
+        catalog = nextCatalog; repository = nextRepository; activeDirectory = directory
+        transfer = nil; recovery = nil; documents = []; catalogState = CatalogSnapshot(); locationVersion = UUID()
+    }
+    private func available() throws { guard !maintenance else { throw LibraryBackupError.libraryBusy } }
+    private func beginMaintenance() throws {
+        guard !maintenance, editors.isEmpty, opening.isEmpty, closing.isEmpty, trashing.isEmpty, operations == 0 else { throw LibraryBackupError.libraryBusy }
+        maintenance = true
+    }
+    private var operations = 0
+    private func location() throws -> LibraryLocation {
+        LibraryLocation(support: try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+    }
+    func hasPreviousLibrary() -> Bool { (try? location().hasPrevious()) ?? false }
+    func exportLibrary() async throws -> URL {
+        try beginMaintenance(); defer { maintenance = false }
+        try await refresh()
+        guard let repository, let catalog else { throw DocumentStoreError.missingDocument }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Backup-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let url = folder.appendingPathComponent("XNotes.xnotebook")
         do {
-            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            catalog = try DocumentCatalog(url: support.appendingPathComponent("XNotesCatalog/catalog.json"))
-            repository = try DocumentRepository(directory: support.appendingPathComponent("XNotesDocuments", isDirectory: true)) { manifest, identity in
-                guard let text = String(data: manifest, encoding: .utf8), let metadata = String(data: identity, encoding: .utf8),
-                      let id = try NoteCodec().open(manifestJSON: text, identityJSON: metadata).documentId else { throw DocumentStoreError.invalidIdentity }
-                return id
-            }
-        } catch { repository = nil }
+            try await backup.export(repository: repository, catalog: catalog, pdfStore: AppServices.shared.pdfStore(), to: url)
+            return url
+        } catch { try? FileManager.default.removeItem(at: folder); throw error }
+    }
+    func stageLibrary(_ source: URL) async throws -> (URL, LibraryBackupSummary) {
+        let url = try await Task.detached { try await CoordinatedFileImport.stage(source: source, directory: FileManager.default.temporaryDirectory.appendingPathComponent("LibraryImports")) }.value
+        do { return (url, try await backup.inspect(url)) }
+        catch { try? FileManager.default.removeItem(at: url); throw error }
+    }
+    func restoreLibrary(_ source: URL) async throws {
+        try beginMaintenance(); defer { maintenance = false }
+        guard let activeDirectory else { throw DocumentStoreError.missingDocument }
+        let location = try location(), candidate = try location.newCandidate()
+        var published = false
+        do {
+            _ = try await backup.prepareRestore(source, into: candidate.directory)
+            // 打开新库的索引在发布前完成；失败不能改变旧库指针。
+            _ = try DocumentCatalog(url: candidate.directory.appendingPathComponent("XNotesCatalog/catalog.json"))
+            try Task.checkCancellation()
+            try location.activate(candidate.id, expectedDirectory: activeDirectory); published = true
+            try loadLocation(); try await refresh()
+        } catch {
+            if !published { try? FileManager.default.removeItem(at: candidate.directory) }
+            throw error
+        }
+    }
+    func previousLibrary() async throws {
+        try beginMaintenance(); defer { maintenance = false }
+        guard let activeDirectory else { throw DocumentStoreError.missingDocument }
+        try location().switchBack(expectedDirectory: activeDirectory)
+        try loadLocation(); try await refresh()
+    }
+    func receiveFile(_ source: URL, title: String) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        _ = try await transfers().importFile(source, title: title)
+        try await refresh()
     }
     func refresh() async throws {
+        operations += 1; defer { operations -= 1 }
         guard let repository, let catalog else { throw DocumentStoreError.missingDocument }
         if recovery == nil {
             let transfer = try transfers()
@@ -390,6 +455,7 @@ final class DocumentLibraryModel: ObservableObject {
         documents = try await repository.list().map { record in record.displayTitle(catalogState.entries[record.id]?.title ?? record.title) }
     }
     func rename(_ id: String, title: String) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         guard let catalog else { throw CatalogError.corruptCatalog }
         try await catalog.rename(id, title: title); try await refresh()
         if let name = catalogState.entries[id]?.title { editors[id]?.setDisplayTitle(name) }
@@ -405,31 +471,38 @@ final class DocumentLibraryModel: ObservableObject {
         return adjacent.mapValues { $0.count }
     }
     func pin(_ id: String, pinned: Bool) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         guard let catalog, documents.contains(where: { $0.id == id }) else { throw CatalogError.invalidIdentity }
         try await catalog.pin(id, pinned: pinned); catalogState = await catalog.snapshot()
     }
     func connect(source: String, target: String) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         let ids = Set(activeDocuments.map(\.id))
         guard let catalog, ids.contains(source), ids.contains(target), !trashing.contains(source), !trashing.contains(target) else { throw CatalogError.invalidLink }
         try await catalog.connect(source: source, target: target); catalogState = await catalog.snapshot()
     }
     func disconnect(source: String, target: String) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         guard let catalog else { throw CatalogError.corruptCatalog }
         try await catalog.disconnect(source: source, target: target); catalogState = await catalog.snapshot()
     }
     func graphPosition(_ id: String, point: NetworkPoint?) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         guard let catalog, documents.contains(where: { $0.id == id }) else { throw CatalogError.invalidIdentity }
         try await catalog.position(id, at: point); catalogState = await catalog.snapshot()
     }
     func addFolder(name: String, parent: String?) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         guard let catalog else { throw CatalogError.corruptCatalog }
         try await catalog.addFolder(name: name, parent: parent); try await refresh()
     }
     func move(_ id: String, folder: String?) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         guard let catalog else { throw CatalogError.corruptCatalog }
         try await catalog.move(id, folder: folder); try await refresh()
     }
     func setTrashed(_ id: String, trashed: Bool) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         guard let catalog else { throw CatalogError.corruptCatalog }
         guard editors[id] == nil, opening[id, default: 0] == 0 else { throw CatalogError.documentInUse }
         guard trashing.insert(id).inserted else { throw CatalogError.documentInUse }
@@ -440,24 +513,28 @@ final class DocumentLibraryModel: ObservableObject {
     private func transfers() throws -> DocumentTransfer {
         if let transfer { return transfer }
         guard let repository else { throw DocumentStoreError.missingDocument }
-        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let created = try DocumentTransfer(repository: repository, store: AppServices.shared.pdfStore(), directory: support)
+        guard let activeDirectory else { throw DocumentStoreError.missingDocument }
+        let created = try DocumentTransfer(repository: repository, store: AppServices.shared.pdfStore(), directory: activeDirectory)
         transfer = created; return created
     }
     func importFile(_ source: URL, owner: UUID) async throws -> EditingDocument {
+        try available(); operations += 1; defer { operations -= 1 }
         let id = try await transfers().importFile(source, title: source.deletingPathExtension().lastPathComponent)
         try await refresh()
         return try await open(id, owner: owner)
     }
     func exportDocument(_ editor: EditingDocument) async throws -> URL {
+        try available(); operations += 1; defer { operations -= 1 }
         try await editor.save()
         return try await transfers().exportDocument(editor.id)
     }
     func releaseExport(_ url: URL) async { try? await transfers().releaseExport(url) }
     func relink(_ request: MissingPDF, source: URL) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
         try await transfers().relink(documentID: request.documentID, resourceID: request.resourceID, source: source)
     }
     func create(owner: UUID, canvas: Bool = false) async throws -> EditingDocument {
+        try available(); operations += 1; defer { operations -= 1 }
         guard let repository else { throw DocumentStoreError.missingDocument }
         let id = UUID().uuidString.lowercased()
         let note = try canvas ? NoteCodec().createCanvas(documentId: id, dpi: 300) : NoteCodec().create(documentId: id, width: 2480, height: 3508, dpi: 300)
@@ -469,6 +546,7 @@ final class DocumentLibraryModel: ObservableObject {
         return editor
     }
     func open(_ id: String, owner: UUID) async throws -> EditingDocument {
+        try available(); operations += 1; defer { operations -= 1 }
         guard !trashing.contains(id), catalogState.entries[id]?.trashedAt == nil else { throw DocumentStoreError.missingDocument }
         opening[id, default: 0] += 1
         defer { opening[id, default: 1] -= 1; if opening[id] == 0 { opening.removeValue(forKey: id) } }
