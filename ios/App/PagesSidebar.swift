@@ -29,7 +29,8 @@ struct PagesSidebar: View {
             }
             if !editor.canManagePages { Text("pages.linkedContent").foregroundColor(palette.secondary) }
             HStack(spacing: Space.s4) {
-                TextField("pages.number", text: $pageNumber).keyboardType(.numberPad)
+                // 带提交键的数字键盘让用户直接跳页；浮动 numberPad 的外部点击可能只收起键盘。
+                TextField("pages.number", text: $pageNumber).keyboardType(.numbersAndPunctuation).submitLabel(.go)
                     .focused($enteringPage)
                     .onSubmit(jump).frame(minHeight: minTouchTarget).accessibilityIdentifier("pages.number")
                 Text("/\(editor.pageCount)").monospacedDigit()

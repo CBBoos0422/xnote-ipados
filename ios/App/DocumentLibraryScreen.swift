@@ -19,6 +19,7 @@ struct DocumentLibraryScreen: View {
     @State private var naming: LibraryNameRequest?
     @State private var linksFor: LinkSource?
     @State private var graphPresented = false
+    @State private var transferPresented = false
     @AppStorage("library.cards") private var cards = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
@@ -43,7 +44,7 @@ struct DocumentLibraryScreen: View {
                     home(wide: area.size.width >= WorkspaceMetrics.librarySplitWidth)
                 }
             }
-            .disabled(busy)
+            .disabled(busy || library.maintenance)
             .overlay {
                 if busy {
                     ProgressView().tint(palette.ink).padding(Space.s24)
@@ -72,6 +73,8 @@ struct DocumentLibraryScreen: View {
         .sheet(item: $linksFor) { source in
             NoteLinkSheet(library: library, sourceID: source.id) { id in linksFor = nil; replace(with: id) }
         }
+        .sheet(isPresented: $transferPresented) { LibraryTransferSheet(library: library) }
+        .onChange(of: library.locationVersion) { _ in folder = nil; browseMode = "folder"; query = "" }
         .fullScreenCover(isPresented: $graphPresented) {
             NoteNetworkScreen(library: library, currentID: editor?.id,
                               opened: { id in graphPresented = false; replace(with: id) },
@@ -103,7 +106,11 @@ struct DocumentLibraryScreen: View {
                         .accessibilityIdentifier("library.title")
                     Text("workspace.resume").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
                 }
-                HStack(spacing: Space.s8) { createButton; Spacer(minLength: Space.none); importButton }
+                HStack(spacing: Space.s8) {
+                    createButton; Spacer(minLength: Space.none); importButton
+                    Button { transferPresented = true } label: { WorkspaceIcon(key: "backup.title", symbol: "externaldrive") }
+                        .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.transfer")
+                }
                 if !wide {
                     ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.s4) { scopeButtons } }
                 }
