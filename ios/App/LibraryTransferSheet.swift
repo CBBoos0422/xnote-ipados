@@ -103,10 +103,12 @@ struct LibraryTransferSheet: View {
                             VStack(alignment: .leading, spacing: Space.s4) {
                                 Text(item.name).lineLimit(3)
                                 HStack {
-                                    Button(item.url.pathExtension.lowercased() == "xnotebook" ? "backup.review" : "wifi.import") {
+                                    Button {
                                         wifi.stop()
                                         if item.url.pathExtension.lowercased() == "xnotebook" { review(item.url) }
                                         else { run { try await library.receiveFile(item.url, title: item.url.deletingPathExtension().lastPathComponent); try wifi.discard(item); message = "wifi.imported" } }
+                                    } label: {
+                                        Text(LocalizedStringKey(item.url.pathExtension.lowercased() == "xnotebook" ? "backup.review" : "wifi.import"))
                                     }.buttonStyle(WorkspaceButtonStyle(selected: true))
                                     Button("wifi.discard") { run { try wifi.discard(item) } }.buttonStyle(WorkspaceButtonStyle())
                                 }
@@ -115,7 +117,7 @@ struct LibraryTransferSheet: View {
                         }
                     }
                     if busy { ProgressView().tint(palette.ink) }
-                    Text(LocalizedStringKey(message)).foregroundColor(palette.secondary).accessibilityIdentifier("backup.status").accessibilityValue(message)
+                    Text(LocalizedStringKey(message)).foregroundColor(palette.secondary).accessibilityIdentifier("backup.status")
                 }.font(.system(size: TextSize.body)).padding(Space.s24).disabled(busy)
             }.foregroundColor(palette.ink).background(palette.paper)
                 .navigationTitle(Text("backup.title")).navigationBarTitleDisplayMode(.inline)

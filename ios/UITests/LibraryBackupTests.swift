@@ -38,7 +38,12 @@ final class LibraryBackupTests: XCTestCase {
         XCTAssertTrue(app.buttons[rowID].waitForExistence(timeout: 20)); XCTAssertEqual(app.buttons[rowID].label, original)
     }
     @MainActor private func status(_ app: XCUIApplication, _ key: String) {
-        expectation(for: NSPredicate(format: "value == %@", key), evaluatedWith: app.staticTexts["backup.status"])
+        let chinese = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] == "zh-Hans"
+        let expected: String
+        if key == "backup.exported" {
+            expected = chinese ? "备份已生成。请通过分享面板保存到“文件”或传到另一台设备。" : "Backup created. Save it to Files or send it to another device using the share sheet."
+        } else { expected = chinese ? "笔记库已切换，关联与收藏已恢复。" : "Library switched. Links and favorites restored." }
+        expectation(for: NSPredicate(format: "label == %@", expected), evaluatedWith: app.staticTexts["backup.status"])
         waitForExpectations(timeout: 30)
     }
     @MainActor private func capture(_ name: String) {
