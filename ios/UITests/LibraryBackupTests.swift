@@ -5,10 +5,10 @@ final class LibraryBackupTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication(); prepareUITestApp(app)
         let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
-        app.launchArguments += ["--document-ui-testing", "--backup-ui-testing", "-AppleLanguages", "(\(language))"]
+        app.launchArguments += ["--document-ui-testing", "--pdf-ui-testing", "--backup-ui-testing", "-AppleLanguages", "(\(language))"]
         app.launch()
-        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20)); app.buttons["library.create"].tap()
-        let title = app.staticTexts["document.title"]; XCTAssertTrue(title.waitForExistence(timeout: 15)); let original = title.label
+        XCTAssertTrue(app.buttons["test.importPDF"].waitForExistence(timeout: 20)); app.buttons["test.importPDF"].tap()
+        let title = app.staticTexts["document.title"]; XCTAssertTrue(title.waitForExistence(timeout: 30)); let original = title.label
         app.buttons["test.storageReplay"].tap(); app.buttons["document.close"].tap()
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.document.", original)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15)); let rowID = row.identifier
@@ -24,7 +24,9 @@ final class LibraryBackupTests: XCTestCase {
         let restored = app.buttons[rowID]; XCTAssertTrue(restored.waitForExistence(timeout: 15)); restored.tap()
         let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 15))
-        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: page); waitForExpectations(timeout: 10)
+        expectation(for: NSPredicate(format: "value == %@ AND label CONTAINS %@", "1", "pdf:true"), evaluatedWith: page); waitForExpectations(timeout: 20)
+        app.buttons["test.verifyPortable"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "valid"), evaluatedWith: app.staticTexts["test.portableEvidence"]); waitForExpectations(timeout: 20)
         app.buttons["document.close"].tap(); XCTAssertTrue(restored.waitForExistence(timeout: 15))
         restored.press(forDuration: 1); app.buttons["files.rename"].tap()
         let field = app.textFields["files.name"]; XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap()
