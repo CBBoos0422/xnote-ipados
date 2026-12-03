@@ -31,6 +31,10 @@ final class PDFNavigationRecoveryTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "2/2")
         let number = app.textFields["pages.number"]
         number.tap(); number.typeText(XCUIKeyboardKey.delete.rawValue + "1")
+        XCTAssertEqual(number.value as? String, "1")
+        number.typeText("\n")
+        XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "1/2")
+        // 提交后仍保留侧栏按钮入口，不借坐标点击绕过键盘遮挡或辅助功能命中。
         app.buttons["pages.go"].tap()
         XCTAssertEqual(app.staticTexts["document.pageNumber"].label, "1/2")
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
