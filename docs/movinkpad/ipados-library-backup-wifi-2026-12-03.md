@@ -41,3 +41,5 @@ PR [#23](https://github.com/CBBoos0422/xnote-ipados/pull/23)，首轮源码 `cee
 最终功能修订 `8cb4b2f2`：[运行 47041559936](https://github.com/CBBoos0422/xnote-ipados/actions/runs/47041559936)。77 项 Swift/Metal（备份 3、Wi-Fi 4、原回归 70）零失败，冻结格式对照通过。新增半文件重启清理保留完整/未知文件；恢复在 ready 标记之前主动完成 PDF 发布事务恢复。界面测试改用真实 PDF 夹具，验证恢复后的 PDF 渲染、笔迹与便携原件校验，仍保留取消预览、切回原库和重启断言。UI 构建和实际流程结果后续补充。
 
 该运行随后通过 KMP 互操作、模拟器和未签名真机目标编译、模拟器启动、存储/PDF 探针、iOS 内核心调用、两轮格式对照及 UI 工程构建。新增界面流程在完成导出、取消预览、恢复、PDF/笔迹校验和改名后，于“切回原库”确认按钮定位失败：iPad 系统确认弹层将同一个 SwiftUI 按钮暴露为父子两个同标识节点。沿用已有页面删除测试的方式，将查询限定到系统 sheet 并选择首个匹配节点，保留切换结果及重启断言。首轮 UI 仍记为失败，不以此前存储单元测试代替界面通过；修订后重新运行。
+
+`983958cd` 的[普通回归 47046302545](https://github.com/CBBoos0422/xnote-ipados/actions/runs/47046302545)通过新增备份 UI 完整流程（131.279 秒，零失败）及笔记网络 UI；同提交的[阶段验收 47046360839](https://github.com/CBBoos0422/xnote-ipados/actions/runs/47046360839)确认 77 项 Swift 测试通过。中文夜间流程完成恢复和 PDF 校验，但恢复后改名的最终名称断言失败；笔记网络 UI 通过。新测试原先通过点击后重复退格清空名称，隐含光标位于文本末尾的假设；改为使用实际键盘 Command-A 全选再替换，并在保存前增加完整输入值断言，保留所有原有保存、切回与重启断言。使用 Apple 官方支持的 [XCUITest 组合键](https://developer.apple.com/documentation/xcuiautomation/xcuielement)，不注入改名结果、不放宽等待或结果条件。失败时实际名称须结合附件核对，修订需重新验证。
