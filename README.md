@@ -45,6 +45,10 @@ Pencil 输入开发分支接入二代 Pencil 系统双击偏好、笔画内延�
 
 已开始 P0 输入状态探针，Swift 单元测试 3 项通过，见 [起步记录](docs/movinkpad/ipados-input-probe-2026-11-05.md)。已建立最低支持 iPadOS 15.6 的 Xcode 输入探针工程，无签名模拟器构建及启动通过，Swift/Kotlin 采样模型修改与编解码已在 iOS 模拟器执行验证；尚无可日常使用的 iPad 笔记应用，见 [P0 环境与工程记录](docs/movinkpad/ipados-p0-environment-2026-11-05.md)。范围、架构、实施阶段和验收门槛见 [iPadOS 第一版移植计划](docs/movinkpad/ipados-port-plan-2026-11-05.md)。
 
+## iPad 真机测试包
+
+iPad 真机测试包采用独立的 `ipados-device.yml` 流水线，生成供 Windows 本地自签的 ARM64 IPA；不在 runner 保存 Apple 账号或签名密钥。安装、续签及验证边界见 [真机测试包说明](docs/movinkpad/ipados-device-test-package-2026-12-03.md)。
+
 ## PDF 保存与备份
 
 当前源码将 PDF 原件统一保存在应用私有目录，日常笔记只保存引用和批注，相同原件共享一份；旧笔记首次打开时迁移。通过应用分享或导出 `.xnote` 时会重新嵌入 PDF，得到可独立打开的完整笔记包。
