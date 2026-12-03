@@ -13,7 +13,10 @@ final class WiFiInboxModel: ObservableObject {
     private var server: WiFiUploadServer?
     private var generation = UUID()
     private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("WiFiInbox")
-    init() { reload() }
+    private init() {
+        do { try WiFiUploadServer.removeInterruptedUploads(in: directory); reload() }
+        catch { state = "wifi.failed" }
+    }
     private func reload() { do { files = try WiFiUploadServer.received(in: directory) } catch { state = "wifi.failed" } }
     func start() {
         stop(); state = "wifi.starting"; let token = generation

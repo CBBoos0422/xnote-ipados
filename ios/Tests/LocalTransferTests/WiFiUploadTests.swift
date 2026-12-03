@@ -22,6 +22,21 @@ final class WiFiUploadTests: XCTestCase, @unchecked Sendable {
         func set(_ value: String) { lock.lock(); storage = value; lock.unlock() }
         func get() -> String? { lock.lock(); defer { lock.unlock() }; return storage }
     }
+    func testRestartCleanupPreservesCompletedAndUnrecognizedFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var folders: [URL] = []
+        for name in [".upload.part", "saved.pdf", "unrecognized.bin"] {
+            let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("retain-or-clean".utf8).write(to: folder.appendingPathComponent(name)); folders.append(folder)
+        }
+        try WiFiUploadServer.removeInterruptedUploads(in: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folders[0].path))
+        XCTAssertEqual(try Data(contentsOf: folders[1].appendingPathComponent("saved.pdf")), Data("retain-or-clean".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folders[2].appendingPathComponent("unrecognized.bin").path))
+        XCTAssertEqual(try WiFiUploadServer.received(in: root).count, 1)
+    }
     func testStopDuringPartialUploadRemovesIncompleteFile() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let ready = expectation(description: "ready"), stopped = expectation(description: "stopped"), sent = expectation(description: "partial sent"), box = Box()

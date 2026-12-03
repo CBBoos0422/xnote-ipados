@@ -146,6 +146,22 @@ public final class WiFiUploadServer: @unchecked Sendable {
             return ReceivedUpload(id: id, url: file)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
+    /// 仅在应用启动、没有监听器时调用。清理进程退出留下的半文件，绝不清理已完整收到的上传。
+    public static func removeInterruptedUploads(in directory: URL) throws {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        for folder in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+            let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard UUID(uuidString: folder.lastPathComponent) != nil, values.isDirectory == true, values.isSymbolicLink != true else { continue }
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard files.count <= 1, files.allSatisfy({ $0.lastPathComponent == ".upload.part" }) else { continue }
+            if let file = files.first {
+                let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else { continue }
+                try FileManager.default.removeItem(at: file)
+            }
+            try FileManager.default.removeItem(at: folder)
+        }
+    }
     private static func wifiAddress() -> String? {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return nil }; defer { freeifaddrs(list) }

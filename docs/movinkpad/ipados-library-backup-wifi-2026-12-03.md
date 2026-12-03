@@ -33,3 +33,7 @@ Network.framework 绑定 Wi-Fi 接口与本地 IPv4，使用临时端口。请�
 ## 首轮 runner
 
 PR [#23](https://github.com/CBBoos0422/xnote-ipados/pull/23)，首轮源码 `ceed22c5`，运行 [47036113724](https://github.com/CBBoos0422/xnote-ipados/actions/runs/47036113724)。Swift package 编译成功；76 项测试执行，3 项 Wi-Fi 测试及原有 70 项回归通过。3 项备份测试中的 7 个 URL 相等断言失败，实际差异均为临时目录 URL 末尾 `/`：辅助函数未声明目录 URL，存储层标准化后有尾部斜杠。改为创建明确的目录 URL，保持原断言和恢复行为；内容、哈希、身份、目录与网络比对没有报告失败。首轮仍记作失败，后续修订需完整复验。同修订还阻止其他窗口在整库操作期间刷新旧库数据，不修改已提交的笔记格式。
+
+修订 `a15ab962` 的运行 [47036513924](https://github.com/CBBoos0422/xnote-ipados/actions/runs/47036513924)，Swift/Metal **76/76** 通过（含 3 项备份、3 项 Wi-Fi），冻结格式对照通过。随后只修正上传操作文案及辅助功能状态的本地化，形成 `cbe9e1a5`。最新运行 [47037019698](https://github.com/CBBoos0422/xnote-ipados/actions/runs/47037019698) 的 Swift/Metal 76/76 和格式对照再次通过；应用编译/UI 继续验证，不以历史提交替代最新检查。新提交使较早未完成任务取消，取消不计为通过。
+
+`cbe9e1a5` 的 KMP/Swift 互操作与 iPad 模拟器应用编译通过。源码审阅补充进程退出后的 Wi-Fi 半文件清理：只在接收服务首次初始化、尚无监听器时移除 UUID 目录内单独的 `.upload.part` 或空目录，保留完整文件、未知文件及符号链接。新增第 4 项 Wi-Fi 测试后总数为 77，须在后续提交重新运行；不把先前 76 项通过写成新测试也通过。
