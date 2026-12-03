@@ -29,3 +29,7 @@
 免费签名一般有效 7 天、最多 3 个侧载应用。续签和更新保持相同 Apple 账号及最终应用标识，覆盖安装，不通过卸载刷新签名；工具自动刷新依赖电脑运行且能连接设备。见 [Sideloadly FAQ](https://sideloadly.io/faq)。
 
 验收设备：iPad Pro 2018 / iPadOS 26 / Apple Pencil 二代。包结构校验与 runner 测试不等于该设备已安装或硬件性能已通过。
+
+## 首轮打包验证
+
+`df67cef4` 的 [47130250248](https://github.com/CBBoos0422/xnote-ipados/actions/runs/47130250248)通过 Swift 单测、共享模型测试、ARM64 框架和真机应用编译；Mach-O 平台为 IOS。IPA 身份校验因缺失自定义 `XNotesSourceRevision` 字段失败：Xcode 自动 Info.plist 未将任意自定义 INFOPLIST_KEY 写入。改为在未签名暂存副本中明确写入该字段，保持严格身份校验，后续重建验证。失败包未作为可用产物上传。

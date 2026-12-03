@@ -12,7 +12,7 @@ xcodebuild -project ios/XNotes.xcodeproj -scheme XNotes -configuration Debug \
   -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath tmp/ipados-device-package \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
   'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG' CURRENT_PROJECT_VERSION="$build_number" \
-  INFOPLIST_KEY_CFBundleDisplayName='XNotes Preview' INFOPLIST_KEY_XNotesSourceRevision="$source_sha" build
+  INFOPLIST_KEY_CFBundleDisplayName='XNotes Preview' build
 
 app="$PWD/tmp/ipados-device-package/Build/Products/Debug-iphoneos/XNotes.app"
 test -d "$app"
@@ -23,6 +23,14 @@ grep -q 'platform IOS$' tmp/ci/device-mach-o.txt
 stage="$(mktemp -d "$PWD/tmp/device-stage.XXXXXX")"
 mkdir "$stage/Payload"
 ditto "$app" "$stage/Payload/XNotes.app"
+# Xcode 自动 Info.plist 不接受任意自定义 INFOPLIST_KEY；在尚未签名的暂存副本显式写入。
+python3 - "$stage/Payload/XNotes.app/Info.plist" "$source_sha" <<'PY'
+import pathlib, plistlib, sys
+path = pathlib.Path(sys.argv[1])
+info = plistlib.loads(path.read_bytes())
+info['XNotesSourceRevision'] = sys.argv[2]
+path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+PY
 ipa="$PWD/tmp/device-package/XNotes-iPad-${source_sha:0:8}-unsigned.ipa"
 test ! -e "$ipa"
 (cd "$stage" && /usr/bin/zip -qry "$ipa" Payload)
