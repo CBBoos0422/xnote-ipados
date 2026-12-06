@@ -7,23 +7,31 @@ func prepareUITestApp(_ app: XCUIApplication) {
     app.launchEnvironment["MTL_DEBUG_LAYER"] = "1"
 }
 
-/// 通过系统触控编辑菜单替换文本，不依赖模拟器硬件键盘修饰键或点按后的光标位置。
+/// 使用已聚焦输入框和软键盘逐键清空，避免修饰键、编辑菜单或混合退格/文字事件丢失。
 @MainActor
 func replaceUITestText(_ field: XCUIElement, with text: String, in app: XCUIApplication,
                        file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertTrue(field.waitForExistence(timeout: 5), file: file, line: line)
-    field.tap()
-    field.press(forDuration: 1)
-    // 系统编辑菜单可随系统或应用语言显示；不同 runtime 分别暴露为 MenuItem 或 Button。
-    let selectAll = app.descendants(matching: .any).matching(NSPredicate(
-        format: "(elementType == %d OR elementType == %d) AND label IN %@",
-        XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue,
-        ["Select All", "全选"])).firstMatch
-    guard selectAll.waitForExistence(timeout: 5) else {
-        XCTFail("System Select All action unavailable: \(app.debugDescription)", file: file, line: line)
+    guard let current = field.value as? String else {
+        XCTFail("Expected a text field value", file: file, line: line)
         return
     }
-    selectAll.tap()
+    field.tap()
+    // 键盘出现后重新读取控件坐标，点按文字右侧，避免键盘引发布局变化留下旧坐标。
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    let delete = app.keyboards.keys["delete"]
+    guard delete.waitForExistence(timeout: 5) else {
+        XCTFail("Software keyboard delete key unavailable: \(app.debugDescription)", file: file, line: line)
+        return
+    }
+    if current != field.placeholderValue {
+        for _ in current { delete.tap() }
+    }
+    let cleared = field.value as? String
+    guard cleared == "" || cleared == field.placeholderValue else {
+        XCTFail("Name was not cleared: \(cleared ?? "<nil>")", file: file, line: line)
+        return
+    }
     field.typeText(text)
     XCTAssertEqual(field.value as? String, text, file: file, line: line)
 }
