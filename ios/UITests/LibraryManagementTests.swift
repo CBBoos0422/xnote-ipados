@@ -27,7 +27,7 @@ final class LibraryManagementTests: XCTestCase {
         app.buttons["files.save"].tap()
         expectation(for: NSPredicate(format: "label == %@", name), evaluatedWith: app.buttons[rowID]); waitForExpectations(timeout: 10)
         app.buttons["files.newFolder"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText(name + "-folder"); app.buttons["files.save"].tap()
+        typeUITestName(field, text: name + "-folder"); app.buttons["files.save"].tap()
         let folder = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "files.folder.", name + "-folder")).firstMatch
         reveal(folder, in: app)
         let folderID = String(folder.identifier.dropFirst("files.folder.".count))
