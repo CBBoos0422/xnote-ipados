@@ -16,7 +16,10 @@ final class LibraryManagementTests: XCTestCase {
         original.press(forDuration: 1); app.buttons["files.rename"].tap()
         let name = "Notebook-" + String(UUID().uuidString.prefix(6))
         let field = app.textFields["files.name"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + name)
+        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap()
+        // 不假定点按会把光标置于末尾；名称输入与后续保存分别断言。
+        field.typeKey("a", modifierFlags: .command); field.typeText(name)
+        XCTAssertEqual(field.value as? String, name)
         app.buttons["files.save"].tap()
         expectation(for: NSPredicate(format: "label == %@", name), evaluatedWith: app.buttons[rowID]); waitForExpectations(timeout: 10)
         app.buttons["files.newFolder"].tap()

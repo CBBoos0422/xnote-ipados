@@ -72,7 +72,9 @@ final class NoteNetworkTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 15)); let identifier = row.identifier
         row.press(forDuration: 1); app.buttons["files.rename"].tap()
         let field = app.textFields["files.name"]; XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap(); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + name)
+        // 点击后的光标位置随系统和布局变化；通过真实键盘全选后替换，避免残留旧名称。
+        field.tap(); field.typeKey("a", modifierFlags: .command); field.typeText(name)
+        XCTAssertEqual(field.value as? String, name)
         app.buttons["files.save"].tap()
         expectation(for: NSPredicate(format: "label == %@", name), evaluatedWith: app.buttons[identifier]); waitForExpectations(timeout: 10)
         return String(identifier.dropFirst("library.document.".count))
