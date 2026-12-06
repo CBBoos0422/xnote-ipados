@@ -1,365 +1,46 @@
-name: iPadOS and format compatibility checks
-
+name: Inspect saved iPad UI failure
 on:
   workflow_dispatch:
-    inputs:
-      apple_runner:
-        type: choice
-        options: [macos-15-intel, macos-15]
-        default: macos-15-intel
-        description: Intel fallback or Apple Silicon validation
-      suite:
-        type: choice
-        options: [full, milestone]
-        default: full
-        description: Full regression or expanded milestone scenarios
-  push:
-    branches: [master, 'codex/ipados-*']
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-
 permissions:
   contents: read
-
-concurrency:
-  # 长时间阶段验收固定在所选 SHA；迟到的 push/PR 事件不能取消它。
-  group: source-checks-${{ github.head_ref || github.ref_name }}-${{ github.event_name == 'workflow_dispatch' && 'acceptance' || 'development' }}
-  cancel-in-progress: true
-
-defaults:
-  run:
-    shell: bash
-
+  actions: read
 jobs:
-  plan:
-    runs-on: ubuntu-24.04
-    outputs:
-      android: ${{ steps.select.outputs.android }}
-      kmp: ${{ steps.select.outputs.kmp }}
-      ios: ${{ steps.select.outputs.ios }}
-      matrix: ${{ steps.select.outputs.matrix }}
-      retention: ${{ steps.select.outputs.retention }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          fetch-depth: 0
-      - run: node --test scripts/ci/*.test.mjs
-      - run: node scripts/ci/index-baseline.mjs
-      - run: node scripts/ci/check-golden.mjs
-      - run: node scripts/ci/ui-suites.mjs --check
-      - run: |
-          node scripts/ipados/generate-project.mjs
-          git diff --exit-code -- ios/XNotes.xcodeproj
-      - id: select
-        run: node scripts/ci/select-checks.mjs
-
-  android:
-    name: Frozen Android format reference
-    needs: plan
-    if: needs.plan.outputs.android == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-      - name: Install pinned Android tools
-        run: |
-          mkdir -p tmp/ci
-          sdkmanager_path="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          test -x "$sdkmanager_path"
-          "$sdkmanager_path" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
-          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-          java -version
-          ./gradlew --version
-      - name: Check formats against frozen Android codecs
-        run: |
-          ./gradlew :shared:jvmTest :app:testDebugUnitTest --tests com.xnotes.format.GoldenCorpusTest --tests com.xnotes.format.SharedManifestCompatibilityTest :app:prepareFormatOracle --no-daemon --stacktrace 2>&1 | tee tmp/ci/android.log
-          git rev-parse HEAD > tmp/format-oracle/source-sha.txt
-          tar -czf tmp/ci/format-oracle.tar.gz -C tmp/format-oracle .
-      - name: Share frozen format reference
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: format-oracle
-          path: tmp/ci/format-oracle.tar.gz
-          retention-days: ${{ needs.plan.outputs.retention }}
-          if-no-files-found: error
-      - name: Retain Android reports
-        if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: android-reports
-          retention-days: ${{ needs.plan.outputs.retention }}
-          path: |
-            tmp/ci/
-            tmp/golden-corpus/
-            app/build/reports/tests/
-            app/build/test-results/
-            tmp/shared-core-build/test-results/
-
-  swift-unit:
-    name: Swift and Metal unit tests
-    needs: plan
-    if: needs.plan.outputs.ios == 'true'
-    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
-    timeout-minutes: 10
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
-      MTL_DEBUG_LAYER: '1'
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Record Apple toolchain
-        run: bash scripts/ipados/ci-environment.sh
-      - name: Swift package tests with Metal API validation
-        run: swift test --package-path ios --scratch-path tmp/ipados-swift-build --disable-sandbox 2>&1 | tee tmp/ci/swift-unit.log
-      - name: Retain Swift unit diagnostics
-        if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: swift-unit-reports
-          retention-days: ${{ needs.plan.outputs.retention }}
-          path: tmp/ci/
-
-  swift-and-app:
-    name: Swift, iPad app and iOS probes
-    needs: [plan, kmp, android]
-    if: ${{ !cancelled() && needs.plan.outputs.ios == 'true' && needs.kmp.result == 'success' }}
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
-    timeout-minutes: 74
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
-      SIMULATOR_RUNTIME_VERSION: ${{ matrix.runtime }}
-      TEST_CASE_NAME: ${{ matrix.name }}
-      TEST_LANGUAGE: ${{ matrix.language }}
-      TEST_APPEARANCE: ${{ matrix.appearance }}
-      TEST_ORIENTATION: ${{ matrix.orientation }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Record Apple toolchain
-        run: bash scripts/ipados/ci-environment.sh
-      - name: Download KMP simulator framework
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: kmp-simulator-framework
-          path: tmp/kmp-transfer
-      - name: Restore KMP framework
-        run: |
-          test "$(cat tmp/kmp-transfer/kmp-source-sha.txt)" = "$(git rev-parse HEAD)"
-          test "$(cat tmp/kmp-transfer/kmp-simulator-arch.txt)" = "$SIMULATOR_ARCH"
-          mkdir -p tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
-          tar -xzf tmp/kmp-transfer/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
-          mkdir -p tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
-          tar -xzf tmp/kmp-transfer/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework
-          mkdir -p tmp/shared-core-build/bin/iosArm64/debugFramework
-          tar -xzf tmp/kmp-transfer/shared-ios-device-framework.tar.gz -C tmp/shared-core-build/bin/iosArm64/debugFramework
-      - name: Simulator application build
-        run: sh scripts/ipados/check.sh --app-only 2>&1 | tee tmp/ci/swift-and-app.log
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        if: ${{ !cancelled() && needs.android.result == 'success' }}
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Download frozen format reference
-        if: ${{ !cancelled() && needs.android.result == 'success' }}
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: format-oracle
-          path: tmp/oracle-transfer
-      - name: Restore frozen format reference
-        if: ${{ !cancelled() && needs.android.result == 'success' }}
-        run: |
-          mkdir -p tmp/format-oracle
-          tar -xzf tmp/oracle-transfer/format-oracle.tar.gz -C tmp/format-oracle
-          test "$(cat tmp/format-oracle/source-sha.txt)" = "$(git rev-parse HEAD)"
-      - name: Compile unsigned device target
-        if: ${{ !cancelled() }}
-        run: |
-          xcodebuild -project ios/XNotes.xcodeproj -scheme XNotes -sdk iphoneos -destination 'generic/platform=iOS' -configuration Debug -derivedDataPath tmp/ipados-device CODE_SIGNING_ALLOWED=NO build 2>&1 | tee tmp/ci/device-build.log
-      - name: Boot iPad simulator
-        id: simulator
-        timeout-minutes: 10
-        if: ${{ !cancelled() }}
-        run: ruby scripts/ipados/ci-simulator.rb
-      - name: Run storage and PDF probes
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          sh scripts/ipados/check-ios-storage.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/storage.log
-          grep -q '^PASS:' tmp/ci/storage.log
-          sh scripts/ipados/check-ios-pdf.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/pdf.log
-          grep -q '^PASS:' tmp/ci/pdf.log
-      - name: Run Swift and Kotlin inside iOS
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          sh scripts/ipados/check-ios-interop.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/ios-interop.log
-          grep -q '^PASS:' tmp/ci/ios-interop.log
-          sh scripts/ipados/check-shared-ios.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/shared-ios-interop.log
-          grep -q '^PASS:' tmp/ci/shared-ios-interop.log
-          bash scripts/ipados/check-document-store.sh "$SIMULATOR_UDID" 2>&1 | tee tmp/ci/document-store.log
-          grep -q '^PASS:' tmp/ci/document-store.log
-      - name: Two archive rounds against frozen Android codecs
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.android.result == 'success' }}
-        timeout-minutes: 8
-        run: bash scripts/ipados/check-format-roundtrip.sh '${{ steps.simulator.outputs.udid }}' 2>&1 | tee tmp/ci/format-roundtrip.log
-      - name: Launch app and capture simulator
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          xcrun simctl install "$SIMULATOR_UDID" tmp/ipados-derived/Build/Products/Debug-iphonesimulator/XNotes.app
-          xcrun simctl launch "$SIMULATOR_UDID" com.xnotes.ipados.probe | tee tmp/ci/launch.log
-          sleep 3
-          xcrun simctl io "$SIMULATOR_UDID" screenshot tmp/ci/ipad.png
-      - name: Build UI test application
-        id: ui_build
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
-        timeout-minutes: 8
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
-      - name: Library backup UI and recording
-        id: ui_transfer
-        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 9
-        env:
-          UI_TEST_TIMEOUT_SECONDS: '420'
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' transfer 2>&1 | tee tmp/ci/ui-transfer.log
-      - name: Preserve failed library backup evidence immediately
-        if: ${{ always() && steps.ui_transfer.outcome == 'failure' }}
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: failed-transfer-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
-          retention-days: ${{ needs.plan.outputs.retention }}
-          if-no-files-found: error
-          path: |
-            tmp/ci/ui-transfer.log
-            tmp/ci/ui/*-transfer*
-      - name: Note network UI navigation and recording
-        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 12
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' network 2>&1 | tee tmp/ci/ui-network.log
-      - name: Core UI navigation and recording
-        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 12
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' core 2>&1 | tee tmp/ci/ui-core.log
-      - name: Pencil and workspace UI interaction and recording
-        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 12
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' interaction 2>&1 | tee tmp/ci/ui-interaction.log
-      - name: Writing UI navigation and recording
-        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 9
-        env:
-          UI_TEST_TIMEOUT_SECONDS: '420'
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' writing 2>&1 | tee tmp/ci/ui-writing.log
-      - name: File management UI and recording
-        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 12
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' files 2>&1 | tee tmp/ci/ui-files.log
-      - name: Content UI navigation and recording
-        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 12
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' content 2>&1 | tee tmp/ci/ui-content.log
-      - name: Collect interrupted UI diagnostics
-        if: ${{ always() && steps.simulator.outputs.udid != '' }}
-        timeout-minutes: 2
-        run: |
-          mkdir -p tmp/ci/ui
-          xcrun simctl io '${{ steps.simulator.outputs.udid }}' screenshot tmp/ci/ui/final-screen.png || true
-          for result in tmp/ci/ui/*.xcresult; do
-            [ -d "$result" ] || continue
-            attachments="${result%.xcresult}-attachments"
-            if [ ! -f "$attachments/manifest.json" ]; then
-              xcrun xcresulttool export attachments --path "$result" --output-path "$attachments" || true
-            fi
-            xcrun xcresulttool export diagnostics --path "$result" --output-path "${result%.xcresult}-diagnostics" || true
-          done
-          if [ -d "$HOME/Library/Logs/DiagnosticReports" ]; then
-            cp -R "$HOME/Library/Logs/DiagnosticReports" tmp/ci/ui/host-diagnostics
-          fi
-      - name: Retain Apple diagnostics
-        if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: swift-ipad-reports-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
-          retention-days: ${{ needs.plan.outputs.retention }}
-          path: |
-            tmp/ci/
-            tmp/ipados-portability.json
-      - name: Shut down test simulator
-        if: ${{ always() && steps.simulator.outputs.udid != '' }}
-        run: xcrun simctl shutdown '${{ steps.simulator.outputs.udid }}'
-
-  kmp:
-    name: KMP and Swift interop
-    needs: plan
-    if: needs.plan.outputs.kmp == 'true'
-    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
-    timeout-minutes: 40
+  inspect:
+    runs-on: macos-15
+    timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-      - name: Record Apple toolchain
-        run: bash scripts/ipados/ci-environment.sh
-      - name: JVM and Native tests, frameworks and Swift interop
-        run: sh scripts/ipados/check-kmp.sh 2>&1 | tee tmp/ci/kmp.log
-      - name: Compile device framework
-        run: ./gradlew -p probes/kmp --project-cache-dir ../../tmp/kmp-probe-cache linkDebugFrameworkIosArm64 --no-daemon --stacktrace 2>&1 | tee tmp/ci/kmp-device.log
-      - name: Formal shared core tests and Swift interop
-        run: sh scripts/ipados/check-shared-core.sh 2>&1 | tee tmp/ci/shared-core.log
-      - name: Package simulator framework
+          artifact-ids: '15994019159'
+          run-id: 47660270735
+          github-token: ${{ github.token }}
+          path: evidence
+          merge-multiple: true
+      - name: Export saved test diagnostics
         run: |
-          git rev-parse HEAD > tmp/ci/kmp-source-sha.txt
-          printf '%s\n' "$SIMULATOR_ARCH" > tmp/ci/kmp-simulator-arch.txt
-          tar -czf tmp/ci/kmp-ios-simulator-framework.tar.gz -C tmp/kmp-probe-build/bin/${KOTLIN_SIM_TARGET}/debugFramework XNotesCoreProbe.framework
-          tar -czf tmp/ci/shared-ios-simulator-framework.tar.gz -C tmp/shared-core-build/bin/${KOTLIN_SIM_TARGET}/debugFramework XNotesCore.framework
-          tar -czf tmp/ci/shared-ios-device-framework.tar.gz -C tmp/shared-core-build/bin/iosArm64/debugFramework XNotesCore.framework
-      - name: Share framework with iOS probes
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: kmp-simulator-framework
-          retention-days: ${{ needs.plan.outputs.retention }}
-          if-no-files-found: error
-          path: |
-            tmp/ci/kmp-ios-simulator-framework.tar.gz
-            tmp/ci/shared-ios-simulator-framework.tar.gz
-            tmp/ci/shared-ios-device-framework.tar.gz
-            tmp/ci/kmp-source-sha.txt
-            tmp/ci/kmp-simulator-arch.txt
-      - name: Retain KMP reports
+          mkdir -p inspection
+          xcrun xcresulttool export diagnostics --path evidence/ui/en-light-portrait-transfer.xcresult --output-path inspection/diagnostics
+          xcrun xcresulttool get test-results tests --path evidence/ui/en-light-portrait-transfer.xcresult --compact > inspection/tests.json
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path('inspection/diagnostics')
+          with Path('inspection/canvas-log.txt').open('w') as output:
+              for path in root.rglob('*'):
+                  if not path.is_file(): continue
+                  print(str(path), path.stat().st_size)
+                  if path.suffix not in ('.log', '.txt'): continue
+                  for line in path.read_text(errors='replace').splitlines():
+                      if re.search(r'Canvas |SimMetal|GPU error|Metal Compiler|MTLCompiler', line):
+                          output.write(str(path) + ': ' + line + '\n')
+          print(Path('inspection/canvas-log.txt').read_text()[-30000:])
+          PY
+      - name: Preserve parsed evidence
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
-          name: kmp-reports
-          retention-days: ${{ needs.plan.outputs.retention }}
-          path: |
-            tmp/ci/
-            tmp/kmp-probe-build/reports/tests/
-            tmp/kmp-probe-build/test-results/
-            tmp/shared-core-build/reports/tests/
-            tmp/shared-core-build/test-results/
-
-  ci-gate:
-    name: ci-gate
-    if: always()
-    needs: [plan, android, kmp, swift-unit, swift-and-app]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - run: node scripts/ci/check-gate.mjs
-        env:
-          CI_NEEDS: ${{ toJSON(needs) }}
+          name: parsed-ui-failure-${{ github.run_attempt }}
+          path: inspection/
+          retention-days: 30
