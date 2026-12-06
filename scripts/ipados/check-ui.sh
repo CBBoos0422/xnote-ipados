@@ -36,10 +36,14 @@ test_status=$?
 set -e
 finish_video
 trap - EXIT
+export_status=0
 if [ -d "tmp/ci/ui/$case_name.xcresult" ]; then
-  xcrun xcresulttool export attachments --path "tmp/ci/ui/$case_name.xcresult" --output-path "tmp/ci/ui/$case_name-attachments"
+  xcrun xcresulttool export attachments --path "tmp/ci/ui/$case_name.xcresult" --output-path "tmp/ci/ui/$case_name-attachments" || export_status=$?
 fi
-test "$test_status" -eq 0
+# 不让中断产生的不完整结果包（例如 xcresulttool 64）覆盖原始超时 124 或测试失败。
+# 测试通过但证据导出失败仍然失败，不能把缺少截图当成成功。
+if [ "$test_status" -ne 0 ]; then exit "$test_status"; fi
+if [ "$export_status" -ne 0 ]; then exit "$export_status"; fi
 test -s "tmp/ci/ui/$case_name.mp4"
 node --input-type=module - "$case_name" "$suite" <<'NODE'
 import fs from 'node:fs';
