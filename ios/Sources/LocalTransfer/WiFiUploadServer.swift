@@ -147,7 +147,10 @@ public final class WiFiUploadServer: @unchecked Sendable {
     }
     private func remove(_ client: Client) {
         guard clients.removeValue(forKey: client.id) != nil else { return }
-        client.timer?.cancel(); client.connection.cancel(); try? client.file?.close()
+        // 连接关闭会让发送端立即观察到 EOF；先完成文件清理与额度归还，再发布这一完成信号。
+        // 所有步骤仍在同一串行队列，迟到的 receive/send 回调无法重复移除。
+        defer { client.connection.cancel() }
+        client.timer?.cancel(); try? client.file?.close()
         if let folder = client.folder { try? FileManager.default.removeItem(at: folder) }
         if let bytes = client.reservation {
             accepted -= 1; reserved -= bytes; client.reservation = nil

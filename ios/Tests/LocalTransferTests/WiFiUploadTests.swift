@@ -73,12 +73,16 @@ final class WiFiUploadTests: XCTestCase, @unchecked Sendable {
         // 超过文件数量上限的截断重试不能消耗收件箱名额。
         for _ in 0..<11 {
             let response = try await request(length: 1000, body: "partial")
-            XCTAssertTrue(response.isEmpty)
+            XCTAssertTrue(response.isEmpty, response)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty,
+                          "Interrupted upload must be cleaned before the peer observes EOF")
         }
         // 预留 1 GB 后中断三次，也不能累积超过 2 GB 的虚假占用。
         for _ in 0..<3 {
             let response = try await request(length: UploadRequest.maximumBytes, body: "partial")
-            XCTAssertTrue(response.isEmpty)
+            XCTAssertTrue(response.isEmpty, response)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty,
+                          "Large reservation must be cleaned before the peer observes EOF")
         }
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
         for _ in 0..<10 {
