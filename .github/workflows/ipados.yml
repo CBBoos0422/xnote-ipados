@@ -245,9 +245,9 @@ jobs:
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' interaction 2>&1 | tee tmp/ci/ui-interaction.log
       - name: Writing UI navigation and recording
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 6
+        timeout-minutes: 9
         env:
-          UI_TEST_TIMEOUT_SECONDS: '240'
+          UI_TEST_TIMEOUT_SECONDS: '420'
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' writing 2>&1 | tee tmp/ci/ui-writing.log
       - name: Content UI navigation and recording
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}

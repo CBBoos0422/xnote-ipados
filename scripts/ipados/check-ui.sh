@@ -9,8 +9,13 @@ suite="${2:-all}"
 case "$suite" in all|build|core|interaction|content|writing|network|transfer) ;; *) echo "Unknown UI suite: $suite" >&2; exit 2 ;; esac
 default_timeout=600
 if [ "$suite" = all ]; then default_timeout=3600; fi
+if [ "$suite" = writing ]; then default_timeout=420; fi
 mkdir -p tmp/ci/ui
 options=(-project ios/XNotes.xcodeproj -scheme XNotes -destination "platform=iOS Simulator,id=$udid" -configuration Debug -derivedDataPath tmp/ipados-ui CODE_SIGNING_ALLOWED=NO "ARCHS=$SIMULATOR_ARCH" ONLY_ACTIVE_ARCH=YES 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG XNOTES_UI_TESTING' -parallel-testing-enabled NO)
+if [ "$suite" = writing ]; then
+  # 用例仍限 240 秒；进程另留启动与 xcresult 收尾时间，避免已通过的用例被归档开销中断。
+  options+=(-test-timeouts-enabled YES -default-test-execution-time-allowance 240 -maximum-test-execution-time-allowance 240)
+fi
 if [ "$suite" = all ] || [ "$suite" = build ]; then
   xcodebuild "${options[@]}" build-for-testing
 fi
