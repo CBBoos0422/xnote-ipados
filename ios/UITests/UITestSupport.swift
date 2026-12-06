@@ -7,31 +7,23 @@ func prepareUITestApp(_ app: XCUIApplication) {
     app.launchEnvironment["MTL_DEBUG_LAYER"] = "1"
 }
 
-/// 使用已聚焦输入框和软键盘逐键清空，避免修饰键、编辑菜单或混合退格/文字事件丢失。
+/// 通过用户可见的清空按钮替换名称，独立验证清空、空名称禁用和真实键盘输入。
 @MainActor
 func replaceUITestText(_ field: XCUIElement, with text: String, in app: XCUIApplication,
                        file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertTrue(field.waitForExistence(timeout: 5), file: file, line: line)
-    guard let current = field.value as? String else {
-        XCTFail("Expected a text field value", file: file, line: line)
-        return
-    }
-    field.tap()
-    // 键盘出现后重新读取控件坐标，点按文字右侧，避免键盘引发布局变化留下旧坐标。
-    field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
-    let delete = app.keyboards.keys["delete"]
-    guard delete.waitForExistence(timeout: 5) else {
-        XCTFail("Software keyboard delete key unavailable: \(app.debugDescription)", file: file, line: line)
-        return
-    }
-    if current != field.placeholderValue {
-        for _ in current { delete.tap() }
-    }
+    let clear = app.buttons["files.clearName"]
+    XCTAssertTrue(clear.waitForExistence(timeout: 5), file: file, line: line)
+    XCTAssertTrue(clear.isEnabled, file: file, line: line)
+    clear.tap()
     let cleared = field.value as? String
     guard cleared == "" || cleared == field.placeholderValue else {
         XCTFail("Name was not cleared: \(cleared ?? "<nil>")", file: file, line: line)
         return
     }
+    XCTAssertFalse(app.buttons["files.save"].isEnabled, file: file, line: line)
+    field.tap()
     field.typeText(text)
     XCTAssertEqual(field.value as? String, text, file: file, line: line)
+    XCTAssertTrue(app.buttons["files.save"].isEnabled, file: file, line: line)
 }

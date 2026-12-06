@@ -14,6 +14,13 @@ final class LibraryManagementTests: XCTestCase {
         let original = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.document.", old)).firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 20)); let rowID = original.identifier
         original.press(forDuration: 1); app.buttons["files.rename"].tap()
+        XCTAssertTrue(app.buttons["files.clearName"].waitForExistence(timeout: 5))
+        app.buttons["files.clearName"].tap()
+        XCTAssertFalse(app.buttons["files.save"].isEnabled)
+        app.buttons["files.cancel"].tap()
+        XCTAssertTrue(app.buttons[rowID].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons[rowID].label, old)
+        app.buttons[rowID].press(forDuration: 1); app.buttons["files.rename"].tap()
         let name = "Notebook-" + String(UUID().uuidString.prefix(6))
         let field = app.textFields["files.name"]
         replaceUITestText(field, with: name, in: app)

@@ -98,6 +98,7 @@
 "files.parent" = "上级文件夹";
 "files.rename" = "重命名";
 "files.name" = "名称";
+"files.clearName" = "清空名称";
 "files.save" = "保存名称";
 "files.nameFailed" = "名称未能保存，请检查名称或文件夹后重试。";
 "files.move" = "移动到文件夹";

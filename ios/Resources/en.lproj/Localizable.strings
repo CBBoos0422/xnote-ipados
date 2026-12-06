@@ -98,6 +98,7 @@
 "files.parent" = "Parent folder";
 "files.rename" = "Rename";
 "files.name" = "Name";
+"files.clearName" = "Clear name";
 "files.save" = "Save name";
 "files.nameFailed" = "The name could not be saved. Check the name or folder, then try again.";
 "files.move" = "Move to folder";
