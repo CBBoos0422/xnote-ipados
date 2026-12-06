@@ -60,6 +60,7 @@ struct LibraryTransferSheet: View {
     @State private var sharing: SharedArchive?
     @State private var exportURL: URL?
     @State private var previousConfirmation = false
+    @State private var discarding: ReceivedUpload?
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
     var body: some View {
         NavigationView {
@@ -101,10 +102,16 @@ struct LibraryTransferSheet: View {
                             action("wifi.start", symbol: "wifi") { wifi.start() }
                         }
                         Text("wifi.limits").foregroundColor(palette.secondary)
-                        if !wifi.files.isEmpty { Text("wifi.inbox").font(.system(size: TextSize.heading, weight: .semibold)) }
+                        if !wifi.files.isEmpty {
+                            Text("wifi.inbox").font(.system(size: TextSize.heading, weight: .semibold))
+                            Text(String(format: NSLocalizedString("wifi.receivedCount", comment: ""), wifi.files.count)).foregroundColor(palette.secondary)
+                        } else { Text("wifi.emptyInbox").foregroundColor(palette.secondary) }
                         ForEach(wifi.files) { item in
                             VStack(alignment: .leading, spacing: Space.s4) {
                                 Text(item.name).lineLimit(3)
+                                if let bytes = try? item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)).foregroundColor(palette.secondary)
+                                }
                                 HStack {
                                     Button {
                                         wifi.stop()
@@ -113,7 +120,7 @@ struct LibraryTransferSheet: View {
                                     } label: {
                                         Text(LocalizedStringKey(item.url.pathExtension.lowercased() == "xnotebook" ? "backup.review" : "wifi.import"))
                                     }.buttonStyle(WorkspaceButtonStyle(selected: true))
-                                    Button("wifi.discard") { run { try wifi.discard(item) } }.buttonStyle(WorkspaceButtonStyle())
+                                    Button("wifi.discard") { discarding = item }.buttonStyle(WorkspaceButtonStyle())
                                 }
                             }.padding(Space.s8).frame(maxWidth: .infinity, alignment: .leading).background(palette.surface)
                                 .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
@@ -142,6 +149,9 @@ struct LibraryTransferSheet: View {
             .confirmationDialog("backup.previousConfirm", isPresented: $previousConfirmation, titleVisibility: .visible) {
                 Button("backup.previous") { run { wifi.stop(); try await library.previousLibrary(); message = "backup.restored" } }.accessibilityIdentifier("backup.confirmPrevious")
             }
+            .confirmationDialog("wifi.discardConfirm", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }), titleVisibility: .visible, presenting: discarding) { item in
+                Button("wifi.discard", role: .destructive) { run { try wifi.discard(item); message = "wifi.removed" } }
+            } message: { item in Text(item.name) }
             .onChange(of: phase) { if $0 != .active { wifi.stop() } }
             .onDisappear { wifi.stop(); cleanupExport() }
     }
@@ -152,7 +162,15 @@ struct LibraryTransferSheet: View {
     private func review(_ url: URL) { run { let (staged, summary) = try await library.stageLibrary(url); pending = PendingLibraryRestore(url: staged, summary: summary) } }
     private func run(_ action: @escaping () async throws -> Void) {
         guard !busy else { return }; busy = true; message = "backup.working"
-        Task { defer { busy = false }; do { try await action() } catch LibraryBackupError.libraryBusy { message = "backup.busy" } catch { message = "backup.failed" } }
+        Task {
+            defer { busy = false }
+            do { try await action() }
+            catch LibraryBackupError.libraryBusy { message = "backup.busy" }
+            catch LibraryBackupError.unsupportedVersion { message = "backup.newerVersion" }
+            catch LibraryBackupError.missingResource { message = "backup.missingResource" }
+            catch DocumentStoreError.duplicateDocument { message = "wifi.duplicate" }
+            catch { message = "backup.failed" }
+        }
     }
     private func cleanupExport() { if let exportURL { try? FileManager.default.removeItem(at: exportURL.deletingLastPathComponent()); self.exportURL = nil } }
 }

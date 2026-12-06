@@ -218,3 +218,10 @@
 "wifi.import" = "Import note";
 "wifi.discard" = "Remove file";
 "wifi.imported" = "File imported into your library.";
+"wifi.receivedCount" = "%d files · Select a file to import or review";
+"wifi.emptyInbox" = "Received files will appear here. Uploading does not import or replace notes automatically.";
+"wifi.discardConfirm" = "Remove this received file? This does not delete notes already imported into your library.";
+"wifi.removed" = "Received file removed. Notes in your library are unchanged.";
+"wifi.duplicate" = "This note is already in your library. The existing note is unchanged; the received file is kept for review.";
+"backup.newerVersion" = "This backup uses a newer format. Update XNotes before restoring it; your current library is unchanged.";
+"backup.missingResource" = "An original PDF is missing from the backup or library. Relink the PDF before exporting, or choose a complete backup.";

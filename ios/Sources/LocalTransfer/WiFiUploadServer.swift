@@ -27,6 +27,8 @@ public final class WiFiUploadServer: @unchecked Sendable {
         var header = Data(), request: UploadRequest?, file: FileHandle?, folder: URL?, part: URL?, received = 0
         var timer: DispatchWorkItem?
         var responding = false
+        // 完成前只是预留；拒绝、断连和停止都归还，成功发布后转为收件箱占用。
+        var reservation: Int?
         init(_ connection: NWConnection) { self.connection = connection }
     }
     public init(directory: URL, callback: @escaping @Sendable (Event) -> Void) { self.directory = directory; self.callback = callback }
@@ -87,7 +89,17 @@ public final class WiFiUploadServer: @unchecked Sendable {
                 if client.responding { return }
                 guard self.clients[client.id] != nil else { return }
                 if complete { self.remove(client) } else if client.received != client.request?.length { self.receive(client) }
-            } catch { self.respond(client, status: "400 Bad Request", body: "Upload rejected. Check file, size and access link.") }
+            } catch {
+                let response: (String, String)
+                switch error {
+                case UploadError.unauthorized: response = ("403 Forbidden", "接收链接已失效或来源不符，请重新复制完整链接。 / Copy the current receive link from iPad.")
+                case UploadError.tooLarge: response = ("413 Content Too Large", "容量不足，请先在 iPad 导入或移除收件，再重新开启接收。 / Inbox full or file too large. Import or remove received files on iPad, then restart receiving.")
+                case UploadError.unsupported: response = ("415 Unsupported Media Type", "文件格式或名称不受支持。 / Unsupported file type or filename.")
+                case UploadError.malformed: response = ("400 Bad Request", "上传数据不完整或格式有误。 / Invalid upload data.")
+                default: response = ("500 Internal Server Error", "无法保存，请检查 iPad 存储空间。 / Unable to save. Check iPad storage.")
+                }
+                self.respond(client, status: response.0, body: response.1)
+            }
         }
     }
     private func consume(_ data: Data, _ client: Client) throws {
@@ -102,6 +114,7 @@ public final class WiFiUploadServer: @unchecked Sendable {
             if request.page { guard body.isEmpty else { throw UploadError.malformed }; respond(client, status: "200 OK", body: Self.page, html: true); return }
             guard accepted < 10, reserved <= 2 * UploadRequest.maximumBytes - request.length else { throw UploadError.tooLarge }
             accepted += 1; reserved += request.length
+            client.reservation = request.length
             let folder = directory.appendingPathComponent(client.id.uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false); client.folder = folder
             let part = folder.appendingPathComponent(".upload.part"); client.part = part
@@ -115,7 +128,7 @@ public final class WiFiUploadServer: @unchecked Sendable {
             guard let folder = client.folder, let part = client.part, let name = request.filename else { throw UploadError.malformed }
             let target = folder.appendingPathComponent(name)
             try FileManager.default.moveItem(at: part, to: target)
-            client.folder = nil; client.part = nil
+            client.folder = nil; client.part = nil; client.reservation = nil
             callback(.uploaded(ReceivedUpload(id: client.id, url: target)))
             respond(client, status: "201 Created", body: "Received. Confirm import on your iPad. / 已接收，请在 iPad 上确认导入。")
         }
@@ -136,13 +149,21 @@ public final class WiFiUploadServer: @unchecked Sendable {
         guard clients.removeValue(forKey: client.id) != nil else { return }
         client.timer?.cancel(); client.connection.cancel(); try? client.file?.close()
         if let folder = client.folder { try? FileManager.default.removeItem(at: folder) }
+        if let bytes = client.reservation {
+            accepted -= 1; reserved -= bytes; client.reservation = nil
+        }
     }
     public static func received(in directory: URL) throws -> [ReceivedUpload] {
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
-        return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).compactMap { folder in
+        return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]).compactMap { folder in
             guard let id = UUID(uuidString: folder.lastPathComponent) else { return nil }
-            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
-            guard let file = files.first(where: { UploadRequest.validFilename($0.lastPathComponent) }), try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return nil }
+            let attributes = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard attributes.isDirectory == true, attributes.isSymbolicLink != true else { return nil }
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            // 一次上传只发布一个普通文件。异常目录留在原处，不能任取一个文件或跟随链接导入。
+            guard files.count == 1, let file = files.first, UploadRequest.validFilename(file.lastPathComponent) else { return nil }
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
             return ReceivedUpload(id: id, url: file)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -182,9 +203,33 @@ public final class WiFiUploadServer: @unchecked Sendable {
     <title>XNotes · Wi-Fi 上传</title><style>
     :root{color-scheme:light dark}*{box-sizing:border-box}body{font:17px/1.6 system-ui,sans-serif;margin:0;background:#fff;color:#000}main{max-width:640px;margin:8vh auto;padding:24px}h1{font-size:32px;margin-bottom:8px}p{color:#666}input,button{font:inherit;min-height:48px;width:100%;margin:12px 0;border:1px solid #888;border-radius:12px;padding:12px;background:transparent;color:inherit}button{background:#000;color:#fff}button:disabled{opacity:.45}progress{width:100%;accent-color:#666}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere} @media(prefers-color-scheme:dark){body{background:#000;color:#fff}button{background:#fff;color:#000}p{color:#aaa}}</style>
     <main><h1>发送到 iPad</h1><p>Send to iPad · PDF / XNotes / 整库备份<br>同一 Wi-Fi，保持 iPad 接收页面打开。单文件最多 1 GB，每次最多 10 个文件、合计 2 GB。连接使用局域网 HTTP，请使用可信网络。</p>
-    <input aria-label="选择文件 / Choose file" id="file" type="file" accept=".pdf,.xnote,.xcanvas,.xnotebook"><button id="send">上传 / Upload</button><progress id="progress" value="0" max="100"></progress><output id="status" role="status"></output><p>上传完成后，在 iPad 上确认导入。上传备份不会自动替换笔记库。</p></main>
-    <script>const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);const file=document.querySelector('#file'),send=document.querySelector('#send'),status=document.querySelector('#status'),progress=document.querySelector('#progress');
-    if(!/^[0-9a-fA-F]{64}$/.test(token)){send.disabled=true;status.textContent='请复制 iPad 上的完整接收链接 / Open the complete link from iPad.'}
-    send.onclick=()=>{const f=file.files[0];if(!f||f.size===0||f.size>1073741824){status.textContent='请选择不超过 1 GB 的文件 / Select a file up to 1 GB.';return}send.disabled=true;progress.value=0;status.textContent='上传中 / Uploading…';const request=new XMLHttpRequest();request.open('POST','/upload');request.timeout=300000;request.setRequestHeader('X-Upload-Token',token);request.setRequestHeader('X-Filename',encodeURIComponent(f.name));request.setRequestHeader('Content-Type','application/octet-stream');request.upload.onprogress=e=>{if(e.lengthComputable)progress.value=e.loaded/e.total*100};request.onload=()=>{status.textContent=request.status===201?request.responseText:'上传被拒绝，请检查格式、容量或重新打开接收链接。 / Upload rejected.';send.disabled=false};request.onerror=request.ontimeout=()=>{status.textContent='连接中断，请检查 iPad 接收状态。 / Connection interrupted.';send.disabled=false};request.send(f)};</script></html>
+    <input aria-label="选择文件 / Choose files" id="file" type="file" multiple accept=".pdf,.xnote,.xcanvas,.xnotebook"><button id="send" disabled>上传所选文件 / Upload selected files</button><button id="cancel" hidden>停止上传 / Stop uploading</button><progress aria-label="当前文件进度 / Current file progress" id="progress" value="0" max="100"></progress><output id="status" role="status"></output><ul id="queue" aria-label="上传队列 / Upload queue"></ul><p>文件将逐个上传；完成后在 iPad 确认导入。上传备份不会自动替换笔记库。停止或断线时请先检查 iPad 收件，已收到的文件不会撤回。</p></main>
+    <script>
+    const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);
+    const file=document.querySelector('#file'),send=document.querySelector('#send'),cancel=document.querySelector('#cancel'),status=document.querySelector('#status'),progress=document.querySelector('#progress'),queue=document.querySelector('#queue');
+    const validToken=/^[0-9a-fA-F]{64}$/.test(token);let active=null,busy=false;
+    if(!validToken)status.textContent='请复制 iPad 上的完整接收链接 / Open the complete link from iPad.';
+    file.onchange=()=>{if(busy)return;queue.replaceChildren();progress.value=0;send.disabled=!validToken||!file.files.length;if(validToken)status.textContent='已选择 '+file.files.length+' 个文件 / Files selected';};
+    send.onclick=()=>{
+      if(busy||!validToken)return;
+      const files=Array.from(file.files);
+      if(!files.length||files.length>10||files.reduce((n,f)=>n+f.size,0)>2147483648||files.some(f=>f.size<=0||f.size>1073741824||!/\.(pdf|xnote|xcanvas|xnotebook)$/i.test(f.name)||new TextEncoder().encode(f.name).length>200||/^[.]|[\\/:\x00-\x1f\x7f]/.test(f.name))){status.textContent='请选择 1–10 个支持的文件，每个最多 1 GB，合计最多 2 GB；文件名不可超过 200 字节或包含路径。 / Check file types, names and size limits.';return;}
+      queue.replaceChildren();const rows=files.map(f=>{const row=document.createElement('li');row.textContent=f.name+' — 等待 / Waiting';queue.append(row);return row;});
+      busy=true;file.disabled=true;send.disabled=true;cancel.hidden=false;
+      const finish=message=>{busy=false;active=null;file.disabled=false;file.value='';cancel.hidden=true;status.textContent=message;};
+      const next=index=>{
+        if(index===files.length){finish('全部已收到，请在 iPad 确认导入。 / All received. Confirm import on iPad.');return;}
+        const f=files[index],request=new XMLHttpRequest();active=request;progress.value=0;
+        status.textContent=(index+1)+' / '+files.length+' · '+f.name;rows[index].textContent=f.name+' — 上传中 / Uploading';
+        request.open('POST','/upload');request.timeout=300000;request.setRequestHeader('X-Upload-Token',token);request.setRequestHeader('X-Filename',encodeURIComponent(f.name));request.setRequestHeader('Content-Type','application/octet-stream');
+        request.upload.onprogress=e=>{if(active===request&&e.lengthComputable)progress.value=e.loaded/e.total*100;};
+        const failed=message=>{if(active!==request)return;rows[index].textContent=f.name+' — 未确认 / Not confirmed';for(let i=index+1;i<rows.length;i++)rows[i].textContent=files[i].name+' — 未发送 / Not sent';finish(message+' 已收到的文件会保留，请先检查 iPad 收件再重试。 / Check the iPad inbox before retrying.');};
+        request.onload=()=>{if(active!==request)return;if(request.status!==201){failed(request.responseText||'上传被拒绝 / Upload rejected');return;}progress.value=100;rows[index].textContent=f.name+' — 已收到 / Received';next(index+1);};
+        request.onerror=request.ontimeout=()=>failed('连接中断 / Connection interrupted.');request.onabort=()=>failed('上传已停止 / Upload stopped.');
+        request.send(f);
+      };next(0);
+    };
+    cancel.onclick=()=>{if(active)active.abort();};
+    </script></html>
     """#
 }

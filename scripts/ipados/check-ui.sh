@@ -6,7 +6,9 @@ cd "$(dirname "$0")/../.."
 udid="$1"
 case_name="${TEST_CASE_NAME:-en-light-portrait}"
 suite="${2:-all}"
-case "$suite" in all|build|core|content|writing|network|transfer) ;; *) echo "Unknown UI suite: $suite" >&2; exit 2 ;; esac
+case "$suite" in all|build|core|interaction|content|writing|network|transfer) ;; *) echo "Unknown UI suite: $suite" >&2; exit 2 ;; esac
+default_timeout=600
+if [ "$suite" = all ]; then default_timeout=3600; fi
 mkdir -p tmp/ci/ui
 options=(-project ios/XNotes.xcodeproj -scheme XNotes -destination "platform=iOS Simulator,id=$udid" -configuration Debug -derivedDataPath tmp/ipados-ui CODE_SIGNING_ALLOWED=NO "ARCHS=$SIMULATOR_ARCH" ONLY_ACTIVE_ARCH=YES 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG XNOTES_UI_TESTING' -parallel-testing-enabled NO)
 if [ "$suite" = all ] || [ "$suite" = build ]; then
@@ -28,7 +30,8 @@ finish_video() {
 }
 trap finish_video EXIT
 set +e
-TEST_RUNNER_TEST_LANGUAGE="${TEST_LANGUAGE:-en}" TEST_RUNNER_TEST_ORIENTATION="${TEST_ORIENTATION:-portrait}" xcodebuild "${options[@]}" -resultBundlePath "tmp/ci/ui/$case_name.xcresult" test-without-building
+# 内部期限短于 Actions 步骤期限，为中断、录像收尾和失败证据导出预留时间。
+TEST_RUNNER_TEST_LANGUAGE="${TEST_LANGUAGE:-en}" TEST_RUNNER_TEST_ORIENTATION="${TEST_ORIENTATION:-portrait}" node scripts/ci/run-bounded.mjs "${UI_TEST_TIMEOUT_SECONDS:-$default_timeout}" xcodebuild "${options[@]}" -resultBundlePath "tmp/ci/ui/$case_name.xcresult" test-without-building
 test_status=$?
 set -e
 finish_video

@@ -8,8 +8,12 @@ export const uiSuites = {
     screenshots: ['23-library-transfer_', '24-library-restore_']
   },
   core: {
-    tests: ['DocumentLibraryTests', 'PageManagementTests', 'PagedInkTests', 'ProbeNavigationTests', 'WorkspaceTests'],
-    screenshots: ['01-input_', '02-pdf-empty_', '03-relaunch_', '01-document-created_', '02-document-saved_', '03-document-reopened_', '04-background-save-reopened_', '05-page-history-reopened_', '06-paged-ink-reopened_', '07-workspace-home_', '08-workspace-floating-tools_', '09-workspace-sidebar_', '10-workspace-rotated_', '15-page-management_', '17-pencil-contact_', '18-workspace-focus_']
+    tests: ['DocumentLibraryTests', 'PageManagementTests', 'ProbeNavigationTests'],
+    screenshots: ['01-input_', '02-pdf-empty_', '03-relaunch_', '01-document-created_', '02-document-saved_', '03-document-reopened_', '04-background-save-reopened_', '05-page-history-reopened_', '15-page-management_']
+  },
+  interaction: {
+    tests: ['PagedInkTests', 'WorkspaceTests'],
+    screenshots: ['06-paged-ink-reopened_', '07-workspace-home_', '08-workspace-floating-tools_', '09-workspace-sidebar_', '10-workspace-rotated_', '17-pencil-contact_', '18-workspace-focus_']
   },
   content: {
     tests: ['CanvasLayersTests', 'DrawingToolsTests', 'LibraryManagementTests', 'PDFNavigationRecoveryTests', 'PDFWorkspaceTests'],

@@ -112,4 +112,31 @@ final class LibraryBackupTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(try location.directory(), candidate.directory)
         try location.switchBack(expectedDirectory: candidate.directory); XCTAssertEqual(try location.directory(), target)
     }
+    func testCorruptPreviousLibraryIsRejectedBeforeChangingSelection() async throws {
+        let source = try root(), target = try root(); defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: target) }
+        let (repo, catalog, pdf, _, _) = try await fixture(source)
+        let backup = LibraryBackup(validator: Self.validator), archive = source.appendingPathComponent("whole.xnotebook")
+        try await backup.export(repository: repo, catalog: catalog, pdfStore: pdf, to: archive)
+        let location = LibraryLocation(support: target), first = try location.newCandidate(), second = try location.newCandidate()
+        _ = try await backup.prepareRestore(archive, into: first.directory)
+        _ = try await backup.prepareRestore(archive, into: second.directory)
+        try location.activate(first.id, expectedDirectory: target)
+        try location.activate(second.id, expectedDirectory: first.directory)
+        let index = first.directory.appendingPathComponent("XNotesCatalog/catalog.json"), original = try Data(contentsOf: index)
+        let selectionURL = target.appendingPathComponent("library-selection.json"), selection = try Data(contentsOf: selectionURL)
+        for damaged in [Data("truncated".utf8), Data("{\"version\":99,\"entries\":{},\"folders\":{},\"links\":[]}".utf8)] {
+            try damaged.write(to: index)
+            XCTAssertThrowsError(try location.switchBack(expectedDirectory: second.directory))
+            XCTAssertEqual(try Data(contentsOf: selectionURL), selection)
+            XCTAssertEqual(try location.directory(), second.directory)
+        }
+        try original.write(to: index)
+        let marker = first.directory.appendingPathComponent("library-ready.json")
+        try Data("{\"version\":99}".utf8).write(to: marker)
+        XCTAssertThrowsError(try location.switchBack(expectedDirectory: second.directory))
+        XCTAssertEqual(try Data(contentsOf: selectionURL), selection)
+        try Data("{\"version\":1}".utf8).write(to: marker)
+        try location.switchBack(expectedDirectory: second.directory)
+        XCTAssertEqual(try location.directory(), first.directory)
+    }
 }

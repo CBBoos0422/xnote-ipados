@@ -227,22 +227,30 @@ jobs:
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
       - name: Library backup UI and recording
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 6
+        timeout-minutes: 8
+        env:
+          UI_TEST_TIMEOUT_SECONDS: '360'
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' transfer 2>&1 | tee tmp/ci/ui-transfer.log
       - name: Note network UI navigation and recording
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' network 2>&1 | tee tmp/ci/ui-network.log
       - name: Core UI navigation and recording
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' core 2>&1 | tee tmp/ci/ui-core.log
+      - name: Pencil and workspace UI interaction and recording
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
+        timeout-minutes: 12
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' interaction 2>&1 | tee tmp/ci/ui-interaction.log
       - name: Writing UI navigation and recording
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 6
+        env:
+          UI_TEST_TIMEOUT_SECONDS: '240'
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' writing 2>&1 | tee tmp/ci/ui-writing.log
       - name: Content UI navigation and recording
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' content 2>&1 | tee tmp/ci/ui-content.log
       - name: Collect interrupted UI diagnostics

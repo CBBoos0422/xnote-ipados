@@ -218,3 +218,10 @@
 "wifi.import" = "导入笔记";
 "wifi.discard" = "移除文件";
 "wifi.imported" = "文件已导入笔记库。";
+"wifi.receivedCount" = "%d 个文件 · 选择文件导入或查看恢复内容";
+"wifi.emptyInbox" = "上传完成的文件会显示在这里。接收不会自动导入或替换笔记。";
+"wifi.discardConfirm" = "移除此接收文件？已经导入笔记库的笔记不会删除。";
+"wifi.removed" = "接收文件已移除，笔记库内容未改变。";
+"wifi.duplicate" = "笔记库中已存在这篇笔记，原笔记未被覆盖；接收文件仍保留，可检查后移除。";
+"backup.newerVersion" = "此备份使用了更新的格式，请升级 XNotes 后恢复。当前笔记库未改变。";
+"backup.missingResource" = "备份或笔记库缺少 PDF 原件。请重新关联原件后导出，或选择完整备份。";

@@ -41,9 +41,8 @@ public struct LibraryLocation: Sendable {
         return (id, url)
     }
     public func activate(_ id: String, expectedDirectory: URL) throws {
-        let next = try directory(id)
-        guard FileManager.default.fileExists(atPath: next.appendingPathComponent("library-ready.json").path),
-              try directory() == expectedDirectory.standardizedFileURL else { throw LibraryBackupError.changedLibrary }
+        guard try directory() == expectedDirectory.standardizedFileURL else { throw LibraryBackupError.changedLibrary }
+        try validateSwitchTarget(id)
         let old = try selection()
         guard old.current != id else { throw LibraryBackupError.changedLibrary }
         try write(JSONEncoder().encode(Selection(current: id, previous: old.current, hasPrevious: true)), pointer)
@@ -52,9 +51,29 @@ public struct LibraryLocation: Sendable {
         let old = try selection()
         guard old.hasPrevious else { throw LibraryBackupError.noPreviousLibrary }
         guard try directory() == expectedDirectory.standardizedFileURL else { throw LibraryBackupError.changedLibrary }
-        if let id = old.previous {
-            guard FileManager.default.fileExists(atPath: try directory(id).appendingPathComponent("library-ready.json").path) else { throw LibraryBackupError.invalidBackup }
-        }
+        try validateSwitchTarget(old.previous)
         try write(JSONEncoder().encode(Selection(current: old.previous, previous: old.current, hasPrevious: true)), pointer)
+    }
+    /// 旧库在保留期间也可能损坏。先检查可打开的目录和目录索引，再修改选择指针；
+    /// 不能先切到坏库，等 loadLocation 失败后才让用户看到空白首页。
+    private func validateSwitchTarget(_ id: String?) throws {
+        let target = try directory(id), files = FileManager.default
+        let documents = target.appendingPathComponent("XNotesDocuments")
+        let catalog = target.appendingPathComponent("XNotesCatalog/catalog.json")
+        if id != nil {
+            struct Ready: Decodable { let version: Int }
+            guard (try? documents.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                  let marker = try? Data(contentsOf: target.appendingPathComponent("library-ready.json")),
+                  (try? JSONDecoder().decode(Ready.self, from: marker).version) == 1,
+                  files.fileExists(atPath: catalog.path) else { throw LibraryBackupError.invalidBackup }
+        }
+        if files.fileExists(atPath: catalog.path) {
+            do { try DocumentCatalog.validate(JSONDecoder().decode(CatalogSnapshot.self, from: Data(contentsOf: catalog))) }
+            catch { throw LibraryBackupError.invalidBackup }
+        } else if files.fileExists(atPath: documents.path) {
+            // 尚未创建笔记的旧版空库可以没有 catalog；有文档却缺索引时不得按空目录发布。
+            let entries = try files.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)
+            guard !entries.contains(where: { UUID(uuidString: $0.lastPathComponent) != nil }) else { throw LibraryBackupError.invalidBackup }
+        }
     }
 }
