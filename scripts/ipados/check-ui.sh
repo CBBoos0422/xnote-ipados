@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 udid="$1"
 case_name="${TEST_CASE_NAME:-en-light-portrait}"
 suite="${2:-all}"
-case "$suite" in all|build|core|interaction|content|writing|network|transfer) ;; *) echo "Unknown UI suite: $suite" >&2; exit 2 ;; esac
+case "$suite" in all|build|core|interaction|content|files|writing|network|transfer) ;; *) echo "Unknown UI suite: $suite" >&2; exit 2 ;; esac
 default_timeout=600
 if [ "$suite" = all ]; then default_timeout=3600; fi
 if [ "$suite" = writing ]; then default_timeout=420; fi

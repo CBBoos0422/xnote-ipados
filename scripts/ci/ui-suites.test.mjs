@@ -8,6 +8,7 @@ test('UI sharding retains every test class and unique screenshot', () => {
   const screenshots = Object.values(uiSuites).flatMap(suite => suite.screenshots);
   assert.equal(new Set(screenshots).size, screenshots.length);
   assert.deepEqual(uiSuites.interaction.tests, ['PagedInkTests', 'WorkspaceTests']);
+  assert.deepEqual(uiSuites.files.tests, ['LibraryManagementTests']);
 });
 test('the workflow runs every UI suite against a successfully built test application', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/ipados.yml', import.meta.url), 'utf8');

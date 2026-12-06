@@ -260,6 +260,10 @@ jobs:
         env:
           UI_TEST_TIMEOUT_SECONDS: '420'
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' writing 2>&1 | tee tmp/ci/ui-writing.log
+      - name: File management UI and recording
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
+        timeout-minutes: 12
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' files 2>&1 | tee tmp/ci/ui-files.log
       - name: Content UI navigation and recording
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 12

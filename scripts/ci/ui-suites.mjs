@@ -16,8 +16,12 @@ export const uiSuites = {
     screenshots: ['06-paged-ink-reopened_', '07-workspace-home_', '08-workspace-floating-tools_', '09-workspace-sidebar_', '10-workspace-rotated_', '17-pencil-contact_', '18-workspace-focus_']
   },
   content: {
-    tests: ['CanvasLayersTests', 'DrawingToolsTests', 'LibraryManagementTests', 'PDFNavigationRecoveryTests', 'PDFWorkspaceTests'],
-    screenshots: ['11-pdf-ink-portable_', '12-canvas-layers_', '13-brush-lasso_', '14-pdf-pages-recovered_', '16-library-management_']
+    tests: ['CanvasLayersTests', 'DrawingToolsTests', 'PDFNavigationRecoveryTests', 'PDFWorkspaceTests'],
+    screenshots: ['11-pdf-ink-portable_', '12-canvas-layers_', '13-brush-lasso_', '14-pdf-pages-recovered_']
+  },
+  files: {
+    tests: ['LibraryManagementTests'],
+    screenshots: ['16-library-management_']
   },
   writing: {
     tests: ['WritingBrushTests'],
