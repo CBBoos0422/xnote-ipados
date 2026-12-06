@@ -27,7 +27,7 @@ func replaceUITestText(_ field: XCUIElement, with text: String, in app: XCUIAppl
     XCTAssertTrue(app.buttons["files.save"].isEnabled, file: file, line: line)
 }
 
-/// 每个键盘事件只发送一次，确认界面接收该字符后再输入下一字符；丢字立即失败，不补字重试。
+/// 整段键盘输入只发送一次，再等待完整值进入辅助功能树；不补字、不重试或直接修改模型。
 @MainActor
 func typeUITestName(_ field: XCUIElement, text: String,
                     file: StaticString = #filePath, line: UInt = #line) {
@@ -38,14 +38,10 @@ func typeUITestName(_ field: XCUIElement, text: String,
         return
     }
     field.tap()
-    var expected = ""
-    for character in text {
-        field.typeText(String(character))
-        expected.append(character)
-        let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: field)
-        guard XCTWaiter.wait(for: [visible], timeout: 5) == .completed else {
-            XCTFail("Keyboard input mismatch: expected \(expected), received \(field.value as? String ?? "<nil>")", file: file, line: line)
-            return
-        }
+    field.typeText(text)
+    let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)
+    guard XCTWaiter.wait(for: [visible], timeout: 30) == .completed else {
+        XCTFail("Keyboard input mismatch: expected \(text), received \(field.value as? String ?? "<nil>")", file: file, line: line)
+        return
     }
 }

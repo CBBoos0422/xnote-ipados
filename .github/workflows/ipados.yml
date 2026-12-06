@@ -226,11 +226,22 @@ jobs:
         timeout-minutes: 8
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
       - name: Library backup UI and recording
+        id: ui_transfer
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 9
         env:
           UI_TEST_TIMEOUT_SECONDS: '420'
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' transfer 2>&1 | tee tmp/ci/ui-transfer.log
+      - name: Preserve failed library backup evidence immediately
+        if: ${{ always() && steps.ui_transfer.outcome == 'failure' }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: failed-transfer-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
+          retention-days: ${{ needs.plan.outputs.retention }}
+          if-no-files-found: error
+          path: |
+            tmp/ci/ui-transfer.log
+            tmp/ci/ui/*-transfer*
       - name: Note network UI navigation and recording
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 12
@@ -274,7 +285,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: swift-ipad-reports-${{ matrix.runtime }}-${{ matrix.name }}
+          name: swift-ipad-reports-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
           retention-days: ${{ needs.plan.outputs.retention }}
           path: |
             tmp/ci/
