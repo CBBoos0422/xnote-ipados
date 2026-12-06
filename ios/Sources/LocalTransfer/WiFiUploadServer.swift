@@ -167,6 +167,16 @@ public final class WiFiUploadServer: @unchecked Sendable {
             return ReceivedUpload(id: id, url: file)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
+    public static func discard(_ item: ReceivedUpload, in directory: URL) throws {
+        let root = directory.standardizedFileURL, folder = item.url.deletingLastPathComponent().standardizedFileURL
+        // URL 的目录尾斜杠参与相等比较；首次创建收件箱之前生成的 URL 可能没有尾斜杠。
+        // 比较规范化路径组件，同时重新确认这是当前收件箱里的单个普通文件。
+        guard root.isFileURL, item.url.isFileURL,
+              folder.deletingLastPathComponent().pathComponents == root.pathComponents,
+              UUID(uuidString: folder.lastPathComponent) == item.id,
+              try received(in: root).contains(where: { $0.id == item.id && $0.url.standardizedFileURL.pathComponents == item.url.standardizedFileURL.pathComponents }) else { throw UploadError.malformed }
+        try FileManager.default.removeItem(at: folder)
+    }
     /// 仅在应用启动、没有监听器时调用。清理进程退出留下的半文件，绝不清理已完整收到的上传。
     public static func removeInterruptedUploads(in directory: URL) throws {
         guard FileManager.default.fileExists(atPath: directory.path) else { return }

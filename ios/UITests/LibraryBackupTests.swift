@@ -45,7 +45,7 @@ final class LibraryBackupTests: XCTestCase {
         XCTAssertTrue(received.exists); discard.tap()
         let confirmDiscard = app.alerts.buttons.matching(identifier: "wifi.confirmDiscard").firstMatch
         XCTAssertTrue(confirmDiscard.waitForExistence(timeout: 10)); confirmDiscard.tap()
-        XCTAssertTrue(app.staticTexts["wifi.emptyInbox"].waitForExistence(timeout: 10)); XCTAssertFalse(received.exists)
+        XCTAssertTrue(app.staticTexts["wifi.emptyInbox"].waitForExistence(timeout: 10), app.staticTexts["backup.status"].label); XCTAssertFalse(received.exists)
         if !app.buttons["test.reviewBackup"].isHittable { app.scrollViews.firstMatch.swipeDown() }
         app.buttons["test.reviewBackup"].tap()
         XCTAssertTrue(app.buttons["backup.confirm"].waitForExistence(timeout: 15)); app.buttons["backup.confirm"].tap()

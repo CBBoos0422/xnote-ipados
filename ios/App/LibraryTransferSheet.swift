@@ -35,9 +35,7 @@ final class WiFiInboxModel: ObservableObject {
     }
     func stop() { generation = UUID(); server?.stop(); server = nil; address = nil; state = "wifi.off"; reload() }
     func discard(_ item: ReceivedUpload) throws {
-        let folder = item.url.deletingLastPathComponent().standardizedFileURL
-        guard folder.deletingLastPathComponent() == directory.standardizedFileURL, UUID(uuidString: folder.lastPathComponent) == item.id else { throw UploadError.malformed }
-        try FileManager.default.removeItem(at: folder); reload()
+        try WiFiUploadServer.discard(item, in: directory); reload()
     }
     #if XNOTES_UI_TESTING
     /// 只注入接收完成的文件以检查确认界面；真实 HTTP 由 LocalTransferTests 独立验证。

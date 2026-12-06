@@ -110,6 +110,28 @@ final class WiFiUploadTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(try Data(contentsOf: original), Data("original".utf8))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: ambiguous.path).count, 2)
     }
+    func testDiscardNormalizesDirectorySlashAndRejectsForeignOrAmbiguousFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for isDirectory in [false, true] {
+            let inbox = URL(fileURLWithPath: root.appendingPathComponent("Inbox").path, isDirectory: isDirectory)
+            let id = UUID(), folder = inbox.appendingPathComponent(id.uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let note = folder.appendingPathComponent("note.pdf")
+            try Data("saved upload".utf8).write(to: note)
+            let item = try XCTUnwrap(WiFiUploadServer.received(in: inbox).first)
+            let other = root.appendingPathComponent("Elsewhere", isDirectory: true)
+            XCTAssertThrowsError(try WiFiUploadServer.discard(item, in: other))
+            let unexpected = folder.appendingPathComponent("keep.bin")
+            try Data("unknown payload".utf8).write(to: unexpected)
+            XCTAssertThrowsError(try WiFiUploadServer.discard(item, in: inbox))
+            XCTAssertEqual(try Data(contentsOf: unexpected), Data("unknown payload".utf8))
+            try FileManager.default.removeItem(at: unexpected)
+            try WiFiUploadServer.discard(item, in: inbox)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+            XCTAssertTrue(try WiFiUploadServer.received(in: inbox).isEmpty)
+        }
+    }
     func testRestartCleanupPreservesCompletedAndUnrecognizedFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
