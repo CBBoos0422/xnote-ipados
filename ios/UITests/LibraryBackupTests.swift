@@ -57,10 +57,7 @@ final class LibraryBackupTests: XCTestCase {
         expectation(for: NSPredicate(format: "label == %@", "valid"), evaluatedWith: app.staticTexts["test.portableEvidence"]); waitForExpectations(timeout: 20)
         app.buttons["document.close"].tap(); XCTAssertTrue(restored.waitForExistence(timeout: 15))
         restored.press(forDuration: 1); app.buttons["files.rename"].tap()
-        let field = app.textFields["files.name"]; XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap()
-        // 点击落点不保证光标在末尾；先通过真实键盘全选，再替换完整名称。
-        field.typeKey("a", modifierFlags: .command); field.typeText("Restored copy")
-        XCTAssertEqual(field.value as? String, "Restored copy")
+        replaceUITestText(app.textFields["files.name"], with: "Restored copy", in: app)
         app.buttons["files.save"].tap()
         expectation(for: NSPredicate(format: "label == %@", "Restored copy"), evaluatedWith: app.buttons[rowID]); waitForExpectations(timeout: 10)
         app.buttons["library.transfer"].tap(); XCTAssertTrue(app.buttons["backup.previous"].waitForExistence(timeout: 10))
