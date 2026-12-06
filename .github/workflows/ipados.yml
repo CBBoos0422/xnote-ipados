@@ -227,9 +227,9 @@ jobs:
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
       - name: Library backup UI and recording
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 8
+        timeout-minutes: 9
         env:
-          UI_TEST_TIMEOUT_SECONDS: '360'
+          UI_TEST_TIMEOUT_SECONDS: '420'
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' transfer 2>&1 | tee tmp/ci/ui-transfer.log
       - name: Note network UI navigation and recording
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}

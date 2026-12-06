@@ -39,6 +39,16 @@ final class WiFiInboxModel: ObservableObject {
         guard folder.deletingLastPathComponent() == directory.standardizedFileURL, UUID(uuidString: folder.lastPathComponent) == item.id else { throw UploadError.malformed }
         try FileManager.default.removeItem(at: folder); reload()
     }
+    #if XNOTES_UI_TESTING
+    /// 只注入接收完成的文件以检查确认界面；真实 HTTP 由 LocalTransferTests 独立验证。
+    func stageFixture(_ source: URL) throws {
+        stop()
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do { try FileManager.default.copyItem(at: source, to: folder.appendingPathComponent("Received library.xnotebook")); reload() }
+        catch { try? FileManager.default.removeItem(at: folder); throw error }
+    }
+    #endif
 }
 
 struct PendingLibraryRestore: Identifiable {
@@ -86,6 +96,7 @@ struct LibraryTransferSheet: View {
                         #if XNOTES_UI_TESTING
                         if ProcessInfo.processInfo.arguments.contains("--backup-ui-testing"), let exportURL {
                             Button("Review exported backup") { review(exportURL) }.accessibilityIdentifier("test.reviewBackup")
+                            Button("Stage backup in inbox") { run { try wifi.stageFixture(exportURL); message = "backup.exported" } }.accessibilityIdentifier("test.stageBackupInbox")
                         }
                         #endif
                     }
@@ -104,13 +115,13 @@ struct LibraryTransferSheet: View {
                         Text("wifi.limits").foregroundColor(palette.secondary)
                         if !wifi.files.isEmpty {
                             Text("wifi.inbox").font(.system(size: TextSize.heading, weight: .semibold))
-                            Text(String(format: NSLocalizedString("wifi.receivedCount", comment: ""), wifi.files.count)).foregroundColor(palette.secondary)
-                        } else { Text("wifi.emptyInbox").foregroundColor(palette.secondary) }
+                            Text(String(format: NSLocalizedString("wifi.receivedCount", comment: ""), wifi.files.count)).foregroundColor(palette.secondary).accessibilityIdentifier("wifi.receivedCount")
+                        } else { Text("wifi.emptyInbox").foregroundColor(palette.secondary).accessibilityIdentifier("wifi.emptyInbox") }
                         ForEach(wifi.files) { item in
                             VStack(alignment: .leading, spacing: Space.s4) {
-                                Text(item.name).lineLimit(3)
+                                Text(item.name).lineLimit(3).accessibilityIdentifier("wifi.filename." + item.id.uuidString)
                                 if let bytes = try? item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                                    Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)).foregroundColor(palette.secondary)
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)).foregroundColor(palette.secondary).accessibilityIdentifier("wifi.size." + item.id.uuidString)
                                 }
                                 HStack {
                                     Button {
@@ -119,8 +130,8 @@ struct LibraryTransferSheet: View {
                                         else { run { try await library.receiveFile(item.url, title: item.url.deletingPathExtension().lastPathComponent); try wifi.discard(item); message = "wifi.imported" } }
                                     } label: {
                                         Text(LocalizedStringKey(item.url.pathExtension.lowercased() == "xnotebook" ? "backup.review" : "wifi.import"))
-                                    }.buttonStyle(WorkspaceButtonStyle(selected: true))
-                                    Button("wifi.discard") { discarding = item }.buttonStyle(WorkspaceButtonStyle())
+                                    }.buttonStyle(WorkspaceButtonStyle(selected: true)).accessibilityIdentifier("wifi.import." + item.id.uuidString)
+                                    Button("wifi.discard") { discarding = item }.buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("wifi.discard." + item.id.uuidString)
                                 }
                             }.padding(Space.s8).frame(maxWidth: .infinity, alignment: .leading).background(palette.surface)
                                 .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
@@ -149,8 +160,9 @@ struct LibraryTransferSheet: View {
             .confirmationDialog("backup.previousConfirm", isPresented: $previousConfirmation, titleVisibility: .visible) {
                 Button("backup.previous") { run { wifi.stop(); try await library.previousLibrary(); message = "backup.restored" } }.accessibilityIdentifier("backup.confirmPrevious")
             }
-            .confirmationDialog("wifi.discardConfirm", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }), titleVisibility: .visible, presenting: discarding) { item in
-                Button("wifi.discard", role: .destructive) { run { try wifi.discard(item); message = "wifi.removed" } }
+            .alert("wifi.discardConfirm", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }), presenting: discarding) { item in
+                Button("wifi.discard") { run { try wifi.discard(item); message = "wifi.removed" } }.accessibilityIdentifier("wifi.confirmDiscard")
+                Button("backup.cancel", role: .cancel) { }.accessibilityIdentifier("wifi.cancelDiscard")
             } message: { item in Text(item.name) }
             .onChange(of: phase) { if $0 != .active { wifi.stop() } }
             .onDisappear { wifi.stop(); cleanupExport() }

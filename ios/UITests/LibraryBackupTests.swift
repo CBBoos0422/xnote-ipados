@@ -28,7 +28,26 @@ final class LibraryBackupTests: XCTestCase {
         app.buttons["test.reviewBackup"].tap()
         XCTAssertTrue(app.staticTexts["backup.summary"].waitForExistence(timeout: 20)); capture("24-library-restore")
         app.buttons["backup.cancel"].tap()
-        XCTAssertTrue(app.buttons["test.reviewBackup"].waitForExistence(timeout: 10)); app.buttons["test.reviewBackup"].tap()
+        XCTAssertTrue(app.buttons["test.stageBackupInbox"].waitForExistence(timeout: 10)); app.buttons["test.stageBackupInbox"].tap()
+        let received = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "wifi.filename.")).firstMatch
+        XCTAssertTrue(received.waitForExistence(timeout: 10))
+        let receivedID = String(received.identifier.dropFirst("wifi.filename.".count))
+        XCTAssertTrue(app.staticTexts["wifi.size." + receivedID].exists)
+        // 这是接收结果夹具，只验证预览和移除确认，不计为真实 Wi-Fi/文件提供者验收。
+        let reviewReceived = app.buttons["wifi.import." + receivedID]
+        if !reviewReceived.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        capture("25-transfer-inbox"); reviewReceived.tap()
+        XCTAssertTrue(app.buttons["backup.cancel"].waitForExistence(timeout: 10)); app.buttons["backup.cancel"].tap()
+        let discard = app.buttons["wifi.discard." + receivedID]
+        XCTAssertTrue(discard.waitForExistence(timeout: 10)); discard.tap()
+        let cancelDiscard = app.alerts.buttons.matching(identifier: "wifi.cancelDiscard").firstMatch
+        XCTAssertTrue(cancelDiscard.waitForExistence(timeout: 10)); cancelDiscard.tap()
+        XCTAssertTrue(received.exists); discard.tap()
+        let confirmDiscard = app.alerts.buttons.matching(identifier: "wifi.confirmDiscard").firstMatch
+        XCTAssertTrue(confirmDiscard.waitForExistence(timeout: 10)); confirmDiscard.tap()
+        XCTAssertTrue(app.staticTexts["wifi.emptyInbox"].waitForExistence(timeout: 10)); XCTAssertFalse(received.exists)
+        if !app.buttons["test.reviewBackup"].isHittable { app.scrollViews.firstMatch.swipeDown() }
+        app.buttons["test.reviewBackup"].tap()
         XCTAssertTrue(app.buttons["backup.confirm"].waitForExistence(timeout: 15)); app.buttons["backup.confirm"].tap()
         status(app, "backup.restored"); app.buttons["backup.done"].tap()
         let restored = app.buttons[rowID]; XCTAssertTrue(restored.waitForExistence(timeout: 15)); restored.tap()

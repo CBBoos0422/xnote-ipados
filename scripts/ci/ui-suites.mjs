@@ -5,7 +5,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 export const uiSuites = {
   transfer: {
     tests: ['LibraryBackupTests'],
-    screenshots: ['23-library-transfer_', '24-library-restore_']
+    screenshots: ['23-library-transfer_', '24-library-restore_', '25-transfer-inbox_']
   },
   core: {
     tests: ['DocumentLibraryTests', 'PageManagementTests', 'ProbeNavigationTests'],
