@@ -6,7 +6,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
@@ -45,4 +45,5 @@ jobs:
           name: parsed-ui-failure-${{ github.run_attempt }}
           path: inspection/
           retention-days: 30
+
 
