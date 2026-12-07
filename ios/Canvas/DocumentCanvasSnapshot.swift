@@ -1,0 +1,132 @@
+import Foundation
+import simd
+import InkRenderer
+import XNotesCore
+import CoreGraphics
+
+struct CanvasStroke: Sendable {
+    let token: String
+    let locked: Bool
+    let ribbon: [Float]
+    let mesh: InkMesh
+    let layer: String
+    let bounds: CGRect
+}
+
+struct CanvasFrame: Sendable {
+    let revision: Int64
+    let pageIndex: Int32
+    let strokes: [CanvasStroke]
+    let unsupported: Int
+    let totalItems: Int32
+    let layerOrder: [String]
+    let activeLayer: String
+}
+
+/// 只持有不可变 KMP 页面和会话 token 的副本，后台解码/重建，永不跨线程访问 DocumentSession。
+final class DocumentCanvasSnapshot: @unchecked Sendable {
+    let page: NotePage
+    let tokens: [String]
+    let revision: Int64
+    let index: Int32
+    let sessionID: String
+    let infinite: Bool
+    init(page: NotePage, tokens: [String], revision: Int64, index: Int32, sessionID: String, infinite: Bool = false) {
+        self.page = page; self.tokens = tokens; self.revision = revision; self.index = index; self.sessionID = sessionID
+        self.infinite = infinite
+    }
+    func build(dark: Bool, onlyLayer: String? = nil) throws -> CanvasFrame {
+        var strokes = [CanvasStroke](), unsupported = 0
+        var layerOrder: [String] = []
+        let bridge = AppleInkBuffer()
+        for layerIndex in 0..<page.layerCount {
+            let layer = try page.layer(index: layerIndex)
+            guard onlyLayer == nil ? layer.visible : layer.id == onlyLayer else { continue }
+            layerOrder.append(layer.id)
+            for i in 0..<page.itemCount {
+                try Task.checkCancellation()
+                let item = try page.item(index: i)
+                guard item.layerId == layer.id else { continue }
+                guard item.kind == "stroke",
+                      let object = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
+                      let tool = object["tool"] as? String, ["pen", "calligraphy", "highlighter"].contains(tool),
+                      let config = object["config"] as? [String: Any],
+                      let rgba = config["rgba"] as? [NSNumber], rgba.count == 4,
+                      (config["neon"] as? Bool) != true,
+                      (config["taper_enabled"] as? Bool) != true,
+                      ((config["speed_strength"] as? NSNumber)?.doubleValue ?? 0) == 0,
+                      (object["cuts"] as? [Any])?.isEmpty ?? true else { unsupported += 1; continue }
+                let highlighter = tool == "highlighter"
+                let width = (config["base_width"] as? NSNumber)?.doubleValue ?? (highlighter ? 16 : tool == "calligraphy" ? 6 : 3)
+                let batch = try bridge.documentSamples(item: item)
+                let bytes = try bridge.configuredGeometry(samples: batch, width: width,
+                    pressureEnabled: (config["pressure_enabled"] as? Bool) ?? !highlighter,
+                    minimumFactor: (config["pressure_min_factor"] as? NSNumber)?.doubleValue ?? (highlighter ? 1 : tool == "calligraphy" ? 0.40 : 0.35),
+                    directionStrength: (config["direction_strength"] as? NSNumber)?.doubleValue ?? (tool == "calligraphy" ? 0.60 : 0),
+                    straight: (object["straight"] as? Bool) ?? false,
+                    smoothScale: (object["smooth_scale"] as? NSNumber)?.doubleValue ?? 1,
+                    holdEnds: tool != "calligraphy", finished: true)
+                let ribbon = Self.floats(bytes)
+                var color = SIMD4<Float>(rgba[0].floatValue / 255, rgba[1].floatValue / 255, rgba[2].floatValue / 255, rgba[3].floatValue / 255)
+                if dark && color.x == 0 && color.y == 0 && color.z == 0 { color.x = 1; color.y = 1; color.z = 1 }
+                let inverse = (config["highlighter_inverse"] as? Bool) ?? false
+                if highlighter { color.w *= (config["highlighter_alpha"] as? NSNumber)?.floatValue ?? 0.90 }
+                let mesh = try InkMesh(ribbon: ribbon, color: color, blend: highlighter ? (inverse ? .screen : .multiply) : .sourceOver)
+                var bounds = CGRect.null
+                for point in stride(from: 0, to: ribbon.count, by: 3) {
+                    let radius = CGFloat(ribbon[point + 2])
+                    bounds = bounds.union(CGRect(x: CGFloat(ribbon[point]) - radius, y: CGFloat(ribbon[point + 1]) - radius, width: radius * 2, height: radius * 2))
+                }
+                strokes.append(CanvasStroke(token: tokens[Int(i)], locked: layer.locked || layer.id != page.activeLayerId || (object["locked"] as? Bool) == true,
+                    ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
+            }
+        }
+        return CanvasFrame(revision: revision, pageIndex: index, strokes: strokes, unsupported: unsupported, totalItems: page.itemCount, layerOrder: layerOrder, activeLayer: page.activeLayerId)
+    }
+    func thumbnail(layer: String, entirePage: Bool) throws -> CGImage? {
+        let frame = try build(dark: false, onlyLayer: layer)
+        let content = frame.strokes.reduce(CGRect.null) { $0.union($1.bounds) }
+        let region = entirePage && !infinite ? CGRect(x: 0, y: 0, width: page.width, height: page.height) : content.insetBy(dx: -4, dy: -4)
+        guard !region.isNull, region.width > 0, region.height > 0,
+              let context = CGContext(data: nil, width: 144, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let scale = min(144 / region.width, 96 / region.height)
+        context.translateBy(x: (144 - region.width * scale) / 2, y: 96 - (96 - region.height * scale) / 2)
+        context.scaleBy(x: scale, y: -scale); context.translateBy(x: -region.minX, y: -region.minY)
+        try Self.paint(frame.strokes, into: context)
+        return context.makeImage()
+    }
+    /// 页面缩略图使用当前可见笔迹和原 PDF。固定像素上限，独立于缩放状态，不写入笔记。
+    func pageThumbnail(background: CGImage?) throws -> CGImage? {
+        let frame = try build(dark: false)
+        let scale = min(240 / page.width, 300 / page.height)
+        let width = max(1, Int(page.width * scale)), height = max(1, Int(page.height * scale))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        if let background { context.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height)) }
+        context.translateBy(x: 0, y: CGFloat(height)); context.scaleBy(x: CGFloat(width) / page.width, y: -CGFloat(height) / page.height)
+        try Self.paint(frame.strokes, into: context)
+        return context.makeImage()
+    }
+    private static func paint(_ strokes: [CanvasStroke], into context: CGContext) throws {
+        for stroke in strokes {
+            try Task.checkCancellation()
+            let path = CGMutablePath(), vertices = stroke.mesh.vertices
+            for i in stride(from: 0, to: vertices.count, by: 3) {
+                path.move(to: CGPoint(x: CGFloat(vertices[i].x), y: CGFloat(vertices[i].y)))
+                path.addLine(to: CGPoint(x: CGFloat(vertices[i + 1].x), y: CGFloat(vertices[i + 1].y)))
+                path.addLine(to: CGPoint(x: CGFloat(vertices[i + 2].x), y: CGFloat(vertices[i + 2].y))); path.closeSubpath()
+            }
+            let c = stroke.mesh.color
+            context.setFillColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w))
+            context.setBlendMode(stroke.mesh.blend == .multiply ? .multiply : stroke.mesh.blend == .screen ? .screen : .normal)
+            context.addPath(path); context.fillPath()
+        }
+    }
+    static func floats(_ data: Data) -> [Float] {
+        var values = [Float](repeating: 0, count: data.count / MemoryLayout<Float>.size)
+        _ = values.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+        return values
+    }
+}

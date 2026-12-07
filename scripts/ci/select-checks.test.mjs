@@ -31,8 +31,9 @@ test('format inputs require the frozen Android oracle',()=>{
 
 for (const [name,event] of [
   ['workflow_dispatch',{inputs:{suite:'full'}}],
+  ['workflow_dispatch',{inputs:{suite:'milestone'}}],
   ['push',{before:'0'.repeat(40),after:'1'.repeat(40)}]
-]) test(`${name} without a known diff includes format verification`,()=>{
+]) test(`${name} ${event.inputs?.suite ?? ""} without a known diff includes format verification`,()=>{
   const directory=mkdtempSync(path.join(tmpdir(),'xnotes-ci-plan-'));
   try {
     const eventPath=path.join(directory,'event.json'),output=path.join(directory,'output');
@@ -42,5 +43,12 @@ for (const [name,event] of [
     assert.equal(result.status,0,result.stderr);
     const values=readFileSync(output,'utf8');
     for(const flag of ['android','kmp','ios']) assert.match(values,new RegExp(`^${flag}=true$`,'m'));
+    if (event.inputs?.suite === 'milestone') {
+      const scenarios=JSON.parse(values.split('\n').find(line=>line.startsWith('matrix=')).slice(7)).include;
+      assert.deepEqual(scenarios.map(item=>`${item.runtime}/${item.language}/${item.appearance}/${item.orientation}`).sort(),[
+        '18.5/en/dark/landscape','18.5/zh-Hans/light/portrait','26.0/en/light/portrait','26.0/zh-Hans/dark/landscape'
+      ]);
+      assert.match(values,/^retention=30$/m);
+    }
   } finally { rmSync(directory,{recursive:true,force:true}); }
 });

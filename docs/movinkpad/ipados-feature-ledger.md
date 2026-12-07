@@ -6,7 +6,7 @@
 
 工具栏每个枚举项、设置字段以及菜单/界面标签的源码行见 `ipados-baseline-index.json`，可由 `node scripts/ci/index-baseline.mjs` 校验。标签索引包含说明文字，不能以索引行数作为功能数。新增工具必须先登记文档分类，不能默认为三种文档共用。JSON 每行固定包含 Android 入口、适用文档、iPad 实现、黄金样本、自动测试、真机结果、状态和差异说明。
 
-下表给出产品行为的验收分组；组内每项的独立入口以 JSON 和对应源码为准。状态未实现；首次实现时补充对应测试和运行链接，不删除未实现项。
+下表给出产品行为的验收分组；组内每项的独立入口以 JSON 和对应源码为准。具体实现与验收以阶段记录为准；未记录通过的项目仍待验收，不删除未实现项。
 
 索引生成器只更新源码定位和文档分类，保留实现 PR 填写的验收证据。状态使用 `pending`、`in_progress`、`automated_passed`、`verified`、`excluded`；`automated_passed` 不代表真机通过，`excluded` 必须写明计划中的平台差异或排除依据。
 
@@ -31,6 +31,7 @@
 | page.display | 模板、背景、边距、页码、书签、搜索、阅读位置 | ui/Editor.kt、core/template | NOTE/PDF | 6，对应菜单逐项核对 |
 | canvas.display | 路标、小地图、背景、视图位置 | core/infinite、ui/InfiniteToolbar.kt | CANVAS | 5/6，视口与重开 |
 | files | 文件树、最近/固定、创建/重命名/移动/删除/回收站/恢复 | ui/Backstage.kt | 全部 | 2/7，失败/冲突与持久化 |
+| notes.network | 收藏、手动关联、反向链接、关系图 | 用户 2026-12-03 新增需求 | APP | 已实现，runner 待验证；[实现与验收](ipados-note-network-2026-12-03.md) |
 | workspace | 单窗格、首页替换、双窗格、同文档双位置、焦点、关闭 | ui/PaneHomeState.kt、SplitDocumentPicker.kt | 全部 | 7，共享会话不覆盖 |
 | export.bundle | 可编辑包分享与跨设备导入 | format/DocumentCodec.kt、CanvasCodec.kt、BundleIdentity.kt | 全部 | 1/4，两轮往返 |
 | export.pdf | 文档/选页 PDF、批量 PDF/ZIP | ui/Editor.kt、platform/Pdf.kt | 全部 | 6，页数/文本/原件与取消 |
@@ -38,11 +39,13 @@
 | settings.backup | 设置导入/导出、字体/代码主题导入 | ui/PreferencesPane.kt | APP | 6/7，配置验证与错误 |
 | ai | 供应商/模型/深度/会话/草稿/附件/截图/PDF工具/搜索/回收站 | ui/AskAi.kt、ai | APP | 8，模拟服务与生命周期 |
 | platform | 中英文、主题、横竖屏、键鼠、Scene、可访问性 | ios/App、Android UI 对照 | APP | 0/7，UI 自动化与差异说明 |
-| pencil | 接触、预测、估计修正、取消、hover、双击、挤压、旋转 | ios/Canvas/PencilCaptureView.swift | 全部 | 3/7，自动回放与真机分开 |
+| pencil | 接触、预测、估计修正、取消、hover、双击、挤压、旋转 | ios/Canvas/PencilCaptureView.swift | 全部 | 3/7，[双击与手势隔离实施/证据](ipados-pencil-input-2026-12-02.md)；自动回放与真机分开，未完成全部能力验收 |
 
 导出范围以实际入口为准：已定位 PDF、批量 PDF/ZIP、可编辑包和 PNG。SVG 导入/剪贴板解析不等于存在 SVG 导出，不凭类型名增加功能承诺。录音/同步标记等既有模型负载必须保留；未确认开放的录音入口不在本轮新增。
 
 ## 黄金样本与风险
+
+2026-12-02 书写增量：压感/等宽/书法三种笔样式、荧光笔浓度与细调宽度已实现，见 [书写笔刷扩展与验证范围](ipados-writing-brushes-2026-12-02.md)。这只覆盖 `ink.brushes` 的部分能力；虚线、速度、收锋与真实 Pencil 验收仍未完成。
 
 `GoldenCorpusTest` 从 Android 基线生成固定包，覆盖分页、六笔刷、多层、大坐标、Unicode 文本、正文公式、图片形状、便携 PDF、旧身份与未知条目。`manifest.json` 记录包哈希；容器时间固定，内容由生产编解码器写入。
 

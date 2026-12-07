@@ -30,10 +30,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const selected = selectChecks(paths, {full,milestone});
   const scenarios = [{runtime:'26.0', name:'en-light-portrait', language:'en', appearance:'light', orientation:'portrait'}];
-  if (milestone) scenarios.push(
-    {runtime:'26.0',name:'zh-dark-landscape',language:'zh-Hans',appearance:'dark',orientation:'landscape'},
-    {runtime:'18.5',name:'en-dark-landscape',language:'en',appearance:'dark',orientation:'landscape'},
-    {runtime:'18.5',name:'zh-light-portrait',language:'zh-Hans',appearance:'light',orientation:'portrait'});
+  if (milestone) {
+    // 先复验旧运行时的中文输入，再覆盖其余场景；四种组合不变，日常主环境仍为 26.0。
+    scenarios.unshift(
+      {runtime:'18.5',name:'zh-light-portrait',language:'zh-Hans',appearance:'light',orientation:'portrait'},
+      {runtime:'26.0',name:'zh-dark-landscape',language:'zh-Hans',appearance:'dark',orientation:'landscape'},
+      {runtime:'18.5',name:'en-dark-landscape',language:'en',appearance:'dark',orientation:'landscape'});
+  }
   for (const [key,value] of Object.entries({...selected,matrix:JSON.stringify({include:scenarios}),retention:milestone?30:7})) {
     appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
   }

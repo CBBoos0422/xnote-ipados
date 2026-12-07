@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct XNotesApp: App {
+    init() { _ = CanvasRenderingResources.shared }
     var body: some Scene {
         WindowGroup { ProbeRootScreen() }
     }
@@ -77,12 +78,15 @@ struct ProbeRootScreen: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         VStack(spacing: Space.none) {
+            // 探针导航只在显式诊断启动时显示，不占用日常书写面积。
+            if ProcessInfo.processInfo.arguments.contains("--probe-ui") {
             HStack(spacing: Space.s16) {
                 Button("library.title") { screen = .library }.buttonStyle(ProbeButtonStyle(selected: screen == .library)).accessibilityIdentifier("app.tab.library")
                 #if DEBUG
                 Button("probe.inputTab") { screen = .input }.buttonStyle(ProbeButtonStyle(selected: screen == .input)).accessibilityIdentifier("probe.tab.input")
                 Button("probe.pdfTab") { screen = .pdf }.buttonStyle(ProbeButtonStyle(selected: screen == .pdf)).accessibilityIdentifier("probe.tab.pdf")
                 #endif
+            }
             }
             ZStack {
                 DocumentLibraryScreen().opacity(screen == .library ? 1 : 0)

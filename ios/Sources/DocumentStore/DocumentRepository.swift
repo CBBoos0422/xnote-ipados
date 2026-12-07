@@ -14,6 +14,7 @@ public struct DocumentRecord: Codable, Sendable, Equatable {
     public let generation: String
     public let sha256: String
     public let modified: Date
+    public func displayTitle(_ title: String) -> DocumentRecord { DocumentRecord(id: id, title: title, generation: generation, sha256: sha256, modified: modified) }
 }
 
 public struct OpenedDocument: Sendable {
@@ -56,6 +57,26 @@ public actor DocumentRepository {
     }
 
     public func create(title: String, manifest: Data, identity: Data) throws -> OpenedDocument {
+        try create(title: title, manifest: manifest, identity: identity, importedArchive: nil)
+    }
+
+    /// 源包先暂存到应用拥有的位置；未知条目与资源保留，身份冲突明确拒绝，不覆盖现有笔记。
+    public func importArchive(source: URL, title: String) throws -> OpenedDocument {
+        let metadata = try validatedImportMetadata(source: source)
+        return try create(title: title, manifest: metadata.manifest, identity: metadata.identity, importedArchive: source)
+    }
+
+    func validatedImportMetadata(source: URL) throws -> (id: String, manifest: Data, identity: Data) {
+        let archive = try NoteArchive(source: source)
+        try archive.validate()
+        let manifest = try archive.data(named: "manifest.json")
+        let identity = try archive.data(named: "xnotes-identity.json", maximum: 4096)
+        let id = try validateManifest(manifest, identity)
+        guard Self.validID(id) else { throw DocumentStoreError.invalidIdentity }
+        return (id, manifest, identity)
+    }
+
+    private func create(title: String, manifest: Data, identity: Data, importedArchive: URL?) throws -> OpenedDocument {
         let id = try validateManifest(manifest, identity)
         guard Self.validID(id) else { throw DocumentStoreError.invalidIdentity }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -66,7 +87,7 @@ public actor DocumentRepository {
         var prepared: Transaction?
         do {
             try fileManager.createDirectory(at: versions(id), withIntermediateDirectories: false)
-            let transaction = try prepare(id: id, title: title, previous: nil, manifest: manifest, identity: identity)
+            let transaction = try prepare(id: id, title: title, previous: nil, manifest: manifest, identity: identity, importedArchive: importedArchive)
             prepared = transaction
             try Task.checkCancellation()
             try publish(transaction)
@@ -121,8 +142,16 @@ public actor DocumentRepository {
         sessions.removeValue(forKey: id)
     }
 
+    // 仅供尚未发布的整库恢复目录使用，保留备份内排序日期。
+    func restoreModified(_ id: String, date: Date) throws {
+        guard date.timeIntervalSince1970.isFinite, sessions[id] == nil else { throw DocumentStoreError.staleSession }
+        let old = try record(id)
+        let next = DocumentRecord(id: old.id, title: old.title, generation: old.generation, sha256: old.sha256, modified: date)
+        try Self.atomicWrite(JSONEncoder().encode(next), to: current(id))
+    }
+
     /// prepare/publish 也是恢复协议的边界；测试可在两步之间模拟进程退出。
-    func prepare(id: String, title: String, previous: DocumentRecord?, manifest: Data, identity: Data) throws -> Transaction {
+    func prepare(id: String, title: String, previous: DocumentRecord?, manifest: Data, identity: Data, importedArchive: URL? = nil) throws -> Transaction {
         try Task.checkCancellation()
         guard try validateManifest(manifest, identity) == id else { throw DocumentStoreError.invalidIdentity }
         guard !fileManager.fileExists(atPath: journal(id).path) else { throw DocumentStoreError.recoveryConflict }
@@ -133,6 +162,9 @@ public actor DocumentRepository {
         if let previous {
             try verify(previous)
             try NoteArchive(source: bundle(id, previous.generation)).rewrite(to: candidate,
+                replacements: ["manifest.json": manifest, "xnotes-identity.json": identity])
+        } else if let importedArchive {
+            try NoteArchive(source: importedArchive).rewrite(to: candidate,
                 replacements: ["manifest.json": manifest, "xnotes-identity.json": identity])
         } else {
             try NoteArchive.create(at: candidate, entries: ["manifest.json": manifest, "xnotes-identity.json": identity])
@@ -228,7 +260,7 @@ public actor DocumentRepository {
         }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
-    private static func atomicWrite(_ data: Data, to destination: URL) throws {
+    static func atomicWrite(_ data: Data, to destination: URL) throws {
         let temporary = destination.deletingLastPathComponent().appendingPathComponent(".write-" + UUID().uuidString)
         let fd = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

@@ -1,0 +1,60 @@
+name: iPad device test package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/ipados-*']
+    paths:
+      - '.github/workflows/ipados-device.yml'
+      - 'scripts/ipados/package-device.sh'
+      - 'scripts/ipados/verify-device-package.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-device-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: ARM64 unsigned IPA for local signing
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Record toolchain and verify generated project
+        run: |
+          bash scripts/ipados/ci-environment.sh
+          node scripts/ipados/generate-project.mjs
+          git diff --exit-code -- ios/XNotes.xcodeproj
+      - name: Test Swift modules
+        run: swift test --package-path ios --scratch-path tmp/ipados-swift-build --disable-sandbox 2>&1 | tee tmp/ci/device-swift-tests.log
+      - name: Test shared model and build device framework
+        run: ./gradlew -p shared --project-cache-dir ../tmp/shared-core-cache jvmTest linkDebugFrameworkIosArm64 --no-daemon --stacktrace 2>&1 | tee tmp/ci/device-kmp.log
+      - name: Build and verify unsigned device package
+        run: bash scripts/ipados/package-device.sh 2>&1 | tee tmp/ci/device-package.log
+      - name: Upload test package
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: XNotes-iPad-unsigned-${{ github.sha }}
+          path: tmp/device-package/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Retain build diagnostics
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: device-package-diagnostics-${{ github.sha }}
+          path: tmp/ci/
+          retention-days: 7

@@ -216,17 +216,20 @@ public struct NoteArchive: Sendable {
 
     /// 创建独占暂存包；不会覆盖已有文件。发布/恢复由 DocumentRepository 负责。
     /// 原件和未知资源逐条解压复制，保持原始负载字节；ZIP 压缩方式不是文档语义。
-    public func rewrite(to destination: URL, replacements: [String: Data]) throws {
-        try Self.write(to: destination, original: self, replacements: replacements, limits: limits)
+    public func rewrite(to destination: URL, replacements: [String: Data], resourceFiles: [String: URL] = [:], removing: Set<String> = []) throws {
+        try Self.write(to: destination, original: self, replacements: replacements, resourceFiles: resourceFiles, removing: removing, limits: limits)
     }
-    public static func create(at destination: URL, entries: [String: Data], limits: Limits = Limits()) throws {
-        try write(to: destination, original: nil, replacements: entries, limits: limits)
+    public static func create(at destination: URL, entries: [String: Data], resourceFiles: [String: URL] = [:], limits: Limits = Limits()) throws {
+        try write(to: destination, original: nil, replacements: entries, resourceFiles: resourceFiles, removing: [], limits: limits)
     }
 
-    private static func write(to destination: URL, original: NoteArchive?, replacements: [String: Data], limits: Limits) throws {
-        var names = original?.entries.map(\.name) ?? []
+    private static func write(to destination: URL, original: NoteArchive?, replacements: [String: Data], resourceFiles: [String: URL], removing: Set<String>, limits: Limits) throws {
+        let supplied = Set(replacements.keys).union(resourceFiles.keys)
+        guard Set(replacements.keys).isDisjoint(with: resourceFiles.keys), supplied.isDisjoint(with: removing) else { throw ArchiveError.duplicateName }
+        guard resourceFiles.values.allSatisfy({ $0.resolvingSymlinksInPath().standardizedFileURL != destination.resolvingSymlinksInPath().standardizedFileURL }) else { throw ArchiveError.unsupported }
+        var names = (original?.entries.map(\.name) ?? []).filter { !removing.contains($0) }
         let existing = Dictionary(uniqueKeysWithValues: (original?.entries ?? []).map { ($0.name, $0) })
-        names += replacements.keys.filter { existing[$0] == nil }.sorted()
+        names += supplied.filter { existing[$0] == nil }.sorted()
         guard names.count <= limits.entries else { throw ArchiveError.limitExceeded }
         let fd = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { if errno == EEXIST { throw ArchiveError.destinationExists }; throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -240,8 +243,10 @@ public struct NoteArchive: Sendable {
             guard !name.isEmpty, !name.contains("\0"), nameData.count <= 65_535 else { throw ArchiveError.unsupported }
             let old = existing[name]
             let replacement = replacements[name]
-            let size = replacement.map { UInt64($0.count) } ?? old!.size
-            let checksum = replacement.map { crc($0) } ?? old!.crc
+            let resource = resourceFiles[name]
+            let scanned = try resource.map { try fileDigest($0, maximum: limits.totalBytes - total) }
+            let size = scanned?.size ?? replacement.map { UInt64($0.count) } ?? old!.size
+            let checksum = scanned?.crc ?? replacement.map { crc($0) } ?? old!.crc
             guard size <= limits.totalBytes, total <= limits.totalBytes - size else { throw ArchiveError.limitExceeded }
             guard UInt64(central.count) + UInt64(74 + nameData.count) <= limits.directoryBytes else { throw ArchiveError.limitExceeded }
             total += size
@@ -251,7 +256,8 @@ public struct NoteArchive: Sendable {
             local.put16(UInt16(nameData.count)); local.put16(20); local.append(nameData)
             local.put16(1); local.put16(16); local.put64(size); local.put64(size)
             try file.write(contentsOf: local)
-            if let replacement { try file.write(contentsOf: replacement) }
+            if let resource, let scanned { try copyResource(resource, size: scanned.size, checksum: scanned.crc, to: file) }
+            else if let replacement { try file.write(contentsOf: replacement) }
             else if let old, let original { try original.stream(old) { try file.write(contentsOf: $0) } }
             central.put32(0x02014b50); central.put16(45); central.put16(45); central.put16(0x0800); central.put16(0)
             central.put16(0); central.put16(33); central.put32(checksum); central.put32(0xffffffff); central.put32(0xffffffff)
@@ -276,6 +282,33 @@ public struct NoteArchive: Sendable {
         completed = true
     }
 
+    /// 文件资源只用 64 KiB 缓冲；不把大型 PDF 装入 Data。调用者拥有不可变源文件。
+    private static func fileDigest(_ url: URL, maximum: UInt64) throws -> (size: UInt64, crc: UInt32) {
+        let input = try FileHandle(forReadingFrom: url); defer { try? input.close() }
+        var size: UInt64 = 0, checksum: UInt32 = 0
+        while true {
+            try Task.checkCancellation()
+            let chunk = try input.read(upToCount: 65_536) ?? Data()
+            if chunk.isEmpty { break }
+            guard UInt64(chunk.count) <= maximum - size else { throw ArchiveError.limitExceeded }
+            size += UInt64(chunk.count); checksum = crc(chunk, initial: checksum)
+        }
+        return (size, checksum)
+    }
+    private static func copyResource(_ url: URL, size: UInt64, checksum: UInt32, to output: FileHandle) throws {
+        let input = try FileHandle(forReadingFrom: url); defer { try? input.close() }
+        var remaining = size, actualCRC: UInt32 = 0
+        while remaining > 0 {
+            try Task.checkCancellation()
+            let chunk = try input.read(upToCount: Int(min(remaining, 65_536))) ?? Data()
+            guard !chunk.isEmpty else { throw ArchiveError.malformed }
+            remaining -= UInt64(chunk.count); actualCRC = crc(chunk, initial: actualCRC)
+            try output.write(contentsOf: chunk)
+        }
+        // 即使调用者意外修改源文件，也不能发布长度或校验不一致的资源。
+        guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw ArchiveError.malformed }
+        guard actualCRC == checksum else { throw ArchiveError.checksum }
+    }
     private static func crc(_ data: Data, initial: UInt32 = 0) -> UInt32 {
         data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             // Calls use bounded chunks (replacement Data is limited by the caller's metadata budget).

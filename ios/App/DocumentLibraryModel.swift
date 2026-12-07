@@ -5,6 +5,14 @@ import NoteArchive
 import DocumentStore
 import LocalStorage
 import XNotesCore
+import PDFPlatform
+import PencilInput
+
+struct MissingPDF: Error, Identifiable {
+    let documentID: String
+    let resourceID: String
+    var id: String { documentID }
+}
 
 /// 仅包装 KMP 不可变快照；可变 DocumentSession 始终留在主线程。
 /// 编码在后台执行，后续编辑只生成新快照，不修改这里的对象图。
@@ -18,7 +26,8 @@ private final class FrozenCoreSnapshot: @unchecked Sendable {
 }
 private final class LoadedCoreNote: @unchecked Sendable {
     let value: NoteManifest
-    init(_ value: NoteManifest) { self.value = value }
+    let pageResourcesSupported: Bool
+    init(_ value: NoteManifest, pageResourcesSupported: Bool) { self.value = value; self.pageResourcesSupported = pageResourcesSupported }
 }
 
 /// 系统只提供有限后台时间；到期后结束租约，未完成发布仍由事务恢复保护。
@@ -39,24 +48,91 @@ private final class BackgroundSaveLease {
 
 @MainActor
 final class EditingDocument: ObservableObject {
+    struct Layer: Identifiable { let id: String; let name: String; let visible: Bool; let locked: Bool }
     let id: String
-    let title: String
+    @Published private(set) var title: String
+    let isCanvas: Bool
+    let canManagePages: Bool
+    @Published private(set) var layers: [Layer] = []
+    @Published private(set) var activeLayer = "default"
     @Published private(set) var saveKey = "document.saved"
     @Published private(set) var itemCount: Int32 = 0
     @Published private(set) var pageCount: Int32 = 0
+    @Published private(set) var pageIndex: Int32 = 0
+    @Published private(set) var revision: Int64 = 0
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
     @Published private(set) var failed = false
+    @Published var tool: DrawingTool = .pen {
+        didSet { if pencil.tool != tool { pencil.select(tool) } }
+    }
+    private(set) var pencil = PencilInteractionState()
+    @Published private(set) var pencilPaletteRequest = 0
+    private(set) var pencilPalette: PencilPalette = .attributes
+    func pencilBegan(_ id: UUID) { pencil.begin(id) }
+    func pencilEnded(_ id: UUID, cancelled: Bool) { applyPencil(pencil.finish(id, cancelled: cancelled)) }
+    func invalidatePencil() { pencil.invalidate() }
+    func pencilAction(_ action: PencilAction) { applyPencil(pencil.request(action)) }
+    private func applyPencil(_ effects: [PencilEffect]) {
+        // 状态机已归约整个动作批次，只发布最终工具，避免 didSet 覆盖历史。
+        if effects.contains(where: { if case .tool = $0 { return true }; return false }) { tool = pencil.tool }
+        let palettes = effects.compactMap { effect -> PencilPalette? in
+            if case let .togglePalette(kind) = effect { return kind }; return nil
+        }
+        if let last = palettes.last { pencilPalette = last }
+        pencilPaletteRequest += palettes.count
+    }
+    @Published var penWidth: Double = UserDefaults.standard.double(forKey: "brush.penWidth").clampedBrush(fallback: 6)
+    @Published var markerWidth: Double = UserDefaults.standard.double(forKey: "brush.markerWidth").clampedBrush(fallback: 24)
+    @Published var eraserWidth: Double = UserDefaults.standard.double(forKey: "brush.eraserWidth").clampedBrush(fallback: 24)
+    @Published var penColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.penColor") ?? "") ?? .black
+    @Published var markerColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.markerColor") ?? "") ?? .black
+    @Published var penNib: PenNib = PenNib(rawValue: UserDefaults.standard.string(forKey: "brush.penNib") ?? "") ?? .pressure {
+        didSet { UserDefaults.standard.set(penNib.rawValue, forKey: "brush.penNib") }
+    }
+    @Published var markerOpacity: Double = UserDefaults.standard.double(forKey: "brush.markerOpacity").clampedOpacity {
+        didSet { UserDefaults.standard.set(markerOpacity.clampedOpacity, forKey: "brush.markerOpacity") }
+    }
+    @Published private(set) var selectedTokens = Set<String>()
+    @Published private(set) var selectionBounds: CGRect?
+    var brushWidth: Double {
+        get { tool == .eraser ? eraserWidth : tool == .highlighter ? markerWidth : penWidth }
+        set {
+            let value = newValue.clampedBrush(fallback: 6)
+            if tool == .eraser { eraserWidth = value; UserDefaults.standard.set(value, forKey: "brush.eraserWidth") }
+            else if tool == .highlighter { markerWidth = value; UserDefaults.standard.set(value, forKey: "brush.markerWidth") }
+            else { penWidth = value; UserDefaults.standard.set(value, forKey: "brush.penWidth") }
+        }
+    }
+    var brushColor: InkColor {
+        get { tool == .highlighter ? markerColor : penColor }
+        set {
+            if tool == .highlighter { markerColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.markerColor") }
+            else { penColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.penColor") }
+        }
+    }
+    @Published private(set) var inputEpoch = 0
     private let session: DocumentSession
     private let repository: DocumentRepository
+    private let catalog: DocumentCatalog?
+    private(set) var readingPosition: ReadingPosition?
+    private var savedReadingPosition: ReadingPosition?
     private var opened: OpenedDocument
     private var autosave: Task<Void, Never>?
     private var saving: Task<Void, Error>?
     private var closed = false
     private let pdf: DocumentPDFLease?
+    let pdfRenderer: PDFRenderSession?
 
-    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository, pdf: DocumentPDFLease? = nil) throws {
+    init(note: NoteManifest, opened: OpenedDocument, repository: DocumentRepository, pdf: DocumentPDFLease? = nil, renderer: PDFRenderSession? = nil, pageResourcesSupported: Bool = true, catalog: DocumentCatalog? = nil, reading: ReadingPosition? = nil) throws {
+        self.catalog = catalog
+        readingPosition = note.format == "xcanvas" ? reading : nil; savedReadingPosition = readingPosition
         self.pdf = pdf
+        pdfRenderer = renderer
         self.opened = opened; self.repository = repository
         id = opened.record.id; title = opened.record.title
+        isCanvas = note.format == "xcanvas"
+        canManagePages = pageResourcesSupported && note.canRestructurePages
         session = try DocumentSession(document: note, sessionId: opened.sessionID, initiallySaved: true, historyLimit: 100)
         try refresh()
     }
@@ -71,8 +147,19 @@ final class EditingDocument: ObservableObject {
             saving = task
             try await task.value
         }
-        if session.isDirty { try await save() }
+        if session.isDirty { try await save(); return }
+        // 阅读位置属于库元数据，写入失败不得阻止笔记内容先落盘。
+        do { try await saveReadingPosition() }
+        catch { reportReadingFailure(); throw error }
     }
+    func setDisplayTitle(_ title: String) { self.title = title }
+    func recordReadingPosition(_ position: ReadingPosition) { if isCanvas && position.valid { readingPosition = position } }
+    func saveReadingPosition() async throws {
+        guard let catalog, let position = readingPosition, position != savedReadingPosition else { return }
+        try await catalog.reading(id, position: position); savedReadingPosition = position
+        if saveKey == "document.readingFailed" { failed = false; saveKey = session.isDirty ? "document.modified" : "document.saved" }
+    }
+    func reportReadingFailure() { failed = true; saveKey = "document.readingFailed" }
     private func persist(_ snapshot: FrozenCoreSnapshot) async throws {
         defer { saving = nil }
         saveKey = "document.saving"; failed = false
@@ -88,18 +175,118 @@ final class EditingDocument: ObservableObject {
             throw error
         }
     }
+    func suspendInput() { inputEpoch += 1 }
     func close() async throws {
+        inputEpoch += 1
         try await save()
         autosave?.cancel(); session.close(); closed = true
         await repository.release(opened.leaseID)
         await repository.close(sessionID: opened.sessionID)
         // 释放失败只延长资源保护，不能把已成功保存/关闭的文档伪装成保存失败。
         if let pdf { try? await pdf.close() }
+        if let pdfRenderer { try? await pdfRenderer.close() }
     }
     private func refresh() throws {
+        selectedTokens.removeAll(); selectionBounds = nil
         pageCount = session.snapshot.document.pageCount
-        itemCount = try session.snapshot.document.page(index: 0).itemCount
+        pageIndex = min(pageIndex, pageCount - 1)
+        let page = try session.snapshot.document.page(index: pageIndex)
+        itemCount = page.itemCount; activeLayer = page.activeLayerId
+        layers = try (0..<page.layerCount).map { index in
+            let layer = try page.layer(index: index)
+            return Layer(id: layer.id, name: layer.name, visible: layer.visible, locked: layer.locked)
+        }
+        revision = session.revision; canUndo = session.canUndo; canRedo = session.canRedo
     }
+    func canvasSnapshot() throws -> DocumentCanvasSnapshot {
+        try canvasSnapshot(at: pageIndex)
+    }
+    func canvasSnapshot(at index: Int32) throws -> DocumentCanvasSnapshot {
+        let page = try session.snapshot.document.page(index: index)
+        let tokens = try (0..<page.itemCount).map { try session.itemToken(page: index, item: $0) }
+        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: index, sessionID: session.sessionId, infinite: isCanvas)
+    }
+    func addLayer() throws {
+        suspendInput()
+        try session.addLayer(page: pageIndex, id: UUID().uuidString.lowercased(), name: String(format: NSLocalizedString("layers.numbered", comment: ""), layers.count + 1))
+        try changed()
+    }
+    func selectLayer(_ id: String) throws { suspendInput(); try session.selectLayer(page: pageIndex, id: id); try changed() }
+    func updateLayer(_ layer: Layer, name: String? = nil, visible: Bool? = nil, locked: Bool? = nil) throws {
+        suspendInput()
+        try session.updateLayer(page: pageIndex, id: layer.id, name: name ?? layer.name, visible: visible ?? layer.visible, locked: locked ?? layer.locked)
+        try changed()
+    }
+    func reorderLayer(_ id: String, index: Int) throws {
+        suspendInput(); try session.reorderLayer(page: pageIndex, id: id, index: Int32(index)); try changed()
+    }
+    func deleteLayer(_ id: String) throws { suspendInput(); try session.deleteLayer(page: pageIndex, id: id); try changed() }
+    func moveLayerContents(to id: String) throws {
+        suspendInput()
+        let page = try session.snapshot.document.page(index: pageIndex)
+        let tokens = try (0..<page.itemCount).filter { try page.item(index: $0).layerId == activeLayer }.map { try session.itemToken(page: pageIndex, item: $0) }
+        try session.moveToLayer(page: pageIndex, tokens: tokens, layer: id); try changed()
+    }
+    func navigate(by offset: Int32) throws {
+        inputEpoch += 1
+        pageIndex = max(0, min(pageCount - 1, pageIndex + offset)); try refresh()
+    }
+    func navigate(to index: Int32) throws {
+        guard index >= 0 && index < pageCount else { throw PDFReadError.invalidPage }
+        try navigate(by: index - pageIndex)
+    }
+    func appendPage() throws {
+        inputEpoch += 1
+        let page = try session.snapshot.document.page(index: pageIndex)
+        pageIndex = try session.appendBlankPage(width: page.width, height: page.height)
+        try changed()
+    }
+    func removePage() throws {
+        guard canManagePages else { throw DocumentStoreError.recoveryConflict }
+        suspendInput(); try session.removePage(page: pageIndex); try changed()
+    }
+    func movePage(by offset: Int32) throws {
+        guard canManagePages else { throw DocumentStoreError.recoveryConflict }
+        let target = pageIndex + offset
+        guard target >= 0 && target < pageCount else { throw PDFReadError.invalidPage }
+        suspendInput(); try session.reorderPage(from: pageIndex, to: target); pageIndex = target; try changed()
+    }
+    func undo() throws { inputEpoch += 1; if try session.undo() { try changed() } }
+    func redo() throws { inputEpoch += 1; if try session.redo() { try changed() } }
+    func erase(token: String) throws { if try session.erase(token: token) { try changed() } }
+    func erase(tokens: [String]) throws { if try session.eraseMany(tokens: tokens) > 0 { try changed() } }
+    func writableLayer() throws -> String? {
+        let page = try session.snapshot.document.page(index: pageIndex)
+        for index in 0..<page.layerCount {
+            let layer = try page.layer(index: index)
+            if layer.id == page.activeLayerId { return layer.visible && !layer.locked ? layer.id : nil }
+        }
+        return nil
+    }
+    func select(tokens: Set<String>, bounds: CGRect?) { selectedTokens = tokens; selectionBounds = bounds }
+    func deleteSelection() throws { try erase(tokens: Array(selectedTokens)) }
+    func translateSelection(dx: Double, dy: Double) throws {
+        try session.translateStrokes(tokens: Array(selectedTokens), dx: dx, dy: dy); try changed()
+    }
+    func moveSelection(to layer: String) throws {
+        suspendInput(); try session.moveToLayer(page: pageIndex, tokens: Array(selectedTokens), layer: layer); try changed()
+    }
+    func transformSelection(scale: Double, radians: Double) throws {
+        guard let bounds = selectionBounds else { return }
+        suspendInput()
+        try session.transformStrokes(tokens: Array(selectedTokens), centerX: bounds.midX, centerY: bounds.midY, scale: scale, radians: radians)
+        try changed()
+    }
+    func appendInk(samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216) throws -> String {
+        let json = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+        let token = try session.append(page: page, itemJSON: json, acceptsCorrections: true)
+        try changed(); return token
+    }
+    func correctInk(token: String, samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, layer: String, argb: Int32 = -16777216) throws {
+        let json = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+        if try session.correct(token: token, itemJSON: json) { try changed() }
+    }
+    func finishCorrections(token: String) { session.finishCorrections(token: token) }
     private func changed() throws {
         try refresh(); failed = false; saveKey = "document.modified"
         autosave?.cancel()
@@ -117,13 +304,50 @@ final class EditingDocument: ObservableObject {
     }
 
     #if XNOTES_UI_TESTING
+    @Published var testInkReplay = 0
+    @Published var testInkCancel = 0
+    @Published var testPencilPhase = 0
+    func testInkEvidence() -> String {
+        guard let page = try? session.snapshot.document.page(index: pageIndex) else { return "error" }
+        var samples = 0, predictionPoints = 0, correctedPoints = 0
+        for index in 0..<page.itemCount {
+            guard let item = try? page.item(index: index), let json = item.propertyJSON(name: "samples"),
+                  let points = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[NSNumber]] else { continue }
+            samples += points.count
+            predictionPoints += points.filter { $0.count >= 2 && $0[0].doubleValue == 2000 && $0[1].doubleValue == 3000 }.count
+            correctedPoints += points.filter { $0.count >= 3 && $0[0].doubleValue == 320 && $0[2].doubleValue == 1 }.count
+        }
+        return "\(page.itemCount):\(samples):\(predictionPoints):\(correctedPoints)"
+    }
+    func testStyleEvidence() -> String {
+        guard let page = try? session.snapshot.document.page(index: pageIndex), page.itemCount > 0,
+              let item = try? page.item(index: page.itemCount - 1),
+              let object = try? JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
+              let config = object["config"] as? [String: Any], let width = config["base_width"] as? NSNumber,
+              let color = config["rgba"] as? [NSNumber], let samples = object["samples"] as? [[NSNumber]], let first = samples.first else { return "empty" }
+        return "\(width.intValue):\(color.map { $0.stringValue }.joined(separator: ",")):\(first[0].intValue)"
+    }
+    func testBrushEvidence() -> String {
+        guard let page = try? session.snapshot.document.page(index: pageIndex) else { return "error" }
+        return (0..<page.itemCount).compactMap { index -> String? in
+            guard let item = try? page.item(index: index),
+                  let object = try? JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
+                  let tool = object["tool"] as? String, let config = object["config"] as? [String: Any],
+                  let pressure = config["pressure_enabled"] as? Bool,
+                  let direction = config["direction_strength"] as? NSNumber,
+                  let width = config["base_width"] as? NSNumber else { return nil }
+            let alpha = (config["highlighter_alpha"] as? NSNumber)?.doubleValue ?? 1
+            return "\(tool):\(pressure ? 1 : 0):\(Int((direction.doubleValue * 100).rounded())):\(Int((alpha * 100).rounded())):\(width.intValue)"
+        }.joined(separator: "|")
+    }
     func replayStorageSample() throws {
         let points = KotlinDoubleArray(size: 8)
         for (index, value) in [40.0, 40.0, 0.5, 0.0, 180.0, 100.0, 0.7, 100.0].enumerated() {
             points.set(index: Int32(index), value: value)
         }
-        let ink = try NoteCodec().strokeJSON(samples: SampleBatch(packed: points), width: 3, highlighter: false, layerId: "default", argb: -16777216)
-        _ = try session.append(page: 0, itemJSON: ink, acceptsCorrections: false)
+        guard let layer = try writableLayer() else { return }
+        let ink = try NoteCodec().strokeJSON(samples: SampleBatch(packed: points), width: 3, highlighter: false, layerId: layer, argb: -16777216)
+        _ = try session.append(page: pageIndex, itemJSON: ink, acceptsCorrections: false)
         try changed()
     }
     #endif
@@ -133,36 +357,200 @@ final class EditingDocument: ObservableObject {
 final class DocumentLibraryModel: ObservableObject {
     static let shared = DocumentLibraryModel()
     @Published private(set) var documents: [DocumentRecord] = []
+    @Published private(set) var catalogState = CatalogSnapshot()
+    @Published private(set) var maintenance = false
+    @Published private(set) var locationVersion = UUID()
+    private var activeDirectory: URL?
+    private let backup = LibraryBackup(validator: DocumentLibraryModel.validateArchive)
+    nonisolated static let validateArchive: DocumentRepository.Validator = { manifest, identity in
+        guard let text = String(data: manifest, encoding: .utf8), let metadata = String(data: identity, encoding: .utf8),
+              let id = try NoteCodec().open(manifestJSON: text, identityJSON: metadata).documentId else { throw DocumentStoreError.invalidIdentity }
+        return id
+    }
+    private var catalog: DocumentCatalog?
     private var repository: DocumentRepository?
     private var editors: [String: EditingDocument] = [:]
+    private var opening: [String: Int] = [:]
+    private var trashing = Set<String>()
     private var owners: [String: Set<UUID>] = [:]
     private var closing: [String: Task<Void, Error>] = [:]
+    private var transfer: DocumentTransfer?
+    private var recovery: Task<Void, Error>?
 
     private init() {
+        do { try loadLocation() } catch { repository = nil }
+    }
+    private func loadLocation() throws {
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let directory = try LibraryLocation(support: support).directory()
+        let nextCatalog = try DocumentCatalog(url: directory.appendingPathComponent("XNotesCatalog/catalog.json"))
+        let nextRepository = try DocumentRepository(directory: directory.appendingPathComponent("XNotesDocuments"), validator: Self.validateArchive)
+        catalog = nextCatalog; repository = nextRepository; activeDirectory = directory
+        transfer = nil; recovery = nil; documents = []; catalogState = CatalogSnapshot(); locationVersion = UUID()
+    }
+    private func available() throws { guard !maintenance else { throw LibraryBackupError.libraryBusy } }
+    private func beginMaintenance() throws {
+        guard !maintenance, editors.isEmpty, opening.isEmpty, closing.isEmpty, trashing.isEmpty, operations == 0 else { throw LibraryBackupError.libraryBusy }
+        maintenance = true
+    }
+    private var operations = 0
+    private func location() throws -> LibraryLocation {
+        LibraryLocation(support: try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+    }
+    func hasPreviousLibrary() -> Bool { (try? location().hasPrevious()) ?? false }
+    func exportLibrary() async throws -> URL {
+        try beginMaintenance(); defer { maintenance = false }
+        try await refresh(duringMaintenance: true)
+        guard let repository, let catalog else { throw DocumentStoreError.missingDocument }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Backup-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let url = folder.appendingPathComponent("XNotes.xnotebook")
         do {
-            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            repository = try DocumentRepository(directory: support.appendingPathComponent("XNotesDocuments", isDirectory: true)) { manifest, identity in
-                guard let text = String(data: manifest, encoding: .utf8), let metadata = String(data: identity, encoding: .utf8),
-                      let id = try NoteCodec().open(manifestJSON: text, identityJSON: metadata).documentId else { throw DocumentStoreError.invalidIdentity }
-                return id
-            }
-        } catch { repository = nil }
+            try await backup.export(repository: repository, catalog: catalog, pdfStore: AppServices.shared.pdfStore(), to: url)
+            return url
+        } catch { try? FileManager.default.removeItem(at: folder); throw error }
     }
-    func refresh() async throws {
-        guard let repository else { throw DocumentStoreError.missingDocument }
-        documents = try await repository.list()
+    func stageLibrary(_ source: URL) async throws -> (URL, LibraryBackupSummary) {
+        let url = try await Task.detached { try await CoordinatedFileImport.stage(source: source, directory: FileManager.default.temporaryDirectory.appendingPathComponent("LibraryImports")) }.value
+        do { return (url, try await backup.inspect(url)) }
+        catch { try? FileManager.default.removeItem(at: url); throw error }
     }
-    func create(owner: UUID) async throws -> EditingDocument {
+    func restoreLibrary(_ source: URL) async throws {
+        try beginMaintenance(); defer { maintenance = false }
+        guard let activeDirectory else { throw DocumentStoreError.missingDocument }
+        let location = try location(), candidate = try location.newCandidate()
+        var published = false
+        do {
+            _ = try await backup.prepareRestore(source, into: candidate.directory)
+            // 打开新库的索引在发布前完成；失败不能改变旧库指针。
+            _ = try DocumentCatalog(url: candidate.directory.appendingPathComponent("XNotesCatalog/catalog.json"))
+            try Task.checkCancellation()
+            try location.activate(candidate.id, expectedDirectory: activeDirectory); published = true
+            try loadLocation(); try await refresh(duringMaintenance: true)
+        } catch {
+            if !published { try? FileManager.default.removeItem(at: candidate.directory) }
+            throw error
+        }
+    }
+    func previousLibrary() async throws {
+        try beginMaintenance(); defer { maintenance = false }
+        guard let activeDirectory else { throw DocumentStoreError.missingDocument }
+        try location().switchBack(expectedDirectory: activeDirectory)
+        try loadLocation(); try await refresh(duringMaintenance: true)
+    }
+    func receiveFile(_ source: URL, title: String) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        _ = try await transfers().importFile(source, title: title)
+        try await refresh()
+    }
+    func refresh(duringMaintenance: Bool = false) async throws {
+        guard !maintenance || duringMaintenance else { throw LibraryBackupError.libraryBusy }
+        operations += 1; defer { operations -= 1 }
+        guard let repository, let catalog else { throw DocumentStoreError.missingDocument }
+        if recovery == nil {
+            let transfer = try transfers()
+            recovery = Task { try await transfer.recover() }
+        }
+        do { try await recovery?.value } catch { recovery = nil; throw error }
+        catalogState = await catalog.snapshot()
+        documents = try await repository.list().map { record in record.displayTitle(catalogState.entries[record.id]?.title ?? record.title) }
+    }
+    func rename(_ id: String, title: String) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        try await catalog.rename(id, title: title); try await refresh()
+        if let name = catalogState.entries[id]?.title { editors[id]?.setDisplayTitle(name) }
+    }
+    var activeDocuments: [DocumentRecord] { documents.filter { catalogState.entries[$0.id]?.trashedAt == nil } }
+    var connectionCounts: [String: Int] {
+        let ids = Set(activeDocuments.map(\.id))
+        var adjacent: [String: Set<String>] = [:]
+        for link in catalogState.links where ids.contains(link.source) && ids.contains(link.target) {
+            adjacent[link.source, default: []].insert(link.target)
+            adjacent[link.target, default: []].insert(link.source)
+        }
+        return adjacent.mapValues { $0.count }
+    }
+    func pin(_ id: String, pinned: Bool) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard let catalog, documents.contains(where: { $0.id == id }) else { throw CatalogError.invalidIdentity }
+        try await catalog.pin(id, pinned: pinned); catalogState = await catalog.snapshot()
+    }
+    func connect(source: String, target: String) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        let ids = Set(activeDocuments.map(\.id))
+        guard let catalog, ids.contains(source), ids.contains(target), !trashing.contains(source), !trashing.contains(target) else { throw CatalogError.invalidLink }
+        try await catalog.connect(source: source, target: target); catalogState = await catalog.snapshot()
+    }
+    func disconnect(source: String, target: String) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        try await catalog.disconnect(source: source, target: target); catalogState = await catalog.snapshot()
+    }
+    func graphPosition(_ id: String, point: NetworkPoint?) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard let catalog, documents.contains(where: { $0.id == id }) else { throw CatalogError.invalidIdentity }
+        try await catalog.position(id, at: point); catalogState = await catalog.snapshot()
+    }
+    func addFolder(name: String, parent: String?) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        try await catalog.addFolder(name: name, parent: parent); try await refresh()
+    }
+    func move(_ id: String, folder: String?) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        try await catalog.move(id, folder: folder); try await refresh()
+    }
+    func setTrashed(_ id: String, trashed: Bool) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard let catalog else { throw CatalogError.corruptCatalog }
+        guard editors[id] == nil, opening[id, default: 0] == 0 else { throw CatalogError.documentInUse }
+        guard trashing.insert(id).inserted else { throw CatalogError.documentInUse }
+        defer { trashing.remove(id) }
+        if trashed { try await catalog.trash(id) } else { try await catalog.restore(id) }
+        try await refresh()
+    }
+    private func transfers() throws -> DocumentTransfer {
+        if let transfer { return transfer }
         guard let repository else { throw DocumentStoreError.missingDocument }
-        let note = try NoteCodec().create(documentId: UUID().uuidString.lowercased(), width: 2480, height: 3508, dpi: 300)
-        let title = String(format: NSLocalizedString("library.untitled", comment: ""), documents.count + 1)
+        guard let activeDirectory else { throw DocumentStoreError.missingDocument }
+        let created = try DocumentTransfer(repository: repository, store: AppServices.shared.pdfStore(), directory: activeDirectory)
+        transfer = created; return created
+    }
+    func importFile(_ source: URL, owner: UUID) async throws -> EditingDocument {
+        try available(); operations += 1; defer { operations -= 1 }
+        let id = try await transfers().importFile(source, title: source.deletingPathExtension().lastPathComponent)
+        try await refresh()
+        return try await open(id, owner: owner)
+    }
+    func exportDocument(_ editor: EditingDocument) async throws -> URL {
+        try available(); operations += 1; defer { operations -= 1 }
+        try await editor.save()
+        return try await transfers().exportDocument(editor.id)
+    }
+    func releaseExport(_ url: URL) async { try? await transfers().releaseExport(url) }
+    func relink(_ request: MissingPDF, source: URL) async throws {
+        try available(); operations += 1; defer { operations -= 1 }
+        try await transfers().relink(documentID: request.documentID, resourceID: request.resourceID, source: source)
+    }
+    func create(owner: UUID, canvas: Bool = false) async throws -> EditingDocument {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard let repository else { throw DocumentStoreError.missingDocument }
+        let id = UUID().uuidString.lowercased()
+        let note = try canvas ? NoteCodec().createCanvas(documentId: id, dpi: 300) : NoteCodec().create(documentId: id, width: 2480, height: 3508, dpi: 300)
+        let title = String(format: NSLocalizedString(canvas ? "library.untitledCanvas" : "library.untitled", comment: ""), documents.count + 1)
         let opened = try await repository.create(title: title, manifest: Data(try note.manifestJSON().utf8), identity: Data(note.identityJSON()!.utf8))
-        let editor = try EditingDocument(note: note, opened: opened, repository: repository)
+        let editor = try EditingDocument(note: note, opened: opened, repository: repository, catalog: catalog)
         editors[editor.id] = editor; owners[editor.id] = [owner]
         try await refresh()
         return editor
     }
     func open(_ id: String, owner: UUID) async throws -> EditingDocument {
+        try available(); operations += 1; defer { operations -= 1 }
+        guard !trashing.contains(id), catalogState.entries[id]?.trashedAt == nil else { throw DocumentStoreError.missingDocument }
+        opening[id, default: 0] += 1
+        defer { opening[id, default: 1] -= 1; if opening[id] == 0 { opening.removeValue(forKey: id) } }
         if let closing = closing[id] { try await closing.value }
         if let editor = editors[id] { owners[id, default: []].insert(owner); return editor }
         guard let repository else { throw DocumentStoreError.missingDocument }
@@ -172,7 +560,8 @@ final class DocumentLibraryModel: ObservableObject {
                 let archive = try NoteArchive(source: opened.archiveURL)
                 let note = try NoteCodec().open(manifestJSON: String(decoding: archive.data(named: "manifest.json"), as: UTF8.self),
                     identityJSON: String(decoding: archive.data(named: "xnotes-identity.json"), as: UTF8.self))
-                return LoadedCoreNote(note)
+                let safe = Set(["manifest.json", "xnotes-identity.json", "assets/source.pdf"])
+                return LoadedCoreNote(note, pageResourcesSupported: archive.entries.allSatisfy { safe.contains($0.name) })
             }.value
             // 两个窗口可能同时等待读取完成；只保留一个可变编辑会话。
             if let existing = editors[id] {
@@ -182,7 +571,9 @@ final class DocumentLibraryModel: ObservableObject {
             }
             let pdf: DocumentPDFLease?
             if loaded.value.externalPDF, let resourceID = loaded.value.pdfResourceId {
-                pdf = try await DocumentPDFLease.open(documentID: id, resourceID: resourceID, store: AppServices.shared.pdfStore())
+                do { pdf = try await DocumentPDFLease.open(documentID: id, resourceID: resourceID, store: AppServices.shared.pdfStore()) }
+                catch PDFStoreError.missingObject { throw MissingPDF(documentID: id, resourceID: resourceID) }
+                catch PDFStoreError.hashMismatch { throw MissingPDF(documentID: id, resourceID: resourceID) }
             } else { pdf = nil }
             // 资源检查也会挂起；仍以同一文档只能有一个编辑会话为准。
             if let existing = editors[id] {
@@ -191,8 +582,23 @@ final class DocumentLibraryModel: ObservableObject {
                 owners[id, default: []].insert(owner)
                 return existing
             }
-            let editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository, pdf: pdf)
+            let renderer: PDFRenderSession?
+            do {
+                if let pdf { renderer = try await PDFRenderSession.open(store: AppServices.shared.pdfStore(), id: pdf.resourceID) }
+                else { renderer = nil }
+            } catch { if let pdf { try? await pdf.close() }; throw error }
+            if let existing = editors[id] {
+                if let renderer { try? await renderer.close() }
+                if let pdf { try? await pdf.close() }
+                await repository.release(opened.leaseID)
+                owners[id, default: []].insert(owner); return existing
+            }
+            let editor: EditingDocument
+            do { editor = try EditingDocument(note: loaded.value, opened: opened, repository: repository, pdf: pdf, renderer: renderer, pageResourcesSupported: loaded.pageResourcesSupported, catalog: catalog, reading: catalogState.entries[id]?.reading) }
+            catch { if let renderer { try? await renderer.close() }; if let pdf { try? await pdf.close() }; throw error }
+            editor.setDisplayTitle(catalogState.entries[id]?.title ?? editor.title)
             editors[id] = editor; owners[id] = [owner]
+            if let catalog { try? await catalog.opened(id) }
             return editor
         } catch { await repository.release(opened.leaseID); throw error }
     }
@@ -208,11 +614,23 @@ final class DocumentLibraryModel: ObservableObject {
             do { try await task.value; closing.removeValue(forKey: id) }
             catch { closing.removeValue(forKey: id); editors[id] = editor; owners[id] = [owner]; throw error }
         }
-        try await refresh()
+        // 会话已成功关闭后，列表刷新失败不能把 UI 留在已关闭的编辑器上。
+        try? await refresh()
     }
     func saveAll() async {
         let lease = BackgroundSaveLease()
         defer { lease.end() }
         for editor in Array(editors.values) { try? await editor.save() }
     }
+    #if XNOTES_UI_TESTING
+    /// 故意绕过正式发布器模拟备份恢复后缺少私有原件；只进入测试构建。
+    func createMissingPDFFixture() async throws -> String {
+        guard let repository else { throw DocumentStoreError.missingDocument }
+        let source = try EditorTestFixtures.missingPDFArchive()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let opened = try await repository.importArchive(source: source, title: "Missing PDF \(UUID().uuidString.prefix(6))")
+        await repository.release(opened.leaseID); await repository.close(sessionID: opened.sessionID)
+        try await refresh(); return opened.record.id
+    }
+    #endif
 }
