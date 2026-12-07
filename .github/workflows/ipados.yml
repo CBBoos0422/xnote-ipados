@@ -13,16 +13,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          artifact-ids: '15994019159'
-          run-id: 47660270735
+          artifact-ids: '15999877507'
+          run-id: 47660265819
           github-token: ${{ github.token }}
           path: evidence
           merge-multiple: true
       - name: Export saved test diagnostics
         run: |
           mkdir -p inspection
-          xcrun xcresulttool export diagnostics --path evidence/ui/en-light-portrait-transfer.xcresult --output-path inspection/diagnostics
-          xcrun xcresulttool get test-results tests --path evidence/ui/en-light-portrait-transfer.xcresult --compact > inspection/tests.json
+          find evidence -name '*.txt' -path '*attachments*' -exec cat {} \;
+          xcrun xcresulttool export diagnostics --path evidence/ui/en-dark-landscape-transfer.xcresult --output-path inspection/diagnostics
+          xcrun xcresulttool get test-results tests --path evidence/ui/en-dark-landscape-transfer.xcresult --compact > inspection/tests.json
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -44,3 +45,4 @@ jobs:
           name: parsed-ui-failure-${{ github.run_attempt }}
           path: inspection/
           retention-days: 30
+
