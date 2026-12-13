@@ -143,6 +143,25 @@ class DocumentSession @Throws(SessionException::class) constructor(
         commit(State(document, tokens))
     }
 
+    /** 整个图形（含刻度、箭头或虚线）作为一个历史命令提交。 */
+    @Throws(SessionException::class)
+    fun appendDrawing(page: Int, strokes: List<String>) = sessionBoundary {
+        ensureOpen()
+        require(strokes.size in 1..512)
+        val source = state.document.page(page)
+        val layer = (0 until source.layerCount).map { source.layer(it) }.single { it.id == source.activeLayerId }
+        require(layer.visible && !layer.locked)
+        val additions = strokes.map { json ->
+            NoteItem(JsonSlice.parse(json)).also {
+                require(it.kind == "stroke" && it.layerId == layer.id && it.wireIdentity == null)
+                require(it.payload.fields().getValue("samples").elements().isNotEmpty())
+            }
+        }
+        val document = state.document.replacingPage(page, source.replacing(source.itemsCopy() + additions))
+        val tokens = state.tokens.toMutableList().apply { this[page] = this[page] + additions.map { nextToken() } }
+        commit(State(document, tokens))
+    }
+
     /** 一次完整笔画（或其他对象）对应一次撤销；预测点不能传到此接口。 */
     @Throws(SessionException::class)
     fun append(page: Int, itemJSON: String, acceptsCorrections: Boolean = false): String = sessionBoundary {

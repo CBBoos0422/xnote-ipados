@@ -1,4 +1,5 @@
 import SwiftUI
+import InkRenderer
 import DocumentStore
 import UniformTypeIdentifiers
 import LocalStorage
@@ -619,7 +620,10 @@ private struct DocumentSessionScreen: View {
                 .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         } else {
         ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
-            Button { editor.tool = tool } label: { WorkspaceIcon(key: "tool." + tool.rawValue, symbol: symbol(tool)) }
+            Button {
+                editor.tool = tool
+                if tool == .pen { editor.drafting = .free }
+            } label: { WorkspaceIcon(key: "tool." + tool.rawValue, symbol: symbol(tool)) }
                 .buttonStyle(WorkspaceButtonStyle(selected: editor.tool == tool))
                 .accessibilityLabel(Text(LocalizedStringKey(tool == .eraser && editor.partialErase ? "eraser.partial" : "tool." + tool.rawValue)))
                 .accessibilityIdentifier("tool.\(tool.rawValue)")
@@ -628,6 +632,21 @@ private struct DocumentSessionScreen: View {
             .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("brush.settings")
             .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         Menu {
+            Menu("draft.title") {
+                ForEach(DraftingMode.allCases, id: \.rawValue) { mode in
+                    Button {
+                        editor.drafting = mode; editor.tool = .pen
+                    } label: {
+                        Label(LocalizedStringKey("draft." + mode.rawValue), systemImage: editor.drafting == mode ? "checkmark" : "pencil.and.ruler")
+                    }.accessibilityIdentifier("draft." + mode.rawValue)
+                }
+            }
+            Toggle("draft.snap", isOn: $editor.angleSnap)
+            Menu("draft.pitch") {
+                ForEach([2,5,10,15,20], id: \.self) { pitch in
+                    Button("\(pitch) mm") { editor.tickSpacing = Double(pitch) }
+                }
+            }
             if editor.pdfRenderer == nil {
                 Button("paper.title") { editor.suspendInput(); paperSheet = true }
                     .accessibilityIdentifier("paper.open")
@@ -718,7 +737,7 @@ private struct DocumentSessionScreen: View {
     }
     private func symbol(_ tool: DrawingTool) -> String {
         switch tool {
-        case .pen: return "pencil.tip"
+        case .pen: return editor.drafting == .free ? "pencil.tip" : "pencil.and.ruler"
         case .highlighter: return "highlighter"
         case .lasso: return "lasso"
         case .eraser:

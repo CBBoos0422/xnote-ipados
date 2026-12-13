@@ -75,6 +75,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private let selectionUnderlay = CAShapeLayer()
     private let selectionOutline = CAShapeLayer()
     private var selectionPreview: [CGPoint]?
+    private var construction: [[CGPoint]] = []
     private var inputEpoch = -1
     private var wet: InkMesh?
     private var presentation = InkPresentationState()
@@ -119,7 +120,10 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         }
         selectionUnderlay.strokeColor = UIColor.white.cgColor; selectionUnderlay.lineWidth = 3
         selectionOutline.strokeColor = UIColor.black.cgColor; selectionOutline.lineWidth = 1
-        input.selectionPreview = { [weak self] points in self?.selectionPreview = points; self?.updateSelection() }
+        input.selectionPreview = { [weak self] points in
+            self?.construction = []; self?.selectionPreview = points; self?.updateSelection()
+        }
+        input.draftingPreview = { [weak self] paths in self?.construction = paths; self?.updateSelection() }
         NotificationCenter.default.addObserver(self, selector: #selector(deactivate), name: UIApplication.willResignActiveNotification, object: nil)
         failure.text = NSLocalizedString("document.renderFailed", comment: "")
         failure.textColor = .black; failure.backgroundColor = .white
@@ -246,12 +250,25 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let bounds = input.editor?.selectionBounds
         let points = selectionPreview ?? (input.editor?.tool == .lasso ? bounds.map(InkInputController.corners) : nil)
         let path = UIBezierPath()
-        if let points, let viewport, let first = points.first {
+        if !construction.isEmpty, let viewport {
+            for line in construction {
+                guard let first = line.first else { continue }
+                let p = viewport.viewPoint(first)
+                if line.count == 1 {
+                    path.append(UIBezierPath(ovalIn: CGRect(x: p.x-1, y: p.y-1, width: 2, height: 2)))
+                } else {
+                    path.move(to: p)
+                    for point in line.dropFirst() { path.addLine(to: viewport.viewPoint(point)) }
+                }
+            }
+        } else if let points, let viewport, let first = points.first {
             path.move(to: viewport.viewPoint(first))
             for point in points.dropFirst() { path.addLine(to: viewport.viewPoint(point)) }
             if points.count > 2 { path.close() }
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        selectionUnderlay.lineDashPattern = construction.isEmpty ? [6,4] : nil
+        selectionOutline.lineDashPattern = selectionUnderlay.lineDashPattern
         selectionUnderlay.path = path.cgPath; selectionOutline.path = path.cgPath
         CATransaction.commit()
     }

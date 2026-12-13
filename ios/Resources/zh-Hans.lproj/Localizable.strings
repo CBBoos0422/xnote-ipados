@@ -251,3 +251,16 @@
 "paper.language" = "四线三格";
 "paper.music" = "五线谱";
 "paper.all" = "应用到整本笔记";
+"draft.title" = "几何作图";
+"draft.free" = "自由书写";
+"draft.ruler" = "直尺画线";
+"draft.arrow" = "向量箭头";
+"draft.triangle" = "直角三角形";
+"draft.ellipse" = "椭圆";
+"draft.rectangle" = "矩形";
+"draft.circle" = "圆心画圆";
+"draft.axes" = "直角坐标轴";
+"draft.snap" = "每 15° 吸附";
+"draft.pitch" = "刻度间距";
+"draft.dashed" = "虚线";
+"draft.dotted" = "点线";

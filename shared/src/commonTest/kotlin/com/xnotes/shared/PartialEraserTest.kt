@@ -6,6 +6,16 @@ import kotlin.test.*
 
 class PartialEraserTest {
     private val codec = NoteCodec()
+    @Test fun compositeDiagramIsAtomicAndDoesNotDuplicateIdentities() {
+        val s = DocumentSession(codec.createCanvas("8a5894d4-5696-40ab-bbf7-b0dd458b4265",300.0),"axes")
+        val line = ink.replace("\"id\":47,", "")
+        s.appendDrawing(0, listOf(line,line,line))
+        assertEquals(3, s.snapshot.document.page(0).itemCount)
+        assertTrue(s.undo()); assertEquals(0, s.snapshot.document.page(0).itemCount)
+        assertTrue(s.redo())
+        assertFailsWith<com.xnotes.shared.session.SessionException> { s.appendDrawing(0, listOf(line,ink)) }
+        assertEquals(3, s.snapshot.document.page(0).itemCount)
+    }
     private val ink = """{"kind":"stroke","tool":"pen","id":47,"config":{"base_width":4},"samples":[[0,0,0.2],[100,0,0.8]],"future":1234567890123456789}"""
     @Test fun cutBetweenSparseSamplesPreservesStyleAndHistory() {
         val doc = codec.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 800.0, 1000.0, 300.0)

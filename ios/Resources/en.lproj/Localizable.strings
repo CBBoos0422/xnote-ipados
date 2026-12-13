@@ -251,3 +251,16 @@
 "paper.language" = "Handwriting";
 "paper.music" = "Music staff";
 "paper.all" = "Apply to all pages";
+"draft.title" = "Drawing tools";
+"draft.free" = "Freehand";
+"draft.ruler" = "Straight line";
+"draft.arrow" = "Arrow";
+"draft.triangle" = "Right triangle";
+"draft.ellipse" = "Ellipse";
+"draft.rectangle" = "Rectangle";
+"draft.circle" = "Circle from center";
+"draft.axes" = "Coordinate axes";
+"draft.snap" = "Snap to 15°";
+"draft.pitch" = "Tick spacing";
+"draft.dashed" = "Dashed line";
+"draft.dotted" = "Dotted line";

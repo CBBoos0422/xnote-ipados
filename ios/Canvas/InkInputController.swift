@@ -83,6 +83,11 @@ final class InkInputController {
         var partial = false
         var markersOnly = false
         var eraserPath = [Double]()
+        var drafting = DraftingMode.free
+        var anchor = CGPoint.zero
+        var paths = [[CGPoint]]()
+        var snap = false
+        var spacing = 1.0
         var token: String?
         var actualMesh: InkMesh?
         var polygon: [SIMD2<Float>] = []
@@ -98,6 +103,7 @@ final class InkInputController {
     var failed: (() -> Void)?
     var retire: ((UUID) -> Void)?
     var selectionPreview: (([CGPoint]?) -> Void)?
+    var draftingPreview: (([[CGPoint]]) -> Void)?
     private let bridge = AppleInkBuffer()
     private let builder = LiveInkBuilder()
     private var active: Stroke?
@@ -123,6 +129,12 @@ final class InkInputController {
                                     kind: editor.tool == .highlighter ? "highlighter" : editor.penNib.rawValue, opacity: editor.markerOpacity)
                 stroke.partial = editor.partialErase
                 stroke.markersOnly = editor.markerEraseOnly
+                if stroke.tool == .pen {
+                    stroke.drafting = editor.drafting
+                    stroke.anchor = point
+                    stroke.snap = editor.angleSnap
+                    stroke.spacing = editor.tickSpacing * editor.dpi / 25.4
+                }
                 if stroke.tool == .lasso, let bounds = editor.selectionBounds, bounds.insetBy(dx: -8 / viewport.scale, dy: -8 / viewport.scale).contains(point) {
                     stroke.moveBounds = bounds
                 }
@@ -134,7 +146,10 @@ final class InkInputController {
             case let .ended(id, samples):
                 guard let stroke = active, stroke.id == id else { return }
                 try append(samples, to: stroke, frame: frame)
-                if stroke.tool == .lasso {
+                if stroke.drafting != .free {
+                    try editor.appendDrawing(stroke.paths, width: stroke.style.width, argb: stroke.style.argb, layer: stroke.layer)
+                    selectionPreview?(nil)
+                } else if stroke.tool == .lasso {
                     if stroke.moveBounds != nil, let first = stroke.polygon.first, let last = stroke.polygon.last {
                         try editor.translateSelection(dx: Double(last.x - first.x), dy: Double(last.y - first.y))
                     } else {
@@ -200,6 +215,14 @@ final class InkInputController {
 
     private func append(_ samples: [PencilCaptureView.Sample], to stroke: Stroke, frame: CanvasFrame,
                         predicted: [PencilCaptureView.Sample] = []) throws {
+        if stroke.drafting != .free {
+            if let last = samples.last {
+                let end = stroke.viewport.pagePoint(last.location)
+                stroke.paths = stroke.drafting.paths(from: stroke.anchor, to: end, spacing: stroke.spacing, snap: stroke.snap)
+                draftingPreview?(stroke.paths)
+            }
+            return
+        }
         if stroke.tool == .lasso {
             for sample in samples {
                 let point = stroke.viewport.pagePoint(sample.location)

@@ -95,6 +95,9 @@ final class EditingDocument: ObservableObject {
         didSet { UserDefaults.standard.set(partialErase, forKey: "eraser.partial") }
     }
     @Published var markerEraseOnly = false
+    @Published var drafting = DraftingMode.free
+    @Published var angleSnap = true
+    @Published var tickSpacing = 5.0
     @Published var returnAfterErasing = UserDefaults.standard.bool(forKey: "eraser.return") {
         didSet { UserDefaults.standard.set(returnAfterErasing, forKey: "eraser.return") }
     }
@@ -281,6 +284,26 @@ final class EditingDocument: ObservableObject {
     func erase(tokens: [String]) throws { if try session.eraseMany(tokens: tokens) > 0 { try changed() } }
     func cut(tokens: [String], path: SampleBatch, radius: Double) throws {
         if try session.cutStrokes(page: pageIndex, tokens: tokens, path: path, radius: radius) { try changed() }
+    }
+    func appendDrawing(_ paths: [[CGPoint]], width: Double, argb: Int32, layer: String) throws {
+        guard !paths.isEmpty else { return }
+        let bridge = AppleInkBuffer(), codec = NoteCodec()
+        let brush = try InkBrush(kind: "uniform", opacity: 1)
+        let items = try paths.map { points -> String in
+            var values = [Double]()
+            for (i, p) in points.enumerated() { values += [Double(p.x), Double(p.y), 1, Double(i)] }
+            let data = values.withUnsafeBytes { Data($0) }
+            let samples = try bridge.samples(data: data)
+            let json = try codec.styledStrokeJSONAtScale(samples: samples, width: width, brush: brush,
+                                                         layerId: layer, argb: argb, smoothScale: 1)
+            guard var fields = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+                throw DocumentStoreError.recoveryConflict
+            }
+            fields["straight"] = true
+            return String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+        }
+        try session.appendDrawing(page: pageIndex, strokes: items)
+        try changed()
     }
     func writableLayer() throws -> String? {
         let page = try session.snapshot.document.page(index: pageIndex)

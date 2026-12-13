@@ -210,6 +210,7 @@ struct BrushPreset: Codable, Hashable {
         (try? JSONEncoder().encode(values)) ?? Data()
     }
     @MainActor func apply(to editor: EditingDocument) {
+        editor.drafting = .free
         editor.tool = marker ? .highlighter : .pen
         if marker { editor.markerOpacity = opacity } else { editor.penNib = nib }
         editor.brushColor = color; editor.brushWidth = width
