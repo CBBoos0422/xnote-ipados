@@ -1,6 +1,7 @@
 package com.xnotes.shared.session
 
 import com.xnotes.shared.format.*
+import com.xnotes.shared.SampleBatch
 
 class SessionException(message: String) : Exception(message)
 
@@ -134,6 +135,35 @@ class DocumentSession @Throws(SessionException::class) constructor(
         commit(State(document, tokens))
         correctable.remove(token)
         true
+    }
+
+    @Throws(SessionException::class)
+    fun cutStrokes(page: Int, tokens: List<String>, path: SampleBatch, radius: Double): Boolean = sessionBoundary {
+        ensureOpen()
+        val source = state.document.page(page)
+        val selected = tokens.toSet()
+        require(state.tokens[page].containsAll(selected))
+        val layer = (0 until source.layerCount).map { source.layer(it) }.single { it.id == source.activeLayerId }
+        require(layer.visible && !layer.locked)
+        val members = mutableListOf<String>()
+        val items = mutableListOf<NoteItem>()
+        var changed = false
+        for ((i, token) in state.tokens[page].withIndex()) {
+            val item = source.item(i)
+            if (token !in selected) { items.add(item); members.add(token); continue }
+            require(item.layerId == layer.id)
+            val fragments = item.cutStroke(path, radius)
+            if (fragments.singleOrNull() !== item) changed = true
+            fragments.forEachIndexed { index, fragment ->
+                items.add(fragment); members.add(if (index == 0) token else nextToken())
+            }
+        }
+        if (changed) {
+            val document = state.document.replacingPage(page, source.replacing(items))
+            commit(State(document, state.tokens.toMutableList().apply { this[page] = members }))
+            correctable.removeAll(selected)
+        }
+        changed
     }
 
     /** 橡皮的一次手势提交一个命令；预览和取消留在平台层，不提前破坏文档。 */

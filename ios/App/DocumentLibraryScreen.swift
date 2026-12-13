@@ -619,7 +619,7 @@ private struct DocumentSessionScreen: View {
         ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
             Button { editor.tool = tool } label: { WorkspaceIcon(key: "tool." + tool.rawValue, symbol: symbol(tool)) }
                 .buttonStyle(WorkspaceButtonStyle(selected: editor.tool == tool))
-                .accessibilityLabel(Text(LocalizedStringKey("tool." + tool.rawValue)))
+                .accessibilityLabel(Text(LocalizedStringKey(tool == .eraser && editor.partialErase ? "eraser.partial" : "tool." + tool.rawValue)))
                 .accessibilityIdentifier("tool.\(tool.rawValue)")
         }
         Button { colorsOnly = false; brushSettings.toggle() } label: { WorkspaceIcon(key: "brush.settings", symbol: "slider.horizontal.3") }

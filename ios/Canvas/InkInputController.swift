@@ -80,6 +80,9 @@ final class InkInputController {
         var estimates: [Int: (index: Int32, timestamp: TimeInterval)] = [:]
         var erased = Set<String>()
         var eraserPosition: SIMD2<Float>?
+        var partial = false
+        var markersOnly = false
+        var eraserPath = [Double]()
         var token: String?
         var actualMesh: InkMesh?
         var polygon: [SIMD2<Float>] = []
@@ -118,6 +121,8 @@ final class InkInputController {
                 let stroke = Stroke(id: id, viewport: viewport, page: editor.pageIndex, layer: layer,
                                     tool: editor.tool, origin: sample.timestamp, width: editor.brushWidth, argb: editor.brushColor.argb,
                                     kind: editor.tool == .highlighter ? "highlighter" : editor.penNib.rawValue, opacity: editor.markerOpacity)
+                stroke.partial = editor.partialErase
+                stroke.markersOnly = editor.markerEraseOnly
                 if stroke.tool == .lasso, let bounds = editor.selectionBounds, bounds.insetBy(dx: -8 / viewport.scale, dy: -8 / viewport.scale).contains(point) {
                     stroke.moveBounds = bounds
                 }
@@ -155,7 +160,12 @@ final class InkInputController {
                     }
                     selectionPreview?(nil)
                 } else if stroke.tool == .eraser {
-                    try editor.erase(tokens: Array(stroke.erased))
+                    if stroke.partial && !stroke.erased.isEmpty {
+                        let data = stroke.eraserPath.withUnsafeBytes { Data($0) }
+                        try editor.cut(tokens: Array(stroke.erased), path: bridge.samples(data: data),
+                                       radius: stroke.style.width / 2 / stroke.viewport.scale)
+                    } else { try editor.erase(tokens: Array(stroke.erased)) }
+                    selectionPreview?(nil)
                 } else {
                     stroke.token = try editor.appendInk(samples: stroke.capture.finish(), width: stroke.style.width,
                         brush: stroke.style.brush(), smoothScale: stroke.style.scale, page: stroke.page, layer: stroke.layer, argb: stroke.style.argb)
@@ -205,18 +215,28 @@ final class InkInputController {
             return
         }
         if stroke.tool == .eraser {
-            // 整笔橡皮：只预览命中集合，抬笔时一次提交。锁定笔画不参与命中。
+            // 局部擦除只显示当前擦除范围，避免将整条尚未切割的笔迹闪隐藏。
             for sample in samples {
                 let p = stroke.viewport.pagePoint(sample.location)
                 let point = SIMD2<Float>(Float(p.x), Float(p.y))
                 let previous = stroke.eraserPosition ?? point
-                for item in frame.strokes where !item.locked && InkHitTest.swept(ribbon: item.ribbon, from: previous,
+                if stroke.partial && (stroke.eraserPosition == nil || previous != point) {
+                    stroke.eraserPath += [Double(p.x), Double(p.y), 1, 0]
+                }
+                for item in frame.strokes where !item.locked && (!stroke.markersOnly || item.mesh.blend != .sourceOver) && InkHitTest.swept(ribbon: item.ribbon, from: previous,
                     to: point, radius: Float(stroke.style.width / 2 / stroke.viewport.scale)) {
                     stroke.erased.insert(item.token)
                 }
                 stroke.eraserPosition = point
             }
-            display?(nil, stroke.erased)
+            if stroke.partial, let center = stroke.eraserPosition {
+                let r = stroke.style.width / 2 / stroke.viewport.scale
+                let circle = (0..<32).map { i -> CGPoint in
+                    let angle = Double(i) * Double.pi / 16
+                    return CGPoint(x: Double(center.x) + r * cos(angle), y: Double(center.y) + r * sin(angle))
+                }
+                selectionPreview?(circle)
+            } else { display?(nil, stroke.erased) }
             return
         }
         let fresh = PencilSamples.freshIndices(samples.map(\.timestamp), after: stroke.lastTime).map { samples[$0] }

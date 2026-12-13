@@ -71,7 +71,11 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var pencilPaletteRequest = 0
     private(set) var pencilPalette: PencilPalette = .attributes
     func pencilBegan(_ id: UUID) { pencil.begin(id) }
-    func pencilEnded(_ id: UUID, cancelled: Bool) { applyPencil(pencil.finish(id, cancelled: cancelled)) }
+    func pencilEnded(_ id: UUID, cancelled: Bool) {
+        let effects = pencil.finish(id, cancelled: cancelled)
+        applyPencil(effects)
+        if !cancelled, effects.isEmpty, tool == .eraser, returnAfterErasing { tool = pencil.previous }
+    }
     func invalidatePencil() { pencil.invalidate() }
     func pencilAction(_ action: PencilAction) { applyPencil(pencil.request(action)) }
     private func applyPencil(_ effects: [PencilEffect]) {
@@ -86,6 +90,13 @@ final class EditingDocument: ObservableObject {
     @Published var penWidth: Double = UserDefaults.standard.double(forKey: "brush.penWidth").clampedBrush(fallback: 6)
     @Published var markerWidth: Double = UserDefaults.standard.double(forKey: "brush.markerWidth").clampedBrush(fallback: 24)
     @Published var eraserWidth: Double = UserDefaults.standard.double(forKey: "brush.eraserWidth").clampedBrush(fallback: 24)
+    @Published var partialErase = UserDefaults.standard.bool(forKey: "eraser.partial") {
+        didSet { UserDefaults.standard.set(partialErase, forKey: "eraser.partial") }
+    }
+    @Published var markerEraseOnly = false
+    @Published var returnAfterErasing = UserDefaults.standard.bool(forKey: "eraser.return") {
+        didSet { UserDefaults.standard.set(returnAfterErasing, forKey: "eraser.return") }
+    }
     @Published var penColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.penColor") ?? "") ?? .black
     @Published var markerColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.markerColor") ?? "") ?? .black
     @Published var penNib: PenNib = PenNib(rawValue: UserDefaults.standard.string(forKey: "brush.penNib") ?? "") ?? .pressure {
@@ -256,6 +267,9 @@ final class EditingDocument: ObservableObject {
     func redo() throws { inputEpoch += 1; if try session.redo() { try changed() } }
     func erase(token: String) throws { if try session.erase(token: token) { try changed() } }
     func erase(tokens: [String]) throws { if try session.eraseMany(tokens: tokens) > 0 { try changed() } }
+    func cut(tokens: [String], path: SampleBatch, radius: Double) throws {
+        if try session.cutStrokes(page: pageIndex, tokens: tokens, path: path, radius: radius) { try changed() }
+    }
     func writableLayer() throws -> String? {
         let page = try session.snapshot.document.page(index: pageIndex)
         for index in 0..<page.layerCount {

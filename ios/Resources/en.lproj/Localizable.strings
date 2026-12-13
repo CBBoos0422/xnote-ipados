@@ -233,3 +233,6 @@
 "brush.nib.brush.hint" = "Light strokes stay fine. Press harder for a broad line.";
 "brush.favorite" = "Save favorite pen";
 "brush.unfavorite" = "Remove favorite pen";
+"eraser.partial" = "Partial eraser";
+"eraser.markers" = "Highlighter only";
+"eraser.return" = "Return to previous tool";

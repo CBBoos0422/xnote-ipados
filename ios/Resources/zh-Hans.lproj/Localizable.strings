@@ -233,3 +233,6 @@
 "brush.nib.brush.hint" = "轻写时细，重按时笔画明显加宽。";
 "brush.favorite" = "收藏当前笔刷";
 "brush.unfavorite" = "取消收藏";
+"eraser.partial" = "局部擦除";
+"eraser.markers" = "只擦荧光笔";
+"eraser.return" = "擦完自动切回上一工具";

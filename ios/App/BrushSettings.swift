@@ -47,6 +47,11 @@ struct BrushSettings: View {
         VStack(alignment: .leading, spacing: Space.s8) {
             Text(LocalizedStringKey(colorsOnly ? "brush.color" : "tool." + editor.tool.rawValue)).font(.system(size: TextSize.heading, weight: .semibold))
             if !colorsOnly && editor.tool == .lasso { Text("selection.hint") }
+            if !colorsOnly && editor.tool == .eraser {
+                Toggle("eraser.partial", isOn: $editor.partialErase).accessibilityIdentifier("eraser.partial")
+                Toggle("eraser.markers", isOn: $editor.markerEraseOnly)
+                Toggle("eraser.return", isOn: $editor.returnAfterErasing)
+            }
             if !colorsOnly && editor.tool == .pen {
                 Text("brush.nib")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.s4), count: 3), spacing: Space.s4) {
