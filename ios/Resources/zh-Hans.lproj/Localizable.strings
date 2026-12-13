@@ -227,3 +227,9 @@
 "wifi.duplicate" = "笔记库中已存在这篇笔记，原笔记未被覆盖；接收文件仍保留，可检查后移除。";
 "backup.newerVersion" = "此备份使用了更新的格式，请升级 XNotes 后恢复。当前笔记库未改变。";
 "backup.missingResource" = "备份或笔记库缺少 PDF 原件。请重新关联原件后导出，或选择完整备份。";
+"brush.nib.gel" = "中性笔";
+"brush.nib.brush" = "毛笔";
+"brush.nib.gel.hint" = "轻微压感，适合小字和课堂速记。";
+"brush.nib.brush.hint" = "轻写时细，重按时笔画明显加宽。";
+"brush.favorite" = "收藏当前笔刷";
+"brush.unfavorite" = "取消收藏";

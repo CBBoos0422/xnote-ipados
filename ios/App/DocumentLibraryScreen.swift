@@ -21,6 +21,7 @@ struct DocumentLibraryScreen: View {
     @State private var graphPresented = false
     @State private var transferPresented = false
     @AppStorage("library.cards") private var cards = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
@@ -38,12 +39,14 @@ struct DocumentLibraryScreen: View {
                                 noteSidebar
                                     .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
                                     .padding(Space.s8).padding(.top, WorkspaceMetrics.header)
+                                    .transition(.move(edge: .leading).combined(with: .opacity))
                             }
                         }
                 } else {
                     home(wide: area.size.width >= WorkspaceMetrics.librarySplitWidth)
                 }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: sidebar)
             .disabled(busy || library.maintenance)
             .overlay {
                 if busy {
@@ -445,6 +448,7 @@ private struct DocumentSessionScreen: View {
     @State private var colorsOnly = false
     @State private var focusedWriting = false
     @State private var toolsCollapsed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
     #endif
@@ -473,6 +477,11 @@ private struct DocumentSessionScreen: View {
                             else { HStack(spacing: Space.none) { tools } }
                         }
                         .padding(.leading, reserved)
+                    }
+                    .overlay {
+                        if !toolsCollapsed && area.size.height >= 6 * minTouchTarget {
+                            FavoriteBrushes(editor: editor)
+                        }
                     }
                     .overlay {
                         if !editor.isCanvas && !focusedWriting { FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages } }
@@ -524,6 +533,7 @@ private struct DocumentSessionScreen: View {
         }
         }
         .background(palette.surface)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toolsCollapsed)
         .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
         .onChange(of: editor.id) { _ in
             brushSettings = false; pencilPaletteSerial = editor.pencilPaletteRequest

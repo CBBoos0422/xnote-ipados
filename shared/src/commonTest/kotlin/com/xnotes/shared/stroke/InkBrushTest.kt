@@ -22,7 +22,7 @@ class InkBrushTest {
     }
 
     @Test fun stylesSurviveCorrectionsUndoRedoAndReopeningWithoutMutatingFrozenSave() {
-        for (kind in listOf("pressure", "uniform", "calligraphy", "highlighter")) {
+        for (kind in listOf("pressure", "uniform", "calligraphy", "highlighter", "gel", "brush")) {
             val document = codec.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 800.0, 1000.0, 300.0)
             val session = DocumentSession(document, kind)
             val token = session.append(0, ink(kind, 0.25), true)

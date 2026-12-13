@@ -5,17 +5,29 @@ extension Double {
     var clampedOpacity: Double { isFinite && (0.1...1).contains(self) ? self : 0.9 }
 }
 
-enum PenNib: String, CaseIterable { case pressure, uniform, calligraphy }
+enum PenNib: String, CaseIterable, Codable { case pressure, uniform, calligraphy, gel, brush }
 
-enum InkColor: String, CaseIterable {
-    case black, gray, red, blue, yellow
+struct InkColor: RawRepresentable, Hashable, Codable {
+    let rawValue: String
+    static let black = InkColor(rawValue: "black")!
+    static let yellow = InkColor(rawValue: "yellow")!
+    static let allCases = ["black", "gray", "red", "blue", "yellow"].compactMap(InkColor.init(rawValue:))
+    init?(rawValue: String) {
+        if ["black", "gray", "red", "blue", "yellow"].contains(rawValue) { self.rawValue = rawValue }
+        else {
+            guard rawValue.count == 7, rawValue.first == "#", rawValue.dropFirst().allSatisfy(\.isHexDigit),
+                  UInt32(rawValue.dropFirst(), radix: 16) != nil else { return nil }
+            self.rawValue = rawValue.uppercased()
+        }
+    }
     var argb: Int32 {
-        switch self {
-        case .black: return Int32(bitPattern: 0xff000000)
-        case .gray: return Int32(bitPattern: 0xff777777)
-        case .red: return Int32(bitPattern: 0xffc62828)
-        case .blue: return Int32(bitPattern: 0xff1565c0)
-        case .yellow: return Int32(bitPattern: 0xffffd54f)
+        switch rawValue {
+        case "black": return Int32(bitPattern: 0xff000000)
+        case "gray": return Int32(bitPattern: 0xff777777)
+        case "red": return Int32(bitPattern: 0xffc62828)
+        case "blue": return Int32(bitPattern: 0xff1565c0)
+        case "yellow": return Int32(bitPattern: 0xffffd54f)
+        default: return Int32(bitPattern: 0xff000000 | (UInt32(rawValue.dropFirst(), radix: 16) ?? 0))
         }
     }
     var color: Color {
@@ -25,6 +37,8 @@ enum InkColor: String, CaseIterable {
 }
 
 struct BrushSettings: View {
+    @State private var hex = ""
+    @AppStorage("brush.favorites") private var presets = Data()
     @ObservedObject var editor: EditingDocument
     var colorsOnly = false
     @Environment(\.colorScheme) private var scheme
@@ -35,7 +49,7 @@ struct BrushSettings: View {
             if !colorsOnly && editor.tool == .lasso { Text("selection.hint") }
             if !colorsOnly && editor.tool == .pen {
                 Text("brush.nib")
-                HStack(spacing: Space.s8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.s4), count: 3), spacing: Space.s4) {
                     ForEach(PenNib.allCases, id: \.rawValue) { nib in
                         Button { editor.penNib = nib } label: {
                             Text(LocalizedStringKey("brush.nib." + nib.rawValue))
@@ -94,9 +108,85 @@ struct BrushSettings: View {
                             .accessibilityLabel(Text(LocalizedStringKey("color." + color.rawValue)))
                             .accessibilityIdentifier("brush.color." + color.rawValue)
                     }
+                    ColorPicker("brush.color", selection: Binding(get: { editor.brushColor.color }, set: { color in
+                        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                        if UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a),
+                           let picked = InkColor(rawValue: String(format: "#%02X%02X%02X", Int((r*255).rounded()), Int((g*255).rounded()), Int((b*255).rounded()))) {
+                            editor.brushColor = picked
+                        }
+                    }), supportsOpacity: false).labelsHidden().frame(minWidth: minTouchTarget, minHeight: minTouchTarget)
+                }
+                HStack {
+                    TextField("#RRGGBB", text: $hex).textFieldStyle(.roundedBorder)
+                        .disableAutocorrection(true)
+                    Button("common.ok") {
+                        if let color = InkColor(rawValue: hex) { editor.brushColor = color; hex = "" }
+                    }.disabled(InkColor(rawValue: hex) == nil)
+                    if editor.tool == .pen || editor.tool == .highlighter {
+                        Button {
+                            let pen = BrushPreset(editor)
+                            presets = BrushPreset.encode([pen] + BrushPreset.read(presets).filter { $0 != pen })
+                        } label: { WorkspaceIcon(key: "brush.favorite", symbol: "star") }
+                        .accessibilityIdentifier("brush.favorite")
+                    }
                 }
             }
         }.font(.system(size: TextSize.body)).foregroundColor(palette.ink)
             .padding(Space.s16).frame(maxWidth: WorkspaceMetrics.brushPanel).background(palette.paper)
+    }
+}
+
+struct BrushPreset: Codable, Hashable {
+    let marker: Bool
+    let nib: PenNib
+    let color: InkColor
+    let width: Double
+    let opacity: Double
+    @MainActor init(_ editor: EditingDocument) {
+        marker = editor.tool == .highlighter; nib = editor.penNib
+        color = editor.brushColor; width = editor.brushWidth; opacity = editor.markerOpacity
+    }
+    static func read(_ data: Data) -> [Self] {
+        (try? JSONDecoder().decode([Self].self, from: data)) ?? []
+    }
+    static func encode(_ values: [Self]) -> Data {
+        (try? JSONEncoder().encode(values)) ?? Data()
+    }
+    @MainActor func apply(to editor: EditingDocument) {
+        editor.tool = marker ? .highlighter : .pen
+        if marker { editor.markerOpacity = opacity } else { editor.penNib = nib }
+        editor.brushColor = color; editor.brushWidth = width
+    }
+}
+
+struct FavoriteBrushes: View {
+    @ObservedObject var editor: EditingDocument
+    @AppStorage("brush.favorites") private var presets = Data()
+    var body: some View {
+        let pens = BrushPreset.read(presets)
+        if !pens.isEmpty {
+            FloatingWorkspacePanel(name: "favorites", vertical: true, x: 1, y: 0.5) {
+                GeometryReader { _ in
+                    ScrollView {
+                        VStack(spacing: Space.none) {
+                            ForEach(pens, id: \.self) { pen in
+                                Button { pen.apply(to: editor) } label: {
+                                    VStack(spacing: Space.none) {
+                                        Image(systemName: pen.marker ? "highlighter" : "pencil.tip")
+                                        Capsule().fill(pen.color.color).frame(width: Space.s24, height: Space.s4)
+                                            .overlay(Capsule().stroke(Color.secondary, lineWidth: 0.5))
+                                    }
+                                }.buttonStyle(WorkspaceButtonStyle(selected: (editor.tool == .pen || editor.tool == .highlighter) && BrushPreset(editor) == pen))
+                                    .accessibilityLabel(Text(LocalizedStringKey(pen.marker ? "tool.highlighter" : "brush.nib." + pen.nib.rawValue)))
+                                    .accessibilityValue(Text("\(Int(pen.width))"))
+                                    .contextMenu {
+                                        Button("brush.unfavorite") { presets = BrushPreset.encode(pens.filter { $0 != pen }) }
+                                    }
+                            }
+                        }
+                    }
+                }.frame(width: minTouchTarget, height: CGFloat(min(pens.count, 4)) * minTouchTarget)
+            }
+        }
     }
 }

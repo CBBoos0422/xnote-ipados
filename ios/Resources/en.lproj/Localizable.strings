@@ -227,3 +227,9 @@
 "backup.newerVersion" = "This backup uses a newer format. Update XNotes before restoring it; your current library is unchanged.";
 "backup.missingResource" = "An original PDF is missing from the backup or library. Relink the PDF before exporting, or choose a complete backup.";
 "pdf.hashMismatch" = "The stored PDF does not match the original checksum. Choose the exact original PDF to keep your notes and annotations.";
+"brush.nib.gel" = "Gel pen";
+"brush.nib.brush" = "Brush";
+"brush.nib.gel.hint" = "Subtle pressure changes for small handwriting.";
+"brush.nib.brush.hint" = "Light strokes stay fine. Press harder for a broad line.";
+"brush.favorite" = "Save favorite pen";
+"brush.unfavorite" = "Remove favorite pen";
