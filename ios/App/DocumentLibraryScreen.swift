@@ -564,6 +564,7 @@ private struct DocumentSessionScreen: View {
         .sheet(isPresented: $paperSheet) { PaperChooser(editor: editor) }
         .sheet(isPresented: $pageSizeSheet) { PageSizeChooser(editor:editor) }
         .sheet(item: $editor.formulaDraft) { FormulaEditor(editor: editor, draft: $0) }
+        .sheet(item: $editor.axesDraft) { AxesEditor(editor: editor, draft: $0) }
         .onChange(of: editor.id) { _ in
             brushSettings = false; pencilPaletteSerial = editor.pencilPaletteRequest
         }
@@ -776,7 +777,14 @@ private struct DocumentSessionScreen: View {
     }
     private func symbol(_ tool: DrawingTool) -> String {
         switch tool {
-        case .pen: return editor.drafting == .free ? "pencil.tip" : "pencil.and.ruler"
+        case .pen:
+            switch editor.drafting {
+            case .free: return "pencil.tip"
+            case .laser: return "scope"
+            case .shape: return "square.on.circle"
+            case .protractor: return "ruler"
+            default: return "pencil.and.ruler"
+            }
         case .highlighter: return "highlighter"
         case .lasso: return "lasso"
         case .eraser:

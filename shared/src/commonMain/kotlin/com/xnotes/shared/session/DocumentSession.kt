@@ -200,6 +200,36 @@ class DocumentSession @Throws(SessionException::class) constructor(
         commit(State(state.document.replacingPage(page,current.replacing(items)),tokens))
     }
 
+    @Throws(SessionException::class)
+    fun graphAxes(page: Int, index: Int): GraphAxes = sessionBoundary {
+        ensureOpen()
+        GraphAxes.read(state.document.page(page),index)
+    }
+
+    @Throws(SessionException::class)
+    fun putAxes(page: Int, original: GraphAxes?, style: String?, group: String,
+                x: Double, y: Double, radius: Double, pitch: Double, expectedRevision: Long) = sessionBoundary {
+        ensureOpen()
+        require(revision == expectedRevision)
+        val p = state.document.page(page)
+        val layer = (0 until p.layerCount).map { p.layer(it) }.single { it.id == p.activeLayerId }
+        require(layer.visible && !layer.locked)
+        val old = original?.let { GraphAxes.read(p,it.first).also { found -> require(found.group == group) } }
+        val start = old?.first ?: p.itemCount
+        val count = old?.count ?: 0
+        val axes = GraphAxes(start,x,y,radius,pitch,group)
+        val template = if (old != null) p.item(start) else NoteItem(JsonSlice.parse(requireNotNull(style)))
+        require(template.kind == "stroke" && template.layerId == layer.id)
+        val lines = List(axes.count) { i -> axes.line(i, if (i < count) p.item(start+i) else template, i < count) }
+        val items = p.itemsCopy().toMutableList()
+        items.subList(start,start+count).clear()
+        items.addAll(start,lines)
+        val tokens = state.tokens[page].toMutableList()
+        if (count > axes.count) tokens.subList(start+axes.count,start+count).clear()
+        if (count < axes.count) tokens.addAll(start+count,List(axes.count-count) { nextToken() })
+        commit(State(state.document.replacingPage(page,p.replacing(items)),state.tokens.toMutableList().apply { this[page] = tokens }))
+    }
+
     /** 整个图形（含刻度、箭头或虚线）作为一个历史命令提交。 */
     @Throws(SessionException::class)
     fun appendDrawing(page: Int, strokes: List<String>) = sessionBoundary {
@@ -354,7 +384,7 @@ class DocumentSession @Throws(SessionException::class) constructor(
             val item = p.item(i)
             require(item.kind == "stroke" && item.propertyJSON("locked") != "true")
             // 副本不继承原对象、分组或图层身份。
-            JsonSlice.objectOf(item.payload.fields().filterKeys { it !in setOf("id","group","layer") }).raw
+            JsonSlice.objectOf(item.payload.fields().filterKeys { it !in setOf("id","group","layer","xnotes_axes") }).raw
         }
     }
 

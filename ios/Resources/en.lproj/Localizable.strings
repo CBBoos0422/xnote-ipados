@@ -285,3 +285,10 @@
 "paper.landscape" = "Landscape";
 "paper.width" = "Width (mm)";
 "paper.height" = "Height (mm)";
+"draft.axisRadius" = "Half-axis length";
+"draft.originX" = "Origin X";
+"draft.originY" = "Origin Y";
+"draft.axisLimit" = "Up to 32 ticks per direction. Increase tick spacing.";
+"draft.shape" = "Snap hand-drawn shapes";
+"draft.protractor" = "Measure angle and length";
+"draft.laser" = "Laser pointer";

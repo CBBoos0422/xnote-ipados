@@ -266,8 +266,9 @@ struct BrushSettings: View {
                     }
                     ColorPicker("brush.color", selection: Binding(get: { editor.brushColor.color }, set: { color in
                         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                        func byte(_ component: CGFloat) -> Int { Int((min(1,max(0,component))*255).rounded()) }
                         if UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a),
-                           let picked = InkColor(rawValue: String(format: "#%02X%02X%02X", Int((r*255).rounded()), Int((g*255).rounded()), Int((b*255).rounded()))) {
+                           let picked = InkColor(rawValue: String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))) {
                             editor.brushColor = picked
                         }
                     }), supportsOpacity: false).labelsHidden().frame(minWidth: minTouchTarget, minHeight: minTouchTarget)

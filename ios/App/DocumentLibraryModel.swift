@@ -96,9 +96,23 @@ final class EditingDocument: ObservableObject {
     }
     @Published var markerEraseOnly = false
     @Published var matchInkColor = false
+    @Published var eraserColor = InkColor.black
     @Published var rectangularSelection = false
     @Published var drafting = DraftingMode.free
     @Published var formulaDraft: FormulaDraft?
+    @Published var axesDraft: AxesDraft?
+    func openAxes(at index: Int32) {
+        guard let axes = try? session.graphAxes(page: pageIndex, index: index) else { return }
+        suspendInput()
+        axesDraft = AxesDraft(original: axes, page: pageIndex, revision: revision, x: axes.x, y: axes.y,
+                              radius: axes.radius, pitch: axes.pitch, unit: dpi / 25.4)
+    }
+    func updateAxes(_ draft: AxesDraft) throws {
+        guard pageIndex == draft.page else { throw DocumentStoreError.recoveryConflict }
+        try session.putAxes(page: pageIndex, original: draft.original, style: nil, group: draft.original.group,
+                            x: draft.x, y: draft.y, radius: draft.radius, pitch: draft.pitch, expectedRevision: draft.revision)
+        try changed()
+    }
     var visibleWorld = CGRect.null
     func newFormula() throws {
         guard let layer = try writableLayer() else { throw DocumentStoreError.recoveryConflict }
@@ -146,9 +160,10 @@ final class EditingDocument: ObservableObject {
         }
     }
     var brushColor: InkColor {
-        get { tool == .highlighter ? markerColor : penColor }
+        get { tool == .eraser ? eraserColor : tool == .highlighter ? markerColor : penColor }
         set {
-            if tool == .highlighter { markerColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.markerColor") }
+            if tool == .eraser { eraserColor = newValue }
+            else if tool == .highlighter { markerColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.markerColor") }
             else { penColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.penColor") }
         }
     }
@@ -314,11 +329,11 @@ final class EditingDocument: ObservableObject {
     func cut(tokens: [String], path: SampleBatch, radius: Double) throws {
         if try session.cutStrokes(page: pageIndex, tokens: tokens, path: path, radius: radius) { try changed() }
     }
-    func appendDrawing(_ paths: [[CGPoint]], width: Double, argb: Int32, layer: String) throws {
+    func appendDrawing(_ paths: [[CGPoint]], width: Double, argb: Int32, layer: String, axisPitch: Double? = nil) throws {
         guard !paths.isEmpty else { return }
         let bridge = AppleInkBuffer(), codec = NoteCodec()
         let brush = try InkBrush(kind: "uniform", opacity: 1)
-        let items = try paths.map { points -> String in
+        let items = try paths.prefix(axisPitch == nil ? paths.count : 1).map { points -> String in
             var values = [Double]()
             for (i, p) in points.enumerated() { values += [Double(p.x), Double(p.y), 1, Double(i)] }
             let data = values.withUnsafeBytes { Data($0) }
@@ -331,7 +346,14 @@ final class EditingDocument: ObservableObject {
             fields["straight"] = true
             return String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
         }
-        try session.appendDrawing(page: pageIndex, strokes: items)
+        if let axisPitch, let line = paths.first, line.count == 2 {
+            let radius = (line[1].x - line[0].x) / 2
+            try session.putAxes(page: pageIndex, original: nil, style: items.first, group: UUID().uuidString,
+                                x: line[0].x + radius, y: line[0].y, radius: radius,
+                                pitch: max(axisPitch, radius / 32), expectedRevision: revision)
+        } else {
+            try session.appendDrawing(page: pageIndex, strokes: items)
+        }
         try changed()
     }
     func writableLayer() throws -> String? {

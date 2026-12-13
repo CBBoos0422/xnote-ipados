@@ -81,6 +81,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private let input = InkInputController()
     private let selectionUnderlay = CAShapeLayer()
     private let selectionOutline = CAShapeLayer()
+    private let laser = CAShapeLayer()
+    private let measurement = UILabel()
     private var selectionPreview: [CGPoint]?
     private var construction: [[CGPoint]] = []
     private var inputEpoch = -1
@@ -127,7 +129,50 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         }
         selectionUnderlay.strokeColor = UIColor.white.cgColor; selectionUnderlay.lineWidth = 3
         selectionOutline.strokeColor = UIColor.black.cgColor; selectionOutline.lineWidth = 1
+        laser.fillColor = nil
+        laser.strokeColor = UIColor.systemRed.cgColor
+        laser.lineWidth = 4
+        laser.lineCap = .round
+        laser.lineJoin = .round
+        layer.addSublayer(laser)
+        measurement.font = .monospacedDigitSystemFont(ofSize: TextSize.body, weight: .medium)
+        measurement.textColor = .white
+        measurement.backgroundColor = .black
+        measurement.layer.cornerRadius = Space.s8
+        measurement.clipsToBounds = true
+        measurement.isHidden = true
+        addSubview(measurement)
+        input.measurement = { [weak self] start, end in
+            guard let self, let viewport = self.viewport, let dpi = self.input.editor?.dpi else { return }
+            let dx = end.x-start.x, dy = start.y-end.y
+            let tip = viewport.viewPoint(end)
+            let label = self.measurement
+            label.text = String(format: "  %.1f°   %.1f mm  ", atan2(dy,dx)*180 / .pi, hypot(dx,dy)*25.4 / dpi)
+            label.sizeToFit()
+            label.frame.origin = CGPoint(x: max(0,min(self.bounds.width-label.bounds.width,tip.x-label.bounds.width/2)),
+                                         y: max(0,min(self.bounds.height-label.bounds.height,tip.y-minTouchTarget)))
+            label.isHidden = false
+        }
+        input.laserPreview = { [weak self] trace, ended in
+            guard let self else { return }
+            let laser = self.laser
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            laser.removeAllAnimations()
+            guard let viewport = self.viewport, let first = trace.first else { laser.path = nil; return }
+            let path = UIBezierPath()
+            path.move(to: viewport.viewPoint(first))
+            for point in trace { path.addLine(to: viewport.viewPoint(point)) }
+            laser.path = path.cgPath
+            laser.opacity = ended ? 0 : 1
+            if ended && !UIAccessibility.isReduceMotionEnabled {
+                let fade = CABasicAnimation(keyPath:"opacity")
+                fade.fromValue = 1; fade.toValue = 0; fade.duration = 0.65
+                laser.add(fade, forKey:"fade")
+            }
+        }
         input.selectionPreview = { [weak self] points in
+            self?.measurement.isHidden = true
             self?.construction = []; self?.selectionPreview = points; self?.updateSelection()
         }
         input.draftingPreview = { [weak self] paths in self?.construction = paths; self?.updateSelection() }
@@ -472,7 +517,13 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         guard let editor = input.editor, let viewport, let frameData, frameData.revision == editor.revision,
               editor.pencil.allowsFingerGestures, !input.isActive else { return }
         let p = viewport.pagePoint(gesture.location(in:self))
-        guard let formula = frameData.formulas.last(where:{ $0.editable && $0.bounds.contains(p) }) else { return }
+        guard let formula = frameData.formulas.last(where:{ $0.editable && $0.bounds.contains(p) }) else {
+            let tolerance = 12 / viewport.scale
+            if let line = frameData.strokes.last(where: {
+                $0.isAxes && !$0.locked && $0.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
+            }) { editor.openAxes(at: line.index) }
+            return
+        }
         var draft = formula.draft
         if infinite { draft.area = editor.visibleWorld.union(formula.bounds) }
         editor.suspendInput()

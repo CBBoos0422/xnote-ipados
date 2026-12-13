@@ -8,6 +8,36 @@ import kotlin.test.*
 class PaperTest {
     private val id = "8a5894d4-5696-40ab-bbf7-b0dd458b4265"
     private val codec = NoteCodec()
+    @Test fun axesReopenEditWithoutResurrectingMissingLines() {
+        val initial = DocumentSession(codec.create(id,800.0,1000.0,300.0),"graph")
+        val style = """{"kind":"stroke","tool":"pen","samples":[[0,0,1]],"config":{"base_width":3}}"""
+        initial.putAxes(0,null,style,"a",150.0,250.0,100.0,20.0,0)
+        val saved = initial.snapshot.document
+        assertEquals(22,saved.page(0).itemCount)
+        val s = DocumentSession(codec.open(saved.manifestJSON(),saved.identityJSON()),"reopen")
+        val axes = s.graphAxes(0,6)
+        val token = s.itemToken(0,4)
+        val other = s.append(0,"""{"kind":"other","important":1234567890123456789}""")
+        assertFailsWith<SessionException> { s.putAxes(0,axes,null,"a",150.0,250.0,150.0,10.0,0) }
+        s.putAxes(0,axes,null,"a",180.0,280.0,150.0,10.0,s.revision)
+        assertEquals(180.0,s.graphAxes(0,61).x)
+        assertEquals(other,s.itemToken(0,62))
+        assertEquals(token,s.itemToken(0,4))
+        assertTrue(s.undo())
+        assertEquals(20.0,s.graphAxes(0,0).pitch)
+        assertTrue(s.redo())
+        s.putAxes(0,s.graphAxes(0,1),null,"a",150.0,250.0,80.0,20.0,s.revision)
+        assertEquals(other,s.itemToken(0,18))
+        val path = SampleBatch(doubleArrayOf(151.0,250.0,1.0,0.0))
+        assertTrue(s.cutStrokes(0,listOf(s.itemToken(0,0)),path,3.0))
+        assertNull(s.snapshot.document.page(0).item(0).propertyJSON("xnotes_axes"))
+        assertFailsWith<SessionException> { s.graphAxes(0,2) }
+        assertTrue(s.undo())
+        assertTrue(s.erase(token))
+        assertFailsWith<SessionException> { s.graphAxes(0,0) }
+        assertFailsWith<SessionException> { s.putAxes(0,axes,null,"a",150.0,250.0,80.0,20.0,s.revision) }
+        assertEquals(18,s.snapshot.document.page(0).itemCount)
+    }
     @Test fun appendInheritsRulingWithoutCopyingInk() {
         val s = DocumentSession(codec.create(id,800.0,1000.0,300.0),"paper")
         s.append(0,"""{"kind":"stroke","samples":[[15,10,1]]}""")

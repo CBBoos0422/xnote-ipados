@@ -8,6 +8,7 @@ struct CanvasStroke: Sendable {
     let index: Int32
     let token: String
     let locked: Bool
+    let isAxes: Bool
     let ribbon: [Float]
     let mesh: InkMesh
     let layer: String
@@ -126,7 +127,7 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     bounds = bounds.union(CGRect(x: CGFloat(ribbon[point]) - radius, y: CGFloat(ribbon[point + 1]) - radius, width: radius * 2, height: radius * 2))
                 }
                 strokes.append(CanvasStroke(index:i, token: tokens[Int(i)], locked: layer.locked || layer.id != page.activeLayerId || (object["locked"] as? Bool) == true,
-                    ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
+                    isAxes: object["xnotes_axes"] != nil, ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
             }
         }
         let paper = PaperTemplate(json: try page.propertyJSON(name: infinite ? "background" : "style"))

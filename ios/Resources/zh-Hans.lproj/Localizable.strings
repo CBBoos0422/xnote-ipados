@@ -260,6 +260,13 @@
 "draft.rectangle" = "矩形";
 "draft.circle" = "圆心画圆";
 "draft.axes" = "直角坐标轴";
+"draft.axisRadius" = "半轴长度";
+"draft.originX" = "原点 X";
+"draft.originY" = "原点 Y";
+"draft.axisLimit" = "每个方向最多 32 格，请增大刻度间距。";
+"draft.shape" = "手绘形状吸附";
+"draft.protractor" = "测量角度与长度";
+"draft.laser" = "激光笔";
 "draft.snap" = "每 15° 吸附";
 "draft.pitch" = "刻度间距";
 "draft.dashed" = "虚线";

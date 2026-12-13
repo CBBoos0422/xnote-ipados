@@ -5,6 +5,18 @@ import CoreGraphics
 /// 有界的离线公式排版。仅解析展示语法，不执行命令或读取外部资源。
 public enum FormulaError: Error { case invalid, tooLarge }
 public enum MathExpression {
+    /// UIKit 的选区用 UTF-16 表示。选中文字时用模板包裹，光标进入下一个空参数。
+    public static func insert(_ key: String, into source: String, selection: NSRange) -> (source: String, caret: Int)? {
+        guard let range = Range(selection, in: source) else { return nil }
+        var replacement = key
+        if let hole = key.range(of: "{}"), !range.isEmpty {
+            replacement.replaceSubrange(hole, with: "{" + String(source[range]) + "}")
+        }
+        let result = source.replacingCharacters(in: range, with: replacement)
+        let offset = replacement.range(of: "{}").map { $0.lowerBound.utf16Offset(in: replacement) + 1 }
+        return (result, selection.location + (offset ?? replacement.utf16.count))
+    }
+
     private struct Box {
         var width: CGFloat
         var height: CGFloat

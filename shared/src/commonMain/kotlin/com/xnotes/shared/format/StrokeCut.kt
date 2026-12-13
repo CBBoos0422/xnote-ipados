@@ -64,6 +64,7 @@ internal fun NoteItem.cutStroke(eraser: SampleBatch, radius: Double): List<NoteI
     fun flush() {
         if (part.isEmpty()) return
         val copy = fields.toMutableMap()
+        copy.remove("xnotes_axes")
         // 只有首段继承原文件身份，新段与普通新笔迹一样由会话分配独立 token。
         if (parts.isNotEmpty()) copy.remove("id")
         copy["samples"] = JsonSlice.arrayOf(part)

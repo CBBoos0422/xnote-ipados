@@ -88,6 +88,7 @@ final class InkInputController {
         var drafting = DraftingMode.free
         var anchor = CGPoint.zero
         var paths = [[CGPoint]]()
+        var trace = [CGPoint]()
         var snap = false
         var spacing = 1.0
         var token: String?
@@ -106,6 +107,8 @@ final class InkInputController {
     var retire: ((UUID) -> Void)?
     var selectionPreview: (([CGPoint]?) -> Void)?
     var draftingPreview: (([[CGPoint]]) -> Void)?
+    var laserPreview: (([CGPoint], Bool) -> Void)?
+    var measurement: ((CGPoint, CGPoint) -> Void)?
     private let bridge = AppleInkBuffer()
     private let builder = LiveInkBuilder()
     private var active: Stroke?
@@ -139,7 +142,7 @@ final class InkInputController {
                 if stroke.tool == .pen {
                     stroke.drafting = editor.drafting
                     stroke.anchor = point
-                    stroke.snap = editor.angleSnap
+                    stroke.snap = editor.angleSnap && stroke.drafting != .protractor
                     stroke.spacing = editor.tickSpacing * editor.dpi / 25.4
                 }
                 if stroke.tool == .lasso, let bounds = editor.selectionBounds, bounds.insetBy(dx: -8 / viewport.scale, dy: -8 / viewport.scale).contains(point) {
@@ -153,8 +156,16 @@ final class InkInputController {
             case let .ended(id, samples):
                 guard let stroke = active, stroke.id == id else { return }
                 try append(samples, to: stroke, frame: frame)
-                if stroke.drafting != .free {
-                    try editor.appendDrawing(stroke.paths, width: stroke.style.width, argb: stroke.style.argb, layer: stroke.layer)
+                if stroke.drafting == .laser {
+                    laserPreview?(stroke.trace, true)
+                } else if stroke.drafting == .protractor {
+                    selectionPreview?(nil)
+                } else if stroke.drafting == .shape, let paths = DraftingMode.snapped(
+                    stroke.trace, minimum: 18 / stroke.viewport.scale, snapAngle: stroke.snap) {
+                    try editor.appendDrawing(paths, width: stroke.style.width, argb: stroke.style.argb, layer: stroke.layer)
+                } else if stroke.drafting != .free && stroke.drafting != .shape {
+                    try editor.appendDrawing(stroke.paths, width: stroke.style.width, argb: stroke.style.argb,
+                                             layer: stroke.layer, axisPitch: stroke.drafting == .axes ? stroke.spacing : nil)
                     selectionPreview?(nil)
                 } else if stroke.tool == .lasso {
                     if stroke.moveBounds != nil, let first = stroke.polygon.first, let last = stroke.polygon.last {
@@ -222,11 +233,24 @@ final class InkInputController {
 
     private func append(_ samples: [PencilCaptureView.Sample], to stroke: Stroke, frame: CanvasFrame,
                         predicted: [PencilCaptureView.Sample] = []) throws {
-        if stroke.drafting != .free {
+        if stroke.drafting == .laser {
+            stroke.trace.append(contentsOf: samples.map { stroke.viewport.pagePoint($0.location) })
+            if stroke.trace.count > 256 { stroke.trace.removeFirst(stroke.trace.count - 256) }
+            laserPreview?(stroke.trace, false)
+            return
+        }
+        if stroke.drafting == .shape {
+            for sample in samples where stroke.trace.count <= 4096 {
+                stroke.trace.append(stroke.viewport.pagePoint(sample.location))
+            }
+        } else if stroke.drafting != .free {
             if let last = samples.last {
                 let end = stroke.viewport.pagePoint(last.location)
                 stroke.paths = stroke.drafting.paths(from: stroke.anchor, to: end, spacing: stroke.spacing, snap: stroke.snap)
                 draftingPreview?(stroke.paths)
+                if stroke.drafting == .ruler || stroke.drafting == .protractor, let tip = stroke.paths.first?.last {
+                    measurement?(stroke.anchor,tip)
+                }
             }
             return
         }
@@ -325,6 +349,7 @@ final class InkInputController {
         }
     }
     func cancelActive() {
+        laserPreview?([],false)
         selecting?.cancel(); selecting = nil
         if let active { retire?(active.id) }
         active?.capture.cancel(); active = nil; pending = nil; display?(nil, []); selectionPreview?(nil)
