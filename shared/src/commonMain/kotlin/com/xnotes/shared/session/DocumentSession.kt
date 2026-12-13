@@ -88,6 +88,36 @@ class DocumentSession @Throws(SessionException::class) constructor(
     }
 
     @Throws(SessionException::class)
+    fun setPaper(page: Int, pattern: String, spacing: Double, layout: Int, allPages: Boolean) = sessionBoundary {
+        ensureOpen()
+        require(pattern in setOf("none", "grid", "dots", "lines"))
+        require(spacing.isFinite() && spacing in 1.0..10000.0 && layout in 0..24)
+        val key = if (state.document.format == "xcanvas") "background" else "style"
+        require(key != "background" || layout == 0)
+        var document = state.document
+        val selected = if (allPages) 0 until document.pageCount else page..page
+        for (index in selected) {
+            val existing = document.page(index)
+            require(existing.pdfPage == null)
+            val style = existing.propertyJSON(key)?.let { JsonSlice.parse(it) } ?: JsonSlice.parse("{}")
+            val fields = style.fields()
+            require("template" !in fields) { "Embedded template must be retained" }
+            fields["pattern"] = JsonSlice.text(pattern)
+            fields["spacing"] = JsonSlice.number(spacing)
+            if (key == "style") {
+                // iPad 扩展使用已有数值参数区，旧端仍可显示基础格线。
+                val params = fields["params"]?.fields() ?: linkedMapOf()
+                if (layout == 0) params.remove("xnotes_layout_v1")
+                else params["xnotes_layout_v1"] = JsonSlice.number(layout.toDouble())
+                if (params.isEmpty()) fields.remove("params") else fields["params"] = JsonSlice.objectOf(params)
+            }
+            val updated = existing.encoded().with(key, JsonSlice.objectOf(fields))
+            document = document.replacingPage(index, NotePage(updated))
+        }
+        commit(State(document, state.tokens))
+    }
+
+    @Throws(SessionException::class)
     fun appendBlankPage(width: Double, height: Double): Int = sessionBoundary {
         ensureOpen()
         val page = state.document.pageCount

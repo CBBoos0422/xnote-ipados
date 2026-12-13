@@ -448,6 +448,7 @@ private struct DocumentSessionScreen: View {
     @State private var colorsOnly = false
     @State private var focusedWriting = false
     @State private var toolsCollapsed = false
+    @State private var paperSheet = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
@@ -462,7 +463,7 @@ private struct DocumentSessionScreen: View {
             GeometryReader { area in
                 let reserved = focusedWriting ? minTouchTarget + Space.s8 : Space.none
                 let available = max(minTouchTarget, area.size.width - reserved - Space.s16)
-                let toolCount: CGFloat = toolsCollapsed ? 3 : editor.tool == .lasso ? 9 : 8
+                let toolCount: CGFloat = toolsCollapsed ? 3 : editor.tool == .lasso ? 10 : 9
                 let panelLength = (toolCount + 1) * minTouchTarget + Space.s8
                 let vertical = available < panelLength && area.size.height >= panelLength + Space.s16
                 PagedCanvas(editor: editor)
@@ -535,6 +536,7 @@ private struct DocumentSessionScreen: View {
         .background(palette.surface)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toolsCollapsed)
         .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
+        .sheet(isPresented: $paperSheet) { PaperChooser(editor: editor) }
         .onChange(of: editor.id) { _ in
             brushSettings = false; pencilPaletteSerial = editor.pencilPaletteRequest
         }
@@ -625,6 +627,14 @@ private struct DocumentSessionScreen: View {
         Button { colorsOnly = false; brushSettings.toggle() } label: { WorkspaceIcon(key: "brush.settings", symbol: "slider.horizontal.3") }
             .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("brush.settings")
             .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
+        Menu {
+            if editor.pdfRenderer == nil {
+                Button("paper.title") { editor.suspendInput(); paperSheet = true }
+                    .accessibilityIdentifier("paper.open")
+            }
+            Button("layers.title") { toggleLayers() }
+        } label: { WorkspaceIcon(key: "classroom.tools", symbol: "plus.circle") }
+        .accessibilityIdentifier("classroom.tools")
         if editor.tool == .lasso {
             Menu {
                 Button("selection.delete") { perform { try editor.deleteSelection() } }

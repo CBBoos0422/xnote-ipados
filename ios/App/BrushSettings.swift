@@ -1,4 +1,5 @@
 import SwiftUI
+import InkRenderer
 
 extension Double {
     func clampedBrush(fallback: Double) -> Double { isFinite && (1...144).contains(self) ? self : fallback }
@@ -33,6 +34,57 @@ struct InkColor: RawRepresentable, Hashable, Codable {
     var color: Color {
         let bits = UInt32(bitPattern: argb)
         return Color(red: Double((bits >> 16) & 255) / 255, green: Double((bits >> 8) & 255) / 255, blue: Double(bits & 255) / 255)
+    }
+}
+
+struct PaperChooser: View {
+    @ObservedObject var editor: EditingDocument
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected = 0
+    @State private var millimeters = 5.0
+    @State private var all = false
+    @State private var error = false
+    private let options: [(String, String, Int)] = [
+        ("blank","none",0), ("grid","grid",0), ("lines","lines",0), ("dots","dots",0),
+        ("axes","grid",1), ("cornell","lines",2), ("double","lines",3), ("triple","lines",4),
+        ("review","none",5), ("schedule","none",6), ("language","lines",7), ("music","lines",8)
+    ]
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    Picker("paper.title", selection: $selected) {
+                        ForEach(0..<(editor.isCanvas ? 4 : options.count), id: \.self) { index in
+                            Text(LocalizedStringKey("paper." + options[index].0)).tag(index)
+                        }
+                    }.pickerStyle(.inline)
+                }
+                Section {
+                    Stepper("\(Int(millimeters)) mm", value: $millimeters, in: 1...20)
+                    if !editor.isCanvas { Toggle("paper.all", isOn: $all) }
+                }
+                if error { Text("document.preserved") }
+            }
+            .navigationTitle("paper.title")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("common.cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("common.ok") {
+                        do {
+                            let option = options[selected]
+                            let spacing = max(1, millimeters * editor.dpi / 25.4)
+                            try editor.applyPaper(PaperTemplate(pattern: option.1, spacing: spacing, layout: option.2), all: all)
+                            dismiss()
+                        } catch { self.error = true }
+                    }.accessibilityIdentifier("paper.apply")
+                }
+            }
+        }.navigationViewStyle(.stack).tint(.primary)
+        .onAppear {
+            let paper = editor.paper
+            selected = options.firstIndex { $0.1 == paper.pattern && $0.2 == paper.layout } ?? 0
+            millimeters = max(1, min(20, (paper.spacing * 25.4 / editor.dpi).rounded()))
+        }
     }
 }
 

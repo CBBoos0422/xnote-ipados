@@ -10,7 +10,7 @@ public struct InkMesh: Sendable {
     public let color: SIMD4<Float>
     public let blend: InkBlend
 
-    private init(vertices: [SIMD2<Float>], color: SIMD4<Float>, blend: InkBlend) {
+    init(vertices: [SIMD2<Float>], color: SIMD4<Float>, blend: InkBlend) {
         self.vertices = vertices; self.color = color; self.blend = blend
     }
     public static func paper(width: Float, height: Float, dark: Bool) throws -> InkMesh {

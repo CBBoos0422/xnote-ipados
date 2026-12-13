@@ -78,6 +78,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private var inputEpoch = -1
     private var wet: InkMesh?
     private var presentation = InkPresentationState()
+    private var rulingCache: (PaperTemplate, CGRect, InkMesh?)?
     private var erased = Set<String>()
     private var inFlight = 0
     private var drawDeferred = false
@@ -340,6 +341,12 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 let topLeft = viewport.pagePoint(bounds.origin), bottomRight = viewport.pagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
                 let world = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
                 var meshes: [InkMesh] = []
+                if infinite {
+                    if rulingCache?.0 != frameData.paper || rulingCache?.1 != world {
+                        rulingCache = (frameData.paper, world, frameData.paper.mesh(in: world))
+                    }
+                    if let ruling = rulingCache?.2 { meshes.append(ruling) }
+                } else if let ruling = frameData.ruling { meshes.append(ruling) }
                 for layer in frameData.layerOrder {
                     meshes += frameData.strokes.filter { $0.layer == layer && !erased.contains($0.token) && $0.bounds.intersects(world) }.map(\.mesh)
                     // 湿墨只在当前层的位置合成，不能越过更高图层。

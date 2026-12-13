@@ -14,6 +14,8 @@ struct CanvasStroke: Sendable {
 }
 
 struct CanvasFrame: Sendable {
+    let paper: PaperTemplate
+    let ruling: InkMesh?
     let revision: Int64
     let pageIndex: Int32
     let strokes: [CanvasStroke]
@@ -81,7 +83,9 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
             }
         }
-        return CanvasFrame(revision: revision, pageIndex: index, strokes: strokes, unsupported: unsupported, totalItems: page.itemCount, layerOrder: layerOrder, activeLayer: page.activeLayerId)
+        let paper = PaperTemplate(json: try page.propertyJSON(name: infinite ? "background" : "style"))
+        let ruling = infinite || page.pdfPage != nil || onlyLayer != nil ? nil : paper.mesh(in: CGRect(x: 0, y: 0, width: page.width, height: page.height))
+        return CanvasFrame(paper: paper, ruling: ruling, revision: revision, pageIndex: index, strokes: strokes, unsupported: unsupported, totalItems: page.itemCount, layerOrder: layerOrder, activeLayer: page.activeLayerId)
     }
     func thumbnail(layer: String, entirePage: Bool) throws -> CGImage? {
         let frame = try build(dark: false, onlyLayer: layer)
@@ -106,23 +110,27 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
         context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         if let background { context.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height)) }
         context.translateBy(x: 0, y: CGFloat(height)); context.scaleBy(x: CGFloat(width) / page.width, y: -CGFloat(height) / page.height)
+        if let ruling = frame.ruling { Self.paintMesh(ruling, into: context) }
         try Self.paint(frame.strokes, into: context)
         return context.makeImage()
     }
     private static func paint(_ strokes: [CanvasStroke], into context: CGContext) throws {
         for stroke in strokes {
             try Task.checkCancellation()
-            let path = CGMutablePath(), vertices = stroke.mesh.vertices
+            paintMesh(stroke.mesh, into: context)
+        }
+    }
+    private static func paintMesh(_ mesh: InkMesh, into context: CGContext) {
+            let path = CGMutablePath(), vertices = mesh.vertices
             for i in stride(from: 0, to: vertices.count, by: 3) {
                 path.move(to: CGPoint(x: CGFloat(vertices[i].x), y: CGFloat(vertices[i].y)))
                 path.addLine(to: CGPoint(x: CGFloat(vertices[i + 1].x), y: CGFloat(vertices[i + 1].y)))
                 path.addLine(to: CGPoint(x: CGFloat(vertices[i + 2].x), y: CGFloat(vertices[i + 2].y))); path.closeSubpath()
             }
-            let c = stroke.mesh.color
+            let c = mesh.color
             context.setFillColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w))
-            context.setBlendMode(stroke.mesh.blend == .multiply ? .multiply : stroke.mesh.blend == .screen ? .screen : .normal)
+            context.setBlendMode(mesh.blend == .multiply ? .multiply : mesh.blend == .screen ? .screen : .normal)
             context.addPath(path); context.fillPath()
-        }
     }
     static func floats(_ data: Data) -> [Float] {
         var values = [Float](repeating: 0, count: data.count / MemoryLayout<Float>.size)

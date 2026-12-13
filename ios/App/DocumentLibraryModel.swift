@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import InkRenderer
 import UIKit
 import NoteArchive
 import DocumentStore
@@ -251,6 +252,17 @@ final class EditingDocument: ObservableObject {
         inputEpoch += 1
         let page = try session.snapshot.document.page(index: pageIndex)
         pageIndex = try session.appendBlankPage(width: page.width, height: page.height)
+        try changed()
+    }
+    var paper: PaperTemplate {
+        let page = try? session.snapshot.document.page(index: pageIndex)
+        return PaperTemplate(json: try? page?.propertyJSON(name: isCanvas ? "background" : "style"))
+    }
+    var dpi: Double { session.snapshot.document.dpi }
+    func applyPaper(_ paper: PaperTemplate, all: Bool) throws {
+        suspendInput()
+        try session.setPaper(page: pageIndex, pattern: paper.pattern, spacing: paper.spacing,
+                             layout: Int32(paper.layout), allPages: all)
         try changed()
     }
     func removePage() throws {
