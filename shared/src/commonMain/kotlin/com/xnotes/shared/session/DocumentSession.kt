@@ -143,6 +143,42 @@ class DocumentSession @Throws(SessionException::class) constructor(
         commit(State(document, tokens))
     }
 
+    /** 公式沿用文本对象，编辑时保留未知字段、对象身份、图层和原有顺序。 */
+    @Throws(SessionException::class)
+    fun putFormula(page: Int, token: String?, source: String, x: Double, y: Double,
+                   width: Double, size: Double, argb: Int) = sessionBoundary {
+        ensureOpen()
+        require(source.isNotBlank() && source.length <= 2048 && x.isFinite() && y.isFinite())
+        require(width.isFinite() && width > 0 && size in 6.0..144.0)
+        val current = state.document.page(page)
+        val layer = (0 until current.layerCount).map { current.layer(it) }.single { it.id == current.activeLayerId }
+        require(layer.visible && !layer.locked)
+        val index = if (token == null) current.itemCount else state.tokens[page].indexOf(token)
+        require(index >= 0)
+        val items = current.itemsCopy().toMutableList()
+        val fields = if (token == null) linkedMapOf<String,JsonSlice>() else {
+            val item = items[index]
+            require(item.kind == "text" && item.layerId == layer.id && item.propertyJSON("xnotes_math") == "1")
+            item.payload.fields().also { require(it["locked"]?.boolean() != true) }
+        }
+        fields["kind"] = JsonSlice.text("text")
+        fields["xnotes_math"] = JsonSlice.parse("1")
+        fields["text"] = JsonSlice.text(source)
+        fields["point_size"] = JsonSlice.number(size)
+        fields["width"] = JsonSlice.number(width)
+        fields["pos"] = JsonSlice.arrayOf(listOf(JsonSlice.number(x),JsonSlice.number(y)))
+        val rgb = listOf(16,8,0).map { (argb ushr it) and 255 }
+        fields["rgba"] = JsonSlice.parse((rgb + 255).joinToString(",","[","]"))
+        if (layer.id != "default") fields["layer"] = JsonSlice.text(layer.id)
+        val newItem = NoteItem(JsonSlice.objectOf(fields))
+        val tokens = state.tokens.toMutableList()
+        if (token == null) {
+            items.add(newItem)
+            tokens[page] = tokens[page] + nextToken()
+        } else items[index] = newItem
+        commit(State(state.document.replacingPage(page,current.replacing(items)),tokens))
+    }
+
     /** 整个图形（含刻度、箭头或虚线）作为一个历史命令提交。 */
     @Throws(SessionException::class)
     fun appendDrawing(page: Int, strokes: List<String>) = sessionBoundary {

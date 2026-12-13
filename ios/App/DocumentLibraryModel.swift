@@ -96,6 +96,29 @@ final class EditingDocument: ObservableObject {
     }
     @Published var markerEraseOnly = false
     @Published var drafting = DraftingMode.free
+    @Published var formulaDraft: FormulaDraft?
+    var visibleWorld = CGRect.null
+    func newFormula() throws {
+        guard let layer = try writableLayer() else { throw DocumentStoreError.recoveryConflict }
+        let page = try session.snapshot.document.page(index: pageIndex)
+        let area = isCanvas && !visibleWorld.isNull ? visibleWorld : CGRect(x: 0, y: 0, width: page.width, height: page.height)
+        let visible = area.intersection(visibleWorld)
+        let zone = visible.isNull ? area : visible
+        suspendInput()
+        formulaDraft = FormulaDraft(position: CGPoint(x:zone.minX + zone.width*0.1, y:zone.midY),
+            argb:penColor.argb, page:pageIndex, layer:layer, revision:revision, area:area, dpi:dpi)
+    }
+    func saveFormula(_ draft: FormulaDraft, image: CGImage?) throws {
+        guard revision == draft.revision, pageIndex == draft.page, try writableLayer() == draft.layer else {
+            throw DocumentStoreError.recoveryConflict
+        }
+        if let image {
+            let bounds = draft.bounds(image)
+            try session.putFormula(page:pageIndex, token:draft.token, source:draft.source, x:bounds.minX,
+                                   y:bounds.minY, width:bounds.width, size:draft.size, argb:draft.argb)
+            try changed()
+        } else if let token = draft.token { try erase(token:token) }
+    }
     @Published var angleSnap = true
     @Published var tickSpacing = 5.0
     @Published var returnAfterErasing = UserDefaults.standard.bool(forKey: "eraser.return") {
@@ -220,7 +243,7 @@ final class EditingDocument: ObservableObject {
     func canvasSnapshot(at index: Int32) throws -> DocumentCanvasSnapshot {
         let page = try session.snapshot.document.page(index: index)
         let tokens = try (0..<page.itemCount).map { try session.itemToken(page: index, item: $0) }
-        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: index, sessionID: session.sessionId, infinite: isCanvas)
+        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: index, sessionID: session.sessionId, infinite: isCanvas, dpi: dpi)
     }
     func addLayer() throws {
         suspendInput()

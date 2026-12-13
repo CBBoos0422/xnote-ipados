@@ -7,6 +7,7 @@ public final class MetalInkRenderer: @unchecked Sendable {
     private let ink: [MTLRenderPipelineState]
     private let reset: MTLRenderPipelineState
     private let imagePipeline: MTLRenderPipelineState
+    private let transparentPipeline: MTLRenderPipelineState
     private let imageDepthStencil: MTLDepthStencilState
     private let markStencil: MTLDepthStencilState
     private let resetStencil: MTLDepthStencilState
@@ -53,6 +54,10 @@ public final class MetalInkRenderer: @unchecked Sendable {
         descriptor.fragmentFunction = library.makeFunction(name: "pageFragment")
         color.writeMask = .all; color.isBlendingEnabled = false
         imagePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        color.isBlendingEnabled = true
+        color.sourceRGBBlendFactor = .one
+        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        transparentPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         // 显式关闭深度/模板测试；Intel runner 的 Metal 校验与虚拟 GPU 拒绝 nil 状态。
         let imageDepth = MTLDepthStencilDescriptor()
         imageDepth.depthCompareFunction = .always; imageDepth.isDepthWriteEnabled = false
@@ -72,12 +77,12 @@ public final class MetalInkRenderer: @unchecked Sendable {
     }
 
     /// PDF 底稿与笔迹使用同一个文档到视口变换，缩放/平移不经过第二套坐标系统。
-    public func encodePage(texture: MTLTexture, width: Float, height: Float, transform: SIMD4<Float>, into encoder: MTLRenderCommandEncoder) throws {
+    public func encodePage(texture: MTLTexture, width: Float, height: Float, transform: SIMD4<Float>, transparent: Bool = false, into encoder: MTLRenderCommandEncoder) throws {
         guard width.isFinite, height.isFinite, width > 0, height > 0 else { throw InkRenderError.invalidGeometry }
         let points: [SIMD4<Float>] = [SIMD4(0,0,0,0), SIMD4(width,0,1,0), SIMD4(0,height,0,1),
             SIMD4(width,0,1,0), SIMD4(width,height,1,1), SIMD4(0,height,0,1)]
         var transform = transform
-        encoder.setRenderPipelineState(imagePipeline); encoder.setDepthStencilState(imageDepthStencil)
+        encoder.setRenderPipelineState(transparent ? transparentPipeline : imagePipeline); encoder.setDepthStencilState(imageDepthStencil)
         points.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
         encoder.setVertexBytes(&transform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         encoder.setFragmentTexture(texture, index: 0)

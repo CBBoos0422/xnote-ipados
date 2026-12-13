@@ -8,6 +8,19 @@ import kotlin.test.*
 class PaperTest {
     private val id = "8a5894d4-5696-40ab-bbf7-b0dd458b4265"
     private val codec = NoteCodec()
+    @Test fun editableFormulaSurvivesSaveAndUndo() {
+        val s = DocumentSession(codec.create(id,800.0,1000.0,300.0),"formula")
+        s.putFormula(0,null,"x^2",10.0,20.0,200.0,18.0,-16777216)
+        val token = s.itemToken(0,0)
+        val before = s.snapshot.document
+        s.putFormula(0,token,"\\frac{1}{2}",20.0,30.0,300.0,24.0,-1)
+        val saved = s.snapshot.document
+        val loaded = codec.open(saved.manifestJSON(),saved.identityJSON())
+        assertEquals("\"\\\\frac{1}{2}\"",loaded.page(0).item(0).propertyJSON("text"))
+        assertEquals(token,s.itemToken(0,0))
+        assertTrue(s.undo()); assertEquals(before.manifestJSON(),s.snapshot.document.manifestJSON())
+        assertFailsWith<SessionException> { s.putFormula(0,"stale","x",0.0,0.0,1.0,16.0,-1) }
+    }
     @Test fun paperSurvivesReloadAndIsOneEdit() {
         val note = codec.create(id,800.0,1000.0,300.0).appendBlankPage(800.0,1000.0)
         val s = DocumentSession(note,"paper")

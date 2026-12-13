@@ -1,6 +1,42 @@
 import XCTest
 
 final class WritingBrushTests: XCTestCase {
+    @MainActor func testMatrixInsertUndoSaveAndRestart() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        prepareUITestApp(app)
+        app.launchArguments += ["--ink-ui-testing"]
+        app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20))
+        app.buttons["library.create"].tap()
+        let page = app.descendants(matching:.any).matching(identifier:"document.page").firstMatch
+        func count(_ n: String) {
+            expectation(for:NSPredicate(format:"value == %@",n),evaluatedWith:page)
+            waitForExpectations(timeout:20)
+        }
+        count("0")
+        let title = app.staticTexts["document.title"].label
+        app.buttons["classroom.tools"].tap()
+        XCTAssertTrue(app.buttons["math.open"].waitForExistence(timeout:10))
+        app.buttons["math.open"].tap()
+        XCTAssertTrue(app.buttons["math.key.7"].waitForExistence(timeout:10))
+        app.buttons["math.key.7"].tap()
+        let confirm = app.buttons["math.apply"]
+        expectation(for:NSPredicate(format:"enabled == true"),evaluatedWith:confirm)
+        waitForExpectations(timeout:10)
+        let preview = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        preview.name = "26-classroom-formula"; preview.lifetime = .keepAlways; add(preview)
+        confirm.tap(); count("1")
+        app.buttons["document.undo"].tap(); count("0")
+        app.buttons["document.redo"].tap(); count("1")
+        app.buttons["document.close"].tap()
+        let row = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@ AND label == %@", "library.document.", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout:20))
+        app.terminate(); app.launch()
+        XCTAssertTrue(row.waitForExistence(timeout:20)); row.tap(); count("1")
+        XCTAssertTrue(page.label.contains("math:1;"))
+    }
+
     @MainActor func testBrushStylesOpacityFineWidthAndReopen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

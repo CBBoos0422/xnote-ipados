@@ -264,3 +264,7 @@
 "draft.pitch" = "Tick spacing";
 "draft.dashed" = "Dashed line";
 "draft.dotted" = "Dotted line";
+"math.title" = "Math equation";
+"math.hint" = "Enter a formula or insert a template below.";
+"math.invalid" = "Check braces, matrix columns and supported commands.";
+"math.copy" = "Copy LaTeX";

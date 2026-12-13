@@ -538,6 +538,7 @@ private struct DocumentSessionScreen: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toolsCollapsed)
         .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
         .sheet(isPresented: $paperSheet) { PaperChooser(editor: editor) }
+        .sheet(item: $editor.formulaDraft) { FormulaEditor(editor: editor, draft: $0) }
         .onChange(of: editor.id) { _ in
             brushSettings = false; pencilPaletteSerial = editor.pencilPaletteRequest
         }
@@ -632,6 +633,7 @@ private struct DocumentSessionScreen: View {
             .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("brush.settings")
             .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         Menu {
+            Button("math.title") { perform { try editor.newFormula() } }.accessibilityIdentifier("math.open")
             Menu("draft.title") {
                 ForEach(DraftingMode.allCases, id: \.rawValue) { mode in
                     Button {

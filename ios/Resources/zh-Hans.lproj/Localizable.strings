@@ -264,3 +264,7 @@
 "draft.pitch" = "刻度间距";
 "draft.dashed" = "虚线";
 "draft.dotted" = "点线";
+"math.title" = "数学公式";
+"math.hint" = "输入公式，或点击下方符号插入模板。";
+"math.invalid" = "请检查括号、矩阵列数和公式命令。";
+"math.copy" = "复制 LaTeX";
