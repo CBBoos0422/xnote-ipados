@@ -299,8 +299,8 @@ struct DocumentLibraryScreen: View {
         } label: {
             if card {
             VStack(alignment: .leading, spacing: Space.s8) {
-                HStack {
-                    Image(systemName: "doc.text").font(.system(size: TextSize.icon))
+                HStack(alignment:.top) {
+                    LibraryCardPreview(library:library,record:record)
                     Spacer()
                     if library.catalogState.entries[record.id]?.pinned == true { Image(systemName: "star.fill") }
                 }.foregroundColor(palette.secondary)
@@ -421,6 +421,29 @@ struct DocumentLibraryScreen: View {
             defer { busy = false }
             do { try await action() }
             catch { errorKey = error as? CatalogError == .documentInUse ? "files.inUse" : "files.operationFailed"; failure = true }
+        }
+    }
+}
+
+private struct LibraryCardPreview: View {
+    let library: DocumentLibraryModel
+    let record: DocumentRecord
+    @State private var image: CGImage?
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative:image,scale:1).resizable().scaledToFit()
+                    .overlay(RoundedRectangle(cornerRadius:Space.s4).stroke(Color.secondary.opacity(0.25)))
+            } else {
+                Image(systemName:"doc.text").font(.system(size: TextSize.icon))
+            }
+        }.frame(height: WorkspaceMetrics.header)
+        .accessibilityHidden(true)
+        .task(id: "\(library.locationVersion)-\(record.generation)") {
+            image = nil
+            do { try await Task.sleep(nanoseconds:100_000_000) } catch { return }
+            let next = await library.thumbnail(record)
+            if !Task.isCancelled { image = next }
         }
     }
 }
@@ -634,6 +657,7 @@ private struct DocumentSessionScreen: View {
             .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         Menu {
             Button("math.title") { perform { try editor.newFormula() } }.accessibilityIdentifier("math.open")
+            Button("selection.paste") { perform { try editor.pasteInk() } }.disabled(!editor.hasCopiedInk)
             Menu("draft.title") {
                 ForEach(DraftingMode.allCases, id: \.rawValue) { mode in
                     Button {
@@ -664,6 +688,14 @@ private struct DocumentSessionScreen: View {
                 Button("selection.shrink") { perform { try editor.transformSelection(scale: 0.8, radians: 0) } }
                 Button("selection.rotateRight") { perform { try editor.transformSelection(scale: 1, radians: .pi / 2) } }
                 Button("selection.rotateLeft") { perform { try editor.transformSelection(scale: 1, radians: -.pi / 2) } }
+                Button("selection.copy") { perform { try editor.copySelection(cut:false) } }
+                Button("selection.cut") { perform { try editor.copySelection(cut:true) } }
+                Menu("brush.color") {
+                    ForEach(InkColor.allCases, id:\.rawValue) { color in
+                        Button(LocalizedStringKey("color." + color.rawValue)) { perform { try editor.restyleSelection(color) } }
+                    }
+                }
+                Button("selection.currentWidth") { perform { try editor.restyleSelection(nil) } }
                 ForEach(editor.layers.filter { $0.id != editor.activeLayer && $0.visible && !$0.locked }) { layer in
                     Button(String(format: NSLocalizedString("selection.moveLayer", comment: ""), layer.name.isEmpty ? NSLocalizedString("layers.default", comment: "") : layer.name)) {
                         perform { try editor.moveSelection(to: layer.id) }

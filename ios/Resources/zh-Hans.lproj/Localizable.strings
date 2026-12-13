@@ -268,3 +268,9 @@
 "math.hint" = "输入公式，或点击下方符号插入模板。";
 "math.invalid" = "请检查括号、矩阵列数和公式命令。";
 "math.copy" = "复制 LaTeX";
+"selection.paste" = "粘贴到视口中心";
+"selection.copy" = "复制笔迹";
+"selection.cut" = "剪切笔迹";
+"selection.currentWidth" = "应用当前笔宽";
+"selection.rect" = "矩形框选";
+"eraser.color" = "只擦指定颜色";

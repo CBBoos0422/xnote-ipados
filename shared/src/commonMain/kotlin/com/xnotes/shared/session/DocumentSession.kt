@@ -47,6 +47,10 @@ class DocumentSession @Throws(SessionException::class) constructor(
     @Throws(SessionException::class)
     fun itemToken(page: Int, item: Int): String = sessionBoundary { state.tokens[page][item] }
 
+    /** 整页传出对象身份，避免每次落笔逐个跨 Swift/Kotlin 边界。 */
+    @Throws(SessionException::class)
+    fun pageTokens(page: Int): List<String> = sessionBoundary { state.tokens[page].toList() }
+
     @Throws(SessionException::class)
     fun addLayer(page: Int, id: String, name: String) = sessionBoundary {
         ensureOpen(); commit(State(state.document.addLayer(page, id, name), state.tokens))
@@ -297,6 +301,63 @@ class DocumentSession @Throws(SessionException::class) constructor(
             next = replacing(next, token, payload.with("samples", JsonSlice.arrayOf(samples)).raw)
         }
         if (next !== state) { commit(next); correctable.removeAll(selected) }
+    }
+
+    @Throws(SessionException::class)
+    fun restyle(page: Int, tokens: List<String>, argb: Int, width: Double, changeColor: Boolean) = sessionBoundary {
+        ensureOpen()
+        val p = state.document.page(page)
+        val selected = tokens.toSet()
+        require(selected.isNotEmpty() && state.tokens[page].containsAll(selected))
+        val layer = (0 until p.layerCount).map { p.layer(it) }.single { it.id == p.activeLayerId }
+        require(layer.visible && !layer.locked && width in 1.0..144.0)
+        val items = p.itemsCopy().mapIndexed { i, item ->
+            if (state.tokens[page][i] !in selected) return@mapIndexed item
+            require(item.kind == "stroke" && item.layerId == layer.id && item.propertyJSON("locked") != "true")
+            val style = item.payload.fields().getValue("config")
+            val changed = if (changeColor) {
+                val rgb = listOf(16,8,0).map { (argb ushr it) and 255 }
+                val alpha = style.fields().getValue("rgba").elements()[3].raw
+                style.with("rgba", JsonSlice.parse((rgb + alpha).joinToString(",","[","]")))
+            } else style.with("base_width",JsonSlice.number(width))
+            NoteItem(item.payload.with("config",changed))
+        }
+        commit(State(state.document.replacingPage(page,p.replacing(items)),state.tokens))
+        correctable.removeAll(selected)
+    }
+
+    @Throws(SessionException::class)
+    fun selectionCopy(page: Int, tokens: List<String>): List<String> = sessionBoundary {
+        ensureOpen()
+        val p = state.document.page(page)
+        val selected = tokens.toSet()
+        require(selected.isNotEmpty() && state.tokens[page].containsAll(selected))
+        state.tokens[page].mapIndexedNotNull { i, token ->
+            if (token !in selected) return@mapIndexedNotNull null
+            val item = p.item(i)
+            require(item.kind == "stroke" && item.propertyJSON("locked") != "true")
+            // 副本不继承原对象、分组或图层身份。
+            JsonSlice.objectOf(item.payload.fields().filterKeys { it !in setOf("id","group","layer") }).raw
+        }
+    }
+
+    @Throws(SessionException::class)
+    fun pasteStrokes(page: Int, strokes: List<String>, dx: Double, dy: Double) = sessionBoundary {
+        ensureOpen()
+        val layer = state.document.page(page).activeLayerId
+        require(dx.isFinite() && dy.isFinite())
+        val translated = strokes.map { raw ->
+            val item = JsonSlice.parse(raw)
+            val samples = item.fields().getValue("samples").elements().map { point ->
+                val values = point.elements().toMutableList()
+                require(values.size in 3..4)
+                values[0] = JsonSlice.number(values[0].number() + dx)
+                values[1] = JsonSlice.number(values[1].number() + dy)
+                JsonSlice.arrayOf(values)
+            }
+            item.with("layer",JsonSlice.text(layer)).with("samples",JsonSlice.arrayOf(samples)).raw
+        }
+        appendDrawing(page,translated)
     }
 
     @Throws(SessionException::class)

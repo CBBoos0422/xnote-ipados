@@ -98,10 +98,24 @@ struct BrushSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
             Text(LocalizedStringKey(colorsOnly ? "brush.color" : "tool." + editor.tool.rawValue)).font(.system(size: TextSize.heading, weight: .semibold))
-            if !colorsOnly && editor.tool == .lasso { Text("selection.hint") }
+            if !colorsOnly && editor.tool == .lasso {
+                Toggle("selection.rect", isOn:$editor.rectangularSelection)
+                Text("selection.hint")
+            }
             if !colorsOnly && editor.tool == .eraser {
                 Toggle("eraser.partial", isOn: $editor.partialErase).accessibilityIdentifier("eraser.partial")
                 Toggle("eraser.markers", isOn: $editor.markerEraseOnly)
+                Toggle("eraser.color", isOn: $editor.matchInkColor)
+                if editor.matchInkColor {
+                    HStack {
+                        ForEach(InkColor.allCases,id:\.rawValue) { color in
+                            Button { editor.brushColor = color } label: {
+                                Circle().fill(color.color).frame(width:Space.s24,height:Space.s24)
+                            }.buttonStyle(WorkspaceButtonStyle(selected:editor.brushColor == color))
+                            .accessibilityLabel(Text(LocalizedStringKey("color." + color.rawValue)))
+                        }
+                    }
+                }
                 Toggle("eraser.return", isOn: $editor.returnAfterErasing)
             }
             if !colorsOnly && editor.tool == .pen {

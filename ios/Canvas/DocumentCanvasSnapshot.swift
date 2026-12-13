@@ -49,10 +49,15 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
         self.page = page; self.tokens = tokens; self.revision = revision; self.index = index; self.sessionID = sessionID
         self.infinite = infinite
     }
-    func build(dark: Bool, onlyLayer: String? = nil) throws -> CanvasFrame {
+    func build(dark: Bool, onlyLayer: String? = nil, previous: (DocumentCanvasSnapshot, CanvasFrame)? = nil) throws -> CanvasFrame {
         var strokes = [CanvasStroke](), unsupported = 0
         var layerOrder: [String] = []
         var formulas = [CanvasFormula]()
+        var cache = [Int32: CanvasStroke]()
+        if let (snapshot, frame) = previous, snapshot.sessionID == sessionID, snapshot.index == index,
+           frame.activeLayer == page.activeLayerId, !dark, onlyLayer == nil {
+            cache = Dictionary(uniqueKeysWithValues: frame.strokes.map { ($0.index, $0) })
+        }
         let bridge = AppleInkBuffer()
         for layerIndex in 0..<page.layerCount {
             let layer = try page.layer(index: layerIndex)
@@ -62,6 +67,13 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                 try Task.checkCancellation()
                 let item = try page.item(index: i)
                 guard item.layerId == layer.id else { continue }
+                // 仅复用同一不可变对象，修正、变换和换层时重新计算。
+                if let old = cache[i], old.token == tokens[Int(i)], let (snapshot, _) = previous,
+                   try snapshot.page.item(index:i) === item,
+                   old.locked == (layer.locked || layer.id != page.activeLayerId || item.propertyJSON(name:"locked") == "true") {
+                    strokes.append(old)
+                    continue
+                }
                 if item.kind == "text", item.propertyJSON(name:"xnotes_math") == "1",
                    let fields = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String:Any],
                    let source = fields["text"] as? String, let point = fields["pos"] as? [Double], point.count == 2,
@@ -69,7 +81,13 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                    let size = fields["point_size"] as? Double, (6...144).contains(size),
                    let rgba = fields["rgba"] as? [NSNumber], rgba.count == 4 {
                     let rgb = UInt32(0xff000000) | (UInt32(rgba[0].uint8Value)<<16) | (UInt32(rgba[1].uint8Value)<<8) | UInt32(rgba[2].uint8Value)
-                    guard let image = try? MathExpression.render(source, argb:rgb) else { unsupported += 1; continue }
+                    // 同页公式未改动时复用排版与像素，更新 revision 后仍可安全编辑。
+                    let cached: CGImage?
+                    if let (snapshot, last) = previous, snapshot.sessionID == sessionID, snapshot.index == index,
+                       let match = last.formulas.first(where: { $0.index == i && $0.draft.source == source &&
+                           $0.draft.argb == Int32(bitPattern:rgb) }) { cached = match.image }
+                    else { cached = nil }
+                    guard let image = cached ?? (try? MathExpression.render(source, argb:rgb)) else { unsupported += 1; continue }
                     let draft = FormulaDraft(token: tokens[Int(i)], source:source, position:CGPoint(x:point[0],y:point[1]),
                         size:size, argb:Int32(bitPattern:rgb), page:index, layer:layer.id, revision:revision,
                         area:CGRect(x:0,y:0,width:page.width,height:page.height), dpi:dpi)

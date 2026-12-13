@@ -59,8 +59,8 @@ private actor LiveInkBuilder {
         let color = SIMD4<Float>(Float((bits >> 16) & 255) / 255, Float((bits >> 8) & 255) / 255, Float(bits & 255) / 255, request.style.highlighter ? Float(request.style.opacity) : 1)
         let blend: InkBlend = request.style.highlighter ? .multiply : .sourceOver
         let actual = try InkMesh(ribbon: Array(ribbon.prefix(actualCount)), color: color, blend: blend)
-        guard actualCount < ribbon.count else { return (actual, actual) }
-        return (actual, try InkMesh(ribbon: ribbon, color: color, blend: blend))
+        guard actualCount >= 3, actualCount < ribbon.count else { return (actual, actual) }
+        return (actual, try actual.extending(with: Array(ribbon[(actualCount - 3)...])))
     }
 }
 
@@ -82,6 +82,8 @@ final class InkInputController {
         var eraserPosition: SIMD2<Float>?
         var partial = false
         var markersOnly = false
+        var eraseRGB: SIMD3<Float>?
+        var rectangular = false
         var eraserPath = [Double]()
         var drafting = DraftingMode.free
         var anchor = CGPoint.zero
@@ -122,13 +124,18 @@ final class InkInputController {
                 cancelActive()
                 guard let layer = try editor.writableLayer() else { return }
                 let point = viewport.pagePoint(sample.location)
-                let page = try editor.canvasSnapshot().page
+                let page = try editor.currentPage()
                 guard editor.isCanvas || (point.x >= 0 && point.y >= 0 && point.x <= page.width && point.y <= page.height) else { return }
                 let stroke = Stroke(id: id, viewport: viewport, page: editor.pageIndex, layer: layer,
                                     tool: editor.tool, origin: sample.timestamp, width: editor.brushWidth, argb: editor.brushColor.argb,
                                     kind: editor.tool == .highlighter ? "highlighter" : editor.penNib.rawValue, opacity: editor.markerOpacity)
                 stroke.partial = editor.partialErase
                 stroke.markersOnly = editor.markerEraseOnly
+                stroke.rectangular = editor.rectangularSelection
+                if editor.matchInkColor {
+                    let c = UInt32(bitPattern:stroke.style.argb)
+                    stroke.eraseRGB = SIMD3(Float((c>>16)&255)/255,Float((c>>8)&255)/255,Float(c&255)/255)
+                }
                 if stroke.tool == .pen {
                     stroke.drafting = editor.drafting
                     stroke.anchor = point
@@ -227,6 +234,10 @@ final class InkInputController {
             for sample in samples {
                 let point = stroke.viewport.pagePoint(sample.location)
                 let p = SIMD2<Float>(Float(point.x), Float(point.y))
+                if stroke.rectangular && stroke.moveBounds == nil, let a = stroke.polygon.first {
+                    stroke.polygon = [a,SIMD2(p.x,a.y),p,SIMD2(a.x,p.y)]
+                    continue
+                }
                 if let last = stroke.polygon.last, simd_distance(last, p) < Float(2 / stroke.viewport.scale) { continue }
                 if stroke.moveBounds != nil, stroke.polygon.count > 1 { stroke.polygon.removeLast() }
                 stroke.polygon.append(p)
@@ -246,9 +257,16 @@ final class InkInputController {
                 if stroke.partial && (stroke.eraserPosition == nil || previous != point) {
                     stroke.eraserPath += [Double(p.x), Double(p.y), 1, 0]
                 }
-                for item in frame.strokes where !item.locked && (!stroke.markersOnly || item.mesh.blend != .sourceOver) && InkHitTest.swept(ribbon: item.ribbon, from: previous,
-                    to: point, radius: Float(stroke.style.width / 2 / stroke.viewport.scale)) {
-                    stroke.erased.insert(item.token)
+                let radius = stroke.style.width / 2 / stroke.viewport.scale
+                let region = CGRect(x:CGFloat(min(previous.x,point.x)), y:CGFloat(min(previous.y,point.y)),
+                                    width:CGFloat(abs(previous.x-point.x)),height:CGFloat(abs(previous.y-point.y))).insetBy(dx:-radius,dy:-radius)
+                for item in frame.strokes where !item.locked && !stroke.erased.contains(item.token) && region.intersects(item.bounds) {
+                    if stroke.markersOnly && item.mesh.blend == .sourceOver { continue }
+                    let c = item.mesh.color
+                    if let rgb = stroke.eraseRGB, rgb != SIMD3(c.x,c.y,c.z) { continue }
+                    if InkHitTest.swept(ribbon:item.ribbon, from:previous,to:point,radius:Float(radius)) {
+                        stroke.erased.insert(item.token)
+                    }
                 }
                 stroke.eraserPosition = point
             }

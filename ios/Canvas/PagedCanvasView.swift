@@ -34,9 +34,13 @@ final class CanvasRenderingResources {
 }
 
 private actor CanvasFrameBuilder {
+    private var previous: (DocumentCanvasSnapshot, CanvasFrame)?
     func build(_ snapshot: DocumentCanvasSnapshot) throws -> CanvasFrame {
         try Task.checkCancellation()
-        return try snapshot.build(dark: false)
+        let frame = try snapshot.build(dark: false, previous: previous)
+        try Task.checkCancellation()
+        previous = (snapshot,frame)
+        return frame
     }
 }
 
@@ -47,7 +51,9 @@ struct PagedCanvas: UIViewRepresentable {
         view.isUserInteractionEnabled = context.environment.isEnabled
         view.setWorkspaceAppearance(dark: context.environment.colorScheme == .dark)
         view.bind(editor)
-        do { try view.show(editor.canvasSnapshot()) } catch { view.showFailure() }
+        if view.needsSnapshot(editor) {
+            do { try view.show(editor.canvasSnapshot()) } catch { view.showFailure() }
+        }
     }
 }
 
@@ -277,6 +283,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         selectionUnderlay.path = path.cgPath; selectionOutline.path = path.cgPath
         CATransaction.commit()
     }
+    func needsSnapshot(_ editor: EditingDocument) -> Bool {
+        requested?.0 != editor.revision || requested?.1 != editor.pageIndex || lastSnapshot?.sessionID != editor.sessionIdentity
+    }
     func show(_ snapshot: DocumentCanvasSnapshot) throws {
         guard requested?.0 != snapshot.revision || requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID else { return }
         let newPage = requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID
@@ -319,11 +328,18 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 }
                 guard !Task.isCancelled, ticket == serial else { return }
                 if !prepared.formulas.isEmpty, let device = metal.device {
+                    let prior = formulaTextures
+                    let old = frameData?.formulas ?? []
                     let textures = try await Task.detached(priority:.userInitiated) {
                         var values = [Int32: MTLTexture]()
                         let loader = MTKTextureLoader(device:device)
                         for formula in prepared.formulas {
                             try Task.checkCancellation()
+                            if let texture = prior[formula.index],
+                               old.contains(where: { $0.index == formula.index && $0.image === formula.image }) {
+                                values[formula.index] = texture
+                                continue
+                            }
                             values[formula.index] = try loader.newTexture(cgImage:formula.image, options:[.SRGB:false,.origin:MTKTextureLoader.Origin.topLeft.rawValue])
                         }
                         return values

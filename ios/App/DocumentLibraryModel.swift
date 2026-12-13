@@ -95,6 +95,8 @@ final class EditingDocument: ObservableObject {
         didSet { UserDefaults.standard.set(partialErase, forKey: "eraser.partial") }
     }
     @Published var markerEraseOnly = false
+    @Published var matchInkColor = false
+    @Published var rectangularSelection = false
     @Published var drafting = DraftingMode.free
     @Published var formulaDraft: FormulaDraft?
     var visibleWorld = CGRect.null
@@ -152,6 +154,7 @@ final class EditingDocument: ObservableObject {
     }
     @Published private(set) var inputEpoch = 0
     private let session: DocumentSession
+    var sessionIdentity: String { session.sessionId }
     private let repository: DocumentRepository
     private let catalog: DocumentCatalog?
     private(set) var readingPosition: ReadingPosition?
@@ -240,9 +243,10 @@ final class EditingDocument: ObservableObject {
     func canvasSnapshot() throws -> DocumentCanvasSnapshot {
         try canvasSnapshot(at: pageIndex)
     }
+    func currentPage() throws -> NotePage { try session.snapshot.document.page(index: pageIndex) }
     func canvasSnapshot(at index: Int32) throws -> DocumentCanvasSnapshot {
         let page = try session.snapshot.document.page(index: index)
-        let tokens = try (0..<page.itemCount).map { try session.itemToken(page: index, item: $0) }
+        let tokens = try session.pageTokens(page: index)
         return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: index, sessionID: session.sessionId, infinite: isCanvas, dpi: dpi)
     }
     func addLayer() throws {
@@ -338,6 +342,32 @@ final class EditingDocument: ObservableObject {
     }
     func select(tokens: Set<String>, bounds: CGRect?) { selectedTokens = tokens; selectionBounds = bounds }
     func deleteSelection() throws { try erase(tokens: Array(selectedTokens)) }
+    private static var clipboard: (strokes:[String], bounds:CGRect)?
+    static func clearClipboard() { clipboard = nil }
+    func copySelection(cut: Bool) throws {
+        guard let bounds = selectionBounds else { return }
+        let strokes = try session.selectionCopy(page:pageIndex,tokens:Array(selectedTokens))
+        guard strokes.count <= 512 else { throw DocumentStoreError.recoveryConflict }
+        Self.clipboard = (strokes,bounds)
+        if cut { try deleteSelection() }
+        else { objectWillChange.send() }
+    }
+    var hasCopiedInk: Bool { Self.clipboard != nil }
+    func pasteInk() throws {
+        guard let clip = Self.clipboard else { return }
+        let p = try currentPage()
+        let paper = CGRect(x:0,y:0,width:p.width,height:p.height)
+        let visible = isCanvas ? visibleWorld : paper.intersection(visibleWorld)
+        let target = visible.isNull ? paper : visible
+        try session.pasteStrokes(page:pageIndex,strokes:clip.strokes,
+            dx:target.midX-clip.bounds.midX,dy:target.midY-clip.bounds.midY)
+        try changed()
+    }
+    func restyleSelection(_ color: InkColor?) throws {
+        try session.restyle(page:pageIndex,tokens:Array(selectedTokens),argb:color?.argb ?? penColor.argb,
+                            width:penWidth,changeColor:color != nil)
+        try changed()
+    }
     func translateSelection(dx: Double, dy: Double) throws {
         try session.translateStrokes(tokens: Array(selectedTokens), dx: dx, dy: dy); try changed()
     }
@@ -459,6 +489,7 @@ final class DocumentLibraryModel: ObservableObject {
         let nextCatalog = try DocumentCatalog(url: directory.appendingPathComponent("XNotesCatalog/catalog.json"))
         let nextRepository = try DocumentRepository(directory: directory.appendingPathComponent("XNotesDocuments"), validator: Self.validateArchive)
         catalog = nextCatalog; repository = nextRepository; activeDirectory = directory
+        EditingDocument.clearClipboard()
         transfer = nil; recovery = nil; documents = []; catalogState = CatalogSnapshot(); locationVersion = UUID()
     }
     private func available() throws { guard !maintenance else { throw LibraryBackupError.libraryBusy } }
@@ -618,6 +649,34 @@ final class DocumentLibraryModel: ObservableObject {
         editors[editor.id] = editor; owners[editor.id] = [owner]
         try await refresh()
         return editor
+    }
+    private let thumbnails = NSCache<NSString, CGImage>()
+    func thumbnail(_ record: DocumentRecord) async -> CGImage? {
+        let version = locationVersion
+        let key = "\(version)-\(record.generation)" as NSString
+        if let cached = thumbnails.object(forKey:key) { return cached }
+        guard let repository, !maintenance else { return nil }
+        do {
+            let bytes = try await repository.previewData(record)
+            try Task.checkCancellation()
+            let snapshot = try await Task.detached(priority:.utility) { () throws -> DocumentCanvasSnapshot? in
+                let note = try NoteCodec().open(manifestJSON:String(decoding:bytes.0,as:UTF8.self),
+                                                identityJSON:String(decoding:bytes.1,as:UTF8.self))
+                guard note.documentId == record.id else { return nil }
+                let p = try note.page(index:0)
+                guard p.itemCount <= 2000, p.pdfPage == nil, note.format != "xcanvas",
+                      bytes.0.count <= 512*1024 else { return nil }
+                return DocumentCanvasSnapshot(page:p,tokens:(0..<p.itemCount).map { String($0) },revision:0,
+                    index:0,sessionID:record.generation,infinite:note.format == "xcanvas",dpi:note.dpi)
+            }.value
+            guard let snapshot, version == locationVersion else { return nil }
+            let task = Task.detached(priority:.utility) { try snapshot.pageThumbnail(background:nil) }
+            let image = try await withTaskCancellationHandler(operation:{ try await task.value }, onCancel:{ task.cancel() })
+            guard let image, !Task.isCancelled, version == locationVersion else { return nil }
+            thumbnails.totalCostLimit = 8*1024*1024
+            thumbnails.setObject(image, forKey:key, cost:image.bytesPerRow*image.height)
+            return image
+        } catch { return nil }
     }
     func open(_ id: String, owner: UUID) async throws -> EditingDocument {
         try available(); operations += 1; defer { operations -= 1 }

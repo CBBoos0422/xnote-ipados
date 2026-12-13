@@ -268,3 +268,9 @@
 "math.hint" = "Enter a formula or insert a template below.";
 "math.invalid" = "Check braces, matrix columns and supported commands.";
 "math.copy" = "Copy LaTeX";
+"selection.paste" = "Paste ink at center";
+"selection.copy" = "Copy ink";
+"selection.cut" = "Cut ink";
+"selection.currentWidth" = "Use current pen width";
+"selection.rect" = "Rectangle selection";
+"eraser.color" = "Match selected color";
