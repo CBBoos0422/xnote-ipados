@@ -29,7 +29,7 @@ private actor LiveInkBuilder {
     private var identity: UUID?
     private var ink: AppleLiveInk?
     private var lastPoint = Data()
-    func build(_ request: LiveRequest) throws -> InkMesh {
+    func build(_ request: LiveRequest) throws -> (actual: InkMesh, preview: InkMesh) {
         if identity != request.id || request.reset {
             identity = request.id
             ink = try AppleLiveInk(width: request.style.width, brush: request.style.brush(), smoothScale: request.style.scale)
@@ -44,6 +44,7 @@ private actor LiveInkBuilder {
             lastPoint = Data(data.suffix(32))
         }
         var ribbon = DocumentCanvasSnapshot.floats(ink.geometry())
+        let actualCount = ribbon.count
         if !request.predicted.isEmpty, !lastPoint.isEmpty {
             let bridge = AppleInkBuffer()
             let samples = try bridge.samples(data: lastPoint + request.predicted)
@@ -56,8 +57,10 @@ private actor LiveInkBuilder {
         }
         let bits = UInt32(bitPattern: request.style.argb)
         let color = SIMD4<Float>(Float((bits >> 16) & 255) / 255, Float((bits >> 8) & 255) / 255, Float(bits & 255) / 255, request.style.highlighter ? Float(request.style.opacity) : 1)
-        return try InkMesh(ribbon: ribbon, color: color,
-                           blend: request.style.highlighter ? .multiply : .sourceOver)
+        let blend: InkBlend = request.style.highlighter ? .multiply : .sourceOver
+        let actual = try InkMesh(ribbon: Array(ribbon.prefix(actualCount)), color: color, blend: blend)
+        guard actualCount < ribbon.count else { return (actual, actual) }
+        return (actual, try InkMesh(ribbon: ribbon, color: color, blend: blend))
     }
 }
 
@@ -78,6 +81,7 @@ final class InkInputController {
         var erased = Set<String>()
         var eraserPosition: SIMD2<Float>?
         var token: String?
+        var actualMesh: InkMesh?
         var polygon: [SIMD2<Float>] = []
         var moveBounds: CGRect?
         init(id: UUID, viewport: CanvasViewport, page: Int32, layer: String, tool: DrawingTool, origin: TimeInterval, width: Double, argb: Int32, kind: String, opacity: Double) {
@@ -87,6 +91,7 @@ final class InkInputController {
     }
     weak var editor: EditingDocument?
     var display: ((InkMesh?, Set<String>) -> Void)?
+    var committed: ((InkMesh, String, Int64, String) -> Void)?
     var failed: (() -> Void)?
     var retire: ((UUID) -> Void)?
     var selectionPreview: (([CGPoint]?) -> Void)?
@@ -154,6 +159,9 @@ final class InkInputController {
                 } else {
                     stroke.token = try editor.appendInk(samples: stroke.capture.finish(), width: stroke.style.width,
                         brush: stroke.style.brush(), smoothScale: stroke.style.scale, page: stroke.page, layer: stroke.layer, argb: stroke.style.argb)
+                    if let token = stroke.token, let mesh = stroke.actualMesh {
+                        committed?(mesh, token, editor.revision, stroke.layer)
+                    }
                     if stroke.estimates.isEmpty, let token = stroke.token { editor.finishCorrections(token: token) }
                     else { completed[id] = stroke; completedOrder.append(id); trimCompleted() }
                 }
@@ -247,9 +255,10 @@ final class InkInputController {
                 pending = nil
                 do {
                     let mesh = try await builder.build(request)
-                    guard active?.id == request.id else { continue }
-                    // 更晚批次或修正已排队时，不显示旧预测结果。
-                    if pending == nil { display?(mesh, []) }
+                    guard let stroke = active, stroke.id == request.id, pending?.reset != true else { continue }
+                    // 连写时即使下一批已经到达，也先呈现已完成的实采部分，避免预览饥饿。
+                    stroke.actualMesh = mesh.actual
+                    display?(pending == nil ? mesh.preview : mesh.actual, [])
                 } catch { if active?.id == request.id { cancelActive(); failed?() } }
             }
         }

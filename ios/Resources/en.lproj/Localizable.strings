@@ -116,7 +116,7 @@
 "pages.invalid" = "Enter a page number in this note.";
 "pages.previewFailed" = "Page preview unavailable";
 "pdf.relinkTitle" = "Locate the original PDF";
-"pdf.relinkExplanation" = "This note’s original PDF is missing or damaged. Choose the exact original file. Your notes will be kept, and a different PDF will be rejected.";
+"pdf.relinkExplanation" = "The original PDF is missing from this library. Choose the exact original file to keep your notes and annotations.";
 "pdf.chooseOriginal" = "Choose original PDF";
 "pdf.wrongOriginal" = "This is a different file. Choose the original PDF used by this note.";
 "pdf.relinkFailed" = "The original could not be restored. Your note is unchanged. Try again or choose another copy of the original.";
@@ -226,3 +226,4 @@
 "wifi.duplicate" = "This note is already in your library. The existing note is unchanged; the received file is kept for review.";
 "backup.newerVersion" = "This backup uses a newer format. Update XNotes before restoring it; your current library is unchanged.";
 "backup.missingResource" = "An original PDF is missing from the backup or library. Relink the PDF before exporting, or choose a complete backup.";
+"pdf.hashMismatch" = "The stored PDF does not match the original checksum. Choose the exact original PDF to keep your notes and annotations.";

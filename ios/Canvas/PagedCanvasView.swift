@@ -77,6 +77,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private var selectionPreview: [CGPoint]?
     private var inputEpoch = -1
     private var wet: InkMesh?
+    private var presentation = InkPresentationState()
     private var erased = Set<String>()
     private var inFlight = 0
     private var drawDeferred = false
@@ -105,6 +106,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         capture.preferredAction = { [weak self] action in self?.input.editor?.pencilAction(action) }
         input.display = { [weak self] mesh, erased in
             self?.wet = mesh; self?.erased = erased; self?.metal.setNeedsDisplay()
+        }
+        input.committed = { [weak self] mesh, token, revision, layer in
+            self?.presentation.commit(mesh, token: token, revision: revision, layer: layer)
         }
         input.failed = { [weak self] in self?.deactivate(); self?.showFailure() }
         input.retire = { [weak self] id in self?.capture.forgetEstimates(for: id) }
@@ -160,6 +164,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     override func layoutSubviews() {
         super.layoutSubviews(); metal.frame = bounds; capture.frame = bounds
+        // 分屏/台前调度会经过零尺寸中间态，不能用它覆盖最后一次有效视口。
+        guard bounds.width > 0, bounds.height > 0 else { return }
         if lastViewSize != bounds.size || viewport == nil {
             deactivate()
             // 专注模式、键盘和旋转只改变显示区域，保留用户正在看的纸面位置与相对缩放。
@@ -172,12 +178,13 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             if bounds.width > 0, bounds.height > 0 {
                 viewport = try? CanvasViewport(page: pageSize, view: bounds.size, infinite: infinite)
                 if let previous {
-                    try? viewport?.restore(center: previous.0, zoom: previous.1, view: bounds.size)
+                    try? viewport?.restore(center: previous.0, zoom: min(8, max(0.25, previous.1)), view: bounds.size)
                 } else if infinite, let saved = input.editor?.readingPosition {
                     try? viewport?.restore(center: CGPoint(x: saved.x, y: saved.y), zoom: saved.zoom, view: bounds.size)
                 }
             }
         }
+        updateSelection()
         failure.frame = bounds.insetBy(dx: Space.s16, dy: Space.s16)
         warning.frame = CGRect(x: Space.s16, y: max(0, bounds.height - minTouchTarget - Space.s16), width: max(0, bounds.width - 2 * Space.s16), height: minTouchTarget)
         metal.setNeedsDisplay()
@@ -259,7 +266,11 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         pageSize = CGSize(width: snapshot.page.width, height: snapshot.page.height)
         if newPage { viewport = nil; setNeedsLayout() }
         accessibilityValue = "loading"
-        if newPage { frameData = nil; pdfTexture = nil; pdfTexturePage = nil }
+        if newPage {
+            presentation = InkPresentationState()
+            frameData = nil; pdfTexture = nil; pdfTexturePage = nil
+        }
+        presentation.request(tokens: Set(snapshot.tokens), revision: snapshot.revision)
         loading?.cancel()
         loading = Task {
             do {
@@ -284,7 +295,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                     pdfTexture = texture; pdfTexturePage = page.int32Value
                 }
                 guard !Task.isCancelled, ticket == serial else { return }
-                frameData = prepared; failure.isHidden = true
+                frameData = prepared
+                presentation.publish(revision: prepared.revision)
+                failure.isHidden = true
                 #if XNOTES_UI_TESTING
                 NSLog("Canvas frame published: view=%@ ticket=%d window=%d", String(describing: ObjectIdentifier(self)), ticket, window != nil)
                 #endif
@@ -330,6 +343,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 for layer in frameData.layerOrder {
                     meshes += frameData.strokes.filter { $0.layer == layer && !erased.contains($0.token) && $0.bounds.intersects(world) }.map(\.mesh)
                     // 湿墨只在当前层的位置合成，不能越过更高图层。
+                    meshes += presentation.meshes(in: layer)
                     if layer == frameData.activeLayer, let wet { meshes.append(wet) }
                 }
                 try renderer.encode(meshes: meshes, transform: transform, into: encoder)

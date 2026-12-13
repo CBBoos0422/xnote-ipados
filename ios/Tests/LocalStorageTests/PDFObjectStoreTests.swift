@@ -2,6 +2,29 @@ import XCTest
 @testable import LocalStorage
 
 final class PDFObjectStoreTests: XCTestCase, @unchecked Sendable {
+    func testOpenRepairsOnlyVerifiedOrphanAndPersistsProtection() async throws {
+        let (root, source, directory) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try PDFObjectStore(directory: directory)
+        let id = try await store.admit(source: source)
+        let file = directory.appendingPathComponent(id + ".pdf")
+        let index = directory.appendingPathComponent("index.json")
+        try Data(#"{"version":1,"objects":{},"references":{}}"#.utf8).write(to: index)
+        let recovering = try PDFObjectStore(directory: directory)
+        try Data("wrong".utf8).write(to: file)
+        do { _ = try await recovering.acquireReference(owner: "owner", id: id); XCTFail("accepted damaged orphan") }
+        catch { XCTAssertEqual(error as? PDFStoreError, .hashMismatch) }
+        let empty = await recovering.references(owner: "owner")
+        XCTAssertTrue(empty.isEmpty)
+        try Data(contentsOf: source).write(to: file)
+        let lease = try await recovering.acquireReference(owner: "owner", id: id)
+        try await recovering.release(lease)
+        let reopened = try PDFObjectStore(directory: directory, grace: 0)
+        let removed = try await reopened.collect(now: .distantFuture)
+        XCTAssertEqual(removed, 0)
+        let references = await reopened.references(owner: "owner")
+        XCTAssertEqual(references, [id])
+    }
     func testFormalDocumentReferenceSurvivesClosingAndStoreRestart() async throws {
         let (root, source, directory) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

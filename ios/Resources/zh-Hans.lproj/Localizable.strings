@@ -116,7 +116,8 @@
 "pages.invalid" = "请输入当前笔记范围内的页码。";
 "pages.previewFailed" = "页面预览暂不可用";
 "pdf.relinkTitle" = "找回 PDF 原件";
-"pdf.relinkExplanation" = "这份笔记的 PDF 原件已丢失或损坏。请选择当时使用的同一份原件，笔记内容会保留；不同的 PDF 不会被接受。";
+"pdf.relinkExplanation" = "当前笔记库里找不到这份 PDF。请选择当时导入的原件，笔记和批注会保留。";
+"pdf.hashMismatch" = "找到的 PDF 与原件校验值不一致。请选择当时导入的同一份 PDF，笔记和批注会保留。";
 "pdf.chooseOriginal" = "选择 PDF 原件";
 "pdf.wrongOriginal" = "所选文件与原件不同，请选择这份笔记最初使用的 PDF。";
 "pdf.relinkFailed" = "未能恢复原件，笔记保持不变。请重试，或选择原件的另一份副本。";

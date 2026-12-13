@@ -14,7 +14,7 @@ struct PDFRelinkSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s16) {
             Text("pdf.relinkTitle").font(.system(size: TextSize.title, weight: .semibold))
-            Text("pdf.relinkExplanation")
+            Text(LocalizedStringKey(request.reason == .hashMismatch ? "pdf.hashMismatch" : "pdf.relinkExplanation"))
             if let errorKey { Text(LocalizedStringKey(errorKey)).accessibilityIdentifier("pdf.relinkError") }
             if busy { ProgressView().tint(palette.ink).accessibilityIdentifier("pdf.relinkBusy") }
             HStack {

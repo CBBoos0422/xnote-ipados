@@ -11,6 +11,7 @@ import PencilInput
 struct MissingPDF: Error, Identifiable {
     let documentID: String
     let resourceID: String
+    let reason: PDFStoreError
     var id: String { documentID }
 }
 
@@ -572,8 +573,9 @@ final class DocumentLibraryModel: ObservableObject {
             let pdf: DocumentPDFLease?
             if loaded.value.externalPDF, let resourceID = loaded.value.pdfResourceId {
                 do { pdf = try await DocumentPDFLease.open(documentID: id, resourceID: resourceID, store: AppServices.shared.pdfStore()) }
-                catch PDFStoreError.missingObject { throw MissingPDF(documentID: id, resourceID: resourceID) }
-                catch PDFStoreError.hashMismatch { throw MissingPDF(documentID: id, resourceID: resourceID) }
+                catch let reason as PDFStoreError where reason == .missingObject || reason == .hashMismatch {
+                    throw MissingPDF(documentID: id, resourceID: resourceID, reason: reason)
+                }
             } else { pdf = nil }
             // 资源检查也会挂起；仍以同一文档只能有一个编辑会话为准。
             if let existing = editors[id] {
