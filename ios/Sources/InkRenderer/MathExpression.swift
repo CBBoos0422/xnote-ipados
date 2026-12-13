@@ -7,7 +7,15 @@ public enum FormulaError: Error { case invalid, tooLarge }
 public enum MathExpression {
     /// UIKit 的选区用 UTF-16 表示。选中文字时用模板包裹，光标进入下一个空参数。
     public static func insert(_ key: String, into source: String, selection: NSRange) -> (source: String, caret: Int)? {
-        guard let range = Range(selection, in: source) else { return nil }
+        // Foundation 有时会把代理对中间的空选区对齐到前一个字符，需确认反向转换仍是同一选区。
+        let units = source.utf16, count = units.count
+        func boundary(_ offset: Int) -> Bool {
+            offset == count || !(0xDC00...0xDFFF).contains(units[units.index(units.startIndex, offsetBy: offset)])
+        }
+        guard selection.location >= 0, selection.location <= count, selection.length >= 0,
+              selection.length <= count - selection.location, boundary(selection.location),
+              boundary(selection.location + selection.length), let range = Range(selection, in: source),
+              NSRange(range, in: source) == selection else { return nil }
         var replacement = key
         if let hole = key.range(of: "{}"), !range.isEmpty {
             replacement.replaceSubrange(hole, with: "{" + String(source[range]) + "}")

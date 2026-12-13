@@ -8,6 +8,8 @@ final class MathExpressionTests: XCTestCase {
         let filled = try XCTUnwrap(MathExpression.insert("β",into:wrapped.source,selection:NSRange(location:wrapped.caret,length:0)))
         XCTAssertEqual(filled.source,#"\frac{𝑥}{β}+1"#)
         XCTAssertNil(MathExpression.insert("π",into:"𝑥",selection:NSRange(location:1,length:0)))
+        XCTAssertNil(MathExpression.insert("π",into:"x",selection:NSRange(location:NSNotFound,length:0)))
+        XCTAssertNil(MathExpression.insert("π",into:"x",selection:NSRange(location:0,length:Int.max)))
     }
     func testTypesetting() throws {
         let simple = try MathExpression.render("x")
