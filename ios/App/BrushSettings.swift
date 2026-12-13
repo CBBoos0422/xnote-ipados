@@ -37,6 +37,57 @@ struct InkColor: RawRepresentable, Hashable, Codable {
     }
 }
 
+struct PageSizeChooser: View {
+    @ObservedObject var editor: EditingDocument
+    @Environment(\.dismiss) private var dismiss
+    @State private var width = 210.0
+    @State private var height = 297.0
+    @State private var landscape = false
+    @State private var failed = false
+    private let sizes: [(String, Double, Double)] = [("A3",297,420),("A4",210,297),("A5",148,210),("B5",176,250),("Letter",215.9,279.4)]
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    ForEach(sizes.indices,id:\.self) { i in
+                        let item = sizes[i]
+                        Button { width = item.1; height = item.2 } label: {
+                            HStack {
+                                Text(item.0); Spacer()
+                                if width == item.1 && height == item.2 { Image(systemName:"checkmark") }
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Toggle("paper.landscape",isOn:$landscape)
+                    HStack {
+                        Text("paper.width")
+                        TextField("mm",value:$width,format:.number).keyboardType(.decimalPad)
+                    }
+                    HStack {
+                        Text("paper.height")
+                        TextField("mm",value:$height,format:.number).keyboardType(.decimalPad)
+                    }
+                    if failed { Text("document.preserved") }
+                }
+            }.navigationTitle("paper.newSize")
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("common.cancel") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("document.addPage") {
+                        let short = min(width,height), long = max(width,height)
+                        do {
+                            try editor.appendPage(sizeMM: CGSize(width:landscape ? long : short, height:landscape ? short : long))
+                            dismiss()
+                        } catch { failed = true }
+                    }.disabled(!(25...1000).contains(width) || !(25...1000).contains(height))
+                }
+            }
+        }.navigationViewStyle(.stack).tint(.primary)
+    }
+}
+
 struct PaperChooser: View {
     @ObservedObject var editor: EditingDocument
     @Environment(\.dismiss) private var dismiss
@@ -47,17 +98,26 @@ struct PaperChooser: View {
     private let options: [(String, String, Int)] = [
         ("blank","none",0), ("grid","grid",0), ("lines","lines",0), ("dots","dots",0),
         ("axes","grid",1), ("cornell","lines",2), ("double","lines",3), ("triple","lines",4),
-        ("review","none",5), ("schedule","none",6), ("language","lines",7), ("music","lines",8)
+        ("review","none",5), ("schedule","none",6), ("language","lines",7), ("music","lines",8),
+        ("polar","none",9), ("isometric","none",10), ("log","lines",11), ("calendar","none",12),
+        ("vocabulary","lines",13), ("tian","grid",14), ("mi","grid",15)
     ]
     var body: some View {
         NavigationView {
             Form {
                 Section {
-                    Picker("paper.title", selection: $selected) {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum: WorkspaceMetrics.pagePreviewHeight),spacing:Space.s8)],spacing:Space.s8) {
                         ForEach(0..<(editor.isCanvas ? 4 : options.count), id: \.self) { index in
-                            Text(LocalizedStringKey("paper." + options[index].0)).tag(index)
+                            Button { selected = index } label: {
+                                VStack(spacing:Space.s8) {
+                                    PaperSample(pattern:options[index].1,layout:options[index].2)
+                                        .frame(width:WorkspaceMetrics.thumbnailWidth,height:WorkspaceMetrics.pagePreviewHeight)
+                                    Text(LocalizedStringKey("paper." + options[index].0)).lineLimit(2)
+                                }.padding(Space.s8).frame(maxWidth:.infinity)
+                            }.buttonStyle(WorkspaceButtonStyle(selected:selected == index))
+                                .accessibilityIdentifier("paper." + options[index].0)
                         }
-                    }.pickerStyle(.inline)
+                    }
                 }
                 Section {
                     Stepper("\(Int(millimeters)) mm", value: $millimeters, in: 1...20)
@@ -85,6 +145,31 @@ struct PaperChooser: View {
             selected = options.firstIndex { $0.1 == paper.pattern && $0.2 == paper.layout } ?? 0
             millimeters = max(1, min(20, (paper.spacing * 25.4 / editor.dpi).rounded()))
         }
+    }
+}
+
+private struct PaperSample: View {
+    let pattern: String
+    let layout: Int
+    var body: some View {
+        Canvas { context,size in
+            let page = CGRect(origin:.zero,size:size)
+            context.fill(Path(page),with:.color(.white))
+            let template = PaperTemplate(pattern:pattern,spacing:10,layout:layout)
+            if let mesh = template.mesh(in:page) {
+                var path = Path()
+                for i in stride(from:0,to:mesh.vertices.count,by:3) {
+                    let v = mesh.vertices[i]
+                    path.move(to:CGPoint(x:CGFloat(v.x),y:CGFloat(v.y)))
+                    for offset in 1...2 {
+                        let p = mesh.vertices[i+offset]
+                        path.addLine(to:CGPoint(x:CGFloat(p.x),y:CGFloat(p.y)))
+                    }
+                    path.closeSubpath()
+                }
+                context.fill(path,with:.color(.gray))
+            }
+        }.overlay(Rectangle().stroke(Color.secondary.opacity(0.4)))
     }
 }
 

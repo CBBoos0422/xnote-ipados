@@ -278,10 +278,12 @@ final class EditingDocument: ObservableObject {
         guard index >= 0 && index < pageCount else { throw PDFReadError.invalidPage }
         try navigate(by: index - pageIndex)
     }
-    func appendPage() throws {
+    func appendPage(sizeMM: CGSize? = nil) throws {
         inputEpoch += 1
         let page = try session.snapshot.document.page(index: pageIndex)
-        pageIndex = try session.appendBlankPage(width: page.width, height: page.height)
+        let w = sizeMM.map { $0.width * dpi / 25.4 } ?? page.width
+        let h = sizeMM.map { $0.height * dpi / 25.4 } ?? page.height
+        pageIndex = try session.appendPaperPage(sourcePage: pageIndex, width: w, height: h)
         try changed()
     }
     var paper: PaperTemplate {

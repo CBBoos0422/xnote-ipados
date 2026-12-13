@@ -473,6 +473,7 @@ private struct DocumentSessionScreen: View {
     @State private var focusedWriting = false
     @State private var toolsCollapsed = false
     @State private var paperSheet = false
+    @State private var pageSizeSheet = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
@@ -561,6 +562,7 @@ private struct DocumentSessionScreen: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toolsCollapsed)
         .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
         .sheet(isPresented: $paperSheet) { PaperChooser(editor: editor) }
+        .sheet(isPresented: $pageSizeSheet) { PageSizeChooser(editor:editor) }
         .sheet(item: $editor.formulaDraft) { FormulaEditor(editor: editor, draft: $0) }
         .onChange(of: editor.id) { _ in
             brushSettings = false; pencilPaletteSerial = editor.pencilPaletteRequest
@@ -672,6 +674,9 @@ private struct DocumentSessionScreen: View {
                 ForEach([2,5,10,15,20], id: \.self) { pitch in
                     Button("\(pitch) mm") { editor.tickSpacing = Double(pitch) }
                 }
+            }
+            if !editor.isCanvas && editor.pdfRenderer == nil {
+                Button("paper.newSize") { editor.suspendInput(); pageSizeSheet = true }
             }
             if editor.pdfRenderer == nil {
                 Button("paper.title") { editor.suspendInput(); paperSheet = true }

@@ -8,6 +8,17 @@ import kotlin.test.*
 class PaperTest {
     private val id = "8a5894d4-5696-40ab-bbf7-b0dd458b4265"
     private val codec = NoteCodec()
+    @Test fun appendInheritsRulingWithoutCopyingInk() {
+        val s = DocumentSession(codec.create(id,800.0,1000.0,300.0),"paper")
+        s.append(0,"""{"kind":"stroke","samples":[[15,10,1]]}""")
+        s.setPaper(0,"lines",42.0,2,false)
+        val index = s.appendPaperPage(0,500.0,300.0)
+        val added = s.snapshot.document.page(index)
+        assertEquals(0,added.itemCount)
+        assertEquals(500.0,added.width)
+        assertEquals(s.snapshot.document.page(0).propertyJSON("style"),added.propertyJSON("style"))
+        assertTrue(s.undo()); assertEquals(1,s.snapshot.document.pageCount)
+    }
     @Test fun editableFormulaSurvivesSaveAndUndo() {
         val s = DocumentSession(codec.create(id,800.0,1000.0,300.0),"formula")
         s.putFormula(0,null,"x^2",10.0,20.0,200.0,18.0,-16777216)

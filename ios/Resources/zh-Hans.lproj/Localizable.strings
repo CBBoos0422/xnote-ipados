@@ -274,3 +274,14 @@
 "selection.currentWidth" = "应用当前笔宽";
 "selection.rect" = "矩形框选";
 "eraser.color" = "只擦指定颜色";
+"paper.polar" = "极坐标纸";
+"paper.isometric" = "等距网格";
+"paper.log" = "半对数纸";
+"paper.calendar" = "月计划";
+"paper.vocabulary" = "词汇本";
+"paper.tian" = "田字格";
+"paper.mi" = "米字格";
+"paper.newSize" = "按尺寸添加页面";
+"paper.landscape" = "横向";
+"paper.width" = "宽度（毫米）";
+"paper.height" = "高度（毫米）";

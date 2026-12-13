@@ -274,3 +274,14 @@
 "selection.currentWidth" = "Use current pen width";
 "selection.rect" = "Rectangle selection";
 "eraser.color" = "Match selected color";
+"paper.polar" = "Polar grid";
+"paper.isometric" = "Isometric";
+"paper.log" = "Semi-log";
+"paper.calendar" = "Month";
+"paper.vocabulary" = "Vocabulary";
+"paper.tian" = "Character grid";
+"paper.mi" = "Diagonal grid";
+"paper.newSize" = "Add a page by size";
+"paper.landscape" = "Landscape";
+"paper.width" = "Width (mm)";
+"paper.height" = "Height (mm)";

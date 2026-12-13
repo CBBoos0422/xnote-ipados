@@ -31,6 +31,13 @@ public struct PaperTemplate: Sendable, Equatable {
         }
         func vertical(_ a: CGFloat, _ weight: CGFloat = 1) { rect(a, y, thickness*weight, h) }
         func horizontal(_ b: CGFloat, _ weight: CGFloat = 1) { rect(x, b, w, thickness*weight) }
+        func segment(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) {
+            let length = hypot(c-a,d-b)
+            guard length > 0 else { return }
+            let normal = SIMD2(Float((d-b)/length),Float((a-c)/length))*Float(thickness/2)
+            let p = SIMD2(Float(a),Float(b)), q = SIMD2(Float(c),Float(d))
+            triangles += [p-normal,p+normal,q-normal,q-normal,p+normal,q+normal]
+        }
         let firstX = ceil(x / step) * step, firstY = ceil(y / step) * step
         let columns = 0...Int(ceil(w / step)), rows = 0...Int(ceil(h / step))
         if pattern == "grid" {
@@ -64,6 +71,53 @@ public struct PaperTemplate: Sendable, Equatable {
         case 6:
             for i in 1..<7 { vertical(x+w*CGFloat(i)/7, 2) }
             for i in 1..<9 { horizontal(y+h*CGFloat(i)/9, 2) }
+        case 9:
+            let cx = region.midX, cy = region.midY, radius = min(w,h)*0.48
+            for i in 0..<24 {
+                let t = CGFloat(i) * .pi / 12
+                segment(cx,cy,cx+radius*cos(t),cy+radius*sin(t))
+            }
+            for i in 1...max(1,min(64,Int(radius/step))) {
+                let r = min(radius,CGFloat(i)*step)
+                for j in 0..<96 {
+                    let u = CGFloat(j) * .pi/48, v = CGFloat(j+1) * .pi/48
+                    segment(cx+r*cos(u),cy+r*sin(u),cx+r*cos(v),cy+r*sin(v))
+                }
+            }
+        case 10:
+            let delta = h / sqrt(3)
+            for i in 0...min(900,Int(ceil((w+delta)/step))) {
+                let a = x + CGFloat(i)*step
+                segment(a,y,a-delta,bottom)
+                segment(a,bottom,a-delta,y)
+            }
+        case 11:
+            let decade = max(step*10,w/12)
+            for i in 0..<12 {
+                for j in 1...9 {
+                    let v = x + (CGFloat(i) + CGFloat(log10(Double(j))))*decade
+                    if v < right { vertical(v,j == 1 ? 2 : 1) }
+                }
+            }
+        case 12:
+            for i in 1..<7 { vertical(x+w*CGFloat(i)/7, 2) }
+            for i in 1..<6 { horizontal(y+h*CGFloat(i)/6, 2) }
+        case 13:
+            vertical(x+w*0.30,2); vertical(x+w*0.65,2)
+        case 14:
+            for j in rows where j%2 == 0 { horizontal(firstY + CGFloat(j)*step,3) }
+            for i in columns where i%2 == 0 { vertical(firstX + CGFloat(i)*step,3) }
+        case 15:
+            for j in rows where j%2 == 0 {
+                let b = firstY + CGFloat(j)*step
+                horizontal(b,3)
+                for i in columns where i%2 == 0 {
+                    let a = firstX + CGFloat(i)*step
+                    if j == 0 { vertical(a,3) }
+                    segment(a,b,a+2*step,b+2*step)
+                    segment(a,b+2*step,a+2*step,b)
+                }
+            }
         default: break
         }
         guard !triangles.isEmpty else { return nil }

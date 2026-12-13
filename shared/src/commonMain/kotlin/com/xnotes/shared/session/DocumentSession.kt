@@ -122,6 +122,23 @@ class DocumentSession @Throws(SessionException::class) constructor(
     }
 
     @Throws(SessionException::class)
+    fun appendPaperPage(sourcePage: Int, width: Double, height: Double): Int = sessionBoundary {
+        ensureOpen()
+        val page = state.document.pageCount
+        val original = state.document.page(sourcePage)
+        var document = state.document.appendBlankPage(width,height)
+        val style = original.propertyJSON("style")
+        if (original.pdfPage == null && style != null) {
+            val paper = JsonSlice.parse(style)
+            if ("template" !in paper.fields()) {
+                document = document.replacingPage(page,NotePage(document.page(page).encoded().with("style",paper)))
+            }
+        }
+        commit(State(document,state.tokens + listOf(emptyList())))
+        page
+    }
+
+    @Throws(SessionException::class)
     fun appendBlankPage(width: Double, height: Double): Int = sessionBoundary {
         ensureOpen()
         val page = state.document.pageCount
