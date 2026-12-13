@@ -1,4 +1,5 @@
 import SwiftUI
+import InkRenderer
 import DocumentStore
 import UniformTypeIdentifiers
 import LocalStorage
@@ -21,6 +22,7 @@ struct DocumentLibraryScreen: View {
     @State private var graphPresented = false
     @State private var transferPresented = false
     @AppStorage("library.cards") private var cards = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
@@ -38,12 +40,14 @@ struct DocumentLibraryScreen: View {
                                 noteSidebar
                                     .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
                                     .padding(Space.s8).padding(.top, WorkspaceMetrics.header)
+                                    .transition(.move(edge: .leading).combined(with: .opacity))
                             }
                         }
                 } else {
                     home(wide: area.size.width >= WorkspaceMetrics.librarySplitWidth)
                 }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: sidebar)
             .disabled(busy || library.maintenance)
             .overlay {
                 if busy {
@@ -295,8 +299,8 @@ struct DocumentLibraryScreen: View {
         } label: {
             if card {
             VStack(alignment: .leading, spacing: Space.s8) {
-                HStack {
-                    Image(systemName: "doc.text").font(.system(size: TextSize.icon))
+                HStack(alignment:.top) {
+                    LibraryCardPreview(library:library,record:record)
                     Spacer()
                     if library.catalogState.entries[record.id]?.pinned == true { Image(systemName: "star.fill") }
                 }.foregroundColor(palette.secondary)
@@ -421,6 +425,29 @@ struct DocumentLibraryScreen: View {
     }
 }
 
+private struct LibraryCardPreview: View {
+    let library: DocumentLibraryModel
+    let record: DocumentRecord
+    @State private var image: CGImage?
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative:image,scale:1).resizable().scaledToFit()
+                    .overlay(RoundedRectangle(cornerRadius:Space.s4).stroke(Color.secondary.opacity(0.25)))
+            } else {
+                Image(systemName:"doc.text").font(.system(size: TextSize.icon))
+            }
+        }.frame(height: WorkspaceMetrics.header)
+        .accessibilityHidden(true)
+        .task(id: "\(library.locationVersion)-\(record.generation)") {
+            image = nil
+            do { try await Task.sleep(nanoseconds:100_000_000) } catch { return }
+            let next = await library.thumbnail(record)
+            if !Task.isCancelled { image = next }
+        }
+    }
+}
+
 private struct LibraryNameRequest: Identifiable {
     let id = UUID()
     let documentID: String?
@@ -445,6 +472,9 @@ private struct DocumentSessionScreen: View {
     @State private var colorsOnly = false
     @State private var focusedWriting = false
     @State private var toolsCollapsed = false
+    @State private var paperSheet = false
+    @State private var pageSizeSheet = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if XNOTES_UI_TESTING
     @State private var portableEvidence = "pending"
     #endif
@@ -458,7 +488,7 @@ private struct DocumentSessionScreen: View {
             GeometryReader { area in
                 let reserved = focusedWriting ? minTouchTarget + Space.s8 : Space.none
                 let available = max(minTouchTarget, area.size.width - reserved - Space.s16)
-                let toolCount: CGFloat = toolsCollapsed ? 3 : editor.tool == .lasso ? 9 : 8
+                let toolCount: CGFloat = toolsCollapsed ? 3 : editor.tool == .lasso ? 10 : 9
                 let panelLength = (toolCount + 1) * minTouchTarget + Space.s8
                 let vertical = available < panelLength && area.size.height >= panelLength + Space.s16
                 PagedCanvas(editor: editor)
@@ -473,6 +503,11 @@ private struct DocumentSessionScreen: View {
                             else { HStack(spacing: Space.none) { tools } }
                         }
                         .padding(.leading, reserved)
+                    }
+                    .overlay {
+                        if !toolsCollapsed && area.size.height >= 6 * minTouchTarget {
+                            FavoriteBrushes(editor: editor)
+                        }
                     }
                     .overlay {
                         if !editor.isCanvas && !focusedWriting { FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages } }
@@ -524,7 +559,12 @@ private struct DocumentSessionScreen: View {
         }
         }
         .background(palette.surface)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toolsCollapsed)
         .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
+        .sheet(isPresented: $paperSheet) { PaperChooser(editor: editor) }
+        .sheet(isPresented: $pageSizeSheet) { PageSizeChooser(editor:editor) }
+        .sheet(item: $editor.formulaDraft) { FormulaEditor(editor: editor, draft: $0) }
+        .sheet(item: $editor.axesDraft) { AxesEditor(editor: editor, draft: $0) }
         .onChange(of: editor.id) { _ in
             brushSettings = false; pencilPaletteSerial = editor.pencilPaletteRequest
         }
@@ -607,14 +647,45 @@ private struct DocumentSessionScreen: View {
                 .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         } else {
         ForEach(DrawingTool.allCases, id: \.rawValue) { tool in
-            Button { editor.tool = tool } label: { WorkspaceIcon(key: "tool." + tool.rawValue, symbol: symbol(tool)) }
+            Button {
+                editor.tool = tool
+                if tool == .pen { editor.drafting = .free }
+            } label: { WorkspaceIcon(key: "tool." + tool.rawValue, symbol: symbol(tool)) }
                 .buttonStyle(WorkspaceButtonStyle(selected: editor.tool == tool))
-                .accessibilityLabel(Text(LocalizedStringKey("tool." + tool.rawValue)))
+                .accessibilityLabel(Text(LocalizedStringKey(tool == .eraser && editor.partialErase ? "eraser.partial" : "tool." + tool.rawValue)))
                 .accessibilityIdentifier("tool.\(tool.rawValue)")
         }
         Button { colorsOnly = false; brushSettings.toggle() } label: { WorkspaceIcon(key: "brush.settings", symbol: "slider.horizontal.3") }
             .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("brush.settings")
             .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
+        Menu {
+            Button("math.title") { perform { try editor.newFormula() } }.accessibilityIdentifier("math.open")
+            Button("selection.paste") { perform { try editor.pasteInk() } }.disabled(!editor.hasCopiedInk)
+            Menu("draft.title") {
+                ForEach(DraftingMode.allCases, id: \.rawValue) { mode in
+                    Button {
+                        editor.drafting = mode; editor.tool = .pen
+                    } label: {
+                        Label(LocalizedStringKey("draft." + mode.rawValue), systemImage: editor.drafting == mode ? "checkmark" : "pencil.and.ruler")
+                    }.accessibilityIdentifier("draft." + mode.rawValue)
+                }
+            }
+            Toggle("draft.snap", isOn: $editor.angleSnap)
+            Menu("draft.pitch") {
+                ForEach([2,5,10,15,20], id: \.self) { pitch in
+                    Button("\(pitch) mm") { editor.tickSpacing = Double(pitch) }
+                }
+            }
+            if !editor.isCanvas && editor.pdfRenderer == nil {
+                Button("paper.newSize") { editor.suspendInput(); pageSizeSheet = true }
+            }
+            if editor.pdfRenderer == nil {
+                Button("paper.title") { editor.suspendInput(); paperSheet = true }
+                    .accessibilityIdentifier("paper.open")
+            }
+            Button("layers.title") { toggleLayers() }
+        } label: { WorkspaceIcon(key: "classroom.tools", symbol: "plus.circle") }
+        .accessibilityIdentifier("classroom.tools")
         if editor.tool == .lasso {
             Menu {
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
@@ -623,6 +694,14 @@ private struct DocumentSessionScreen: View {
                 Button("selection.shrink") { perform { try editor.transformSelection(scale: 0.8, radians: 0) } }
                 Button("selection.rotateRight") { perform { try editor.transformSelection(scale: 1, radians: .pi / 2) } }
                 Button("selection.rotateLeft") { perform { try editor.transformSelection(scale: 1, radians: -.pi / 2) } }
+                Button("selection.copy") { perform { try editor.copySelection(cut:false) } }
+                Button("selection.cut") { perform { try editor.copySelection(cut:true) } }
+                Menu("brush.color") {
+                    ForEach(InkColor.allCases, id:\.rawValue) { color in
+                        Button(LocalizedStringKey("color." + color.rawValue)) { perform { try editor.restyleSelection(color) } }
+                    }
+                }
+                Button("selection.currentWidth") { perform { try editor.restyleSelection(nil) } }
                 ForEach(editor.layers.filter { $0.id != editor.activeLayer && $0.visible && !$0.locked }) { layer in
                     Button(String(format: NSLocalizedString("selection.moveLayer", comment: ""), layer.name.isEmpty ? NSLocalizedString("layers.default", comment: "") : layer.name)) {
                         perform { try editor.moveSelection(to: layer.id) }
@@ -698,7 +777,14 @@ private struct DocumentSessionScreen: View {
     }
     private func symbol(_ tool: DrawingTool) -> String {
         switch tool {
-        case .pen: return "pencil.tip"
+        case .pen:
+            switch editor.drafting {
+            case .free: return "pencil.tip"
+            case .laser: return "scope"
+            case .shape: return "square.on.circle"
+            case .protractor: return "ruler"
+            default: return "pencil.and.ruler"
+            }
         case .highlighter: return "highlighter"
         case .lasso: return "lasso"
         case .eraser:

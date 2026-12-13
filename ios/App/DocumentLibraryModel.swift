@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import InkRenderer
 import UIKit
 import NoteArchive
 import DocumentStore
@@ -11,6 +12,7 @@ import PencilInput
 struct MissingPDF: Error, Identifiable {
     let documentID: String
     let resourceID: String
+    let reason: PDFStoreError
     var id: String { documentID }
 }
 
@@ -70,7 +72,11 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var pencilPaletteRequest = 0
     private(set) var pencilPalette: PencilPalette = .attributes
     func pencilBegan(_ id: UUID) { pencil.begin(id) }
-    func pencilEnded(_ id: UUID, cancelled: Bool) { applyPencil(pencil.finish(id, cancelled: cancelled)) }
+    func pencilEnded(_ id: UUID, cancelled: Bool) {
+        let effects = pencil.finish(id, cancelled: cancelled)
+        applyPencil(effects)
+        if !cancelled, effects.isEmpty, tool == .eraser, returnAfterErasing { tool = pencil.previous }
+    }
     func invalidatePencil() { pencil.invalidate() }
     func pencilAction(_ action: PencilAction) { applyPencil(pencil.request(action)) }
     private func applyPencil(_ effects: [PencilEffect]) {
@@ -85,6 +91,55 @@ final class EditingDocument: ObservableObject {
     @Published var penWidth: Double = UserDefaults.standard.double(forKey: "brush.penWidth").clampedBrush(fallback: 6)
     @Published var markerWidth: Double = UserDefaults.standard.double(forKey: "brush.markerWidth").clampedBrush(fallback: 24)
     @Published var eraserWidth: Double = UserDefaults.standard.double(forKey: "brush.eraserWidth").clampedBrush(fallback: 24)
+    @Published var partialErase = UserDefaults.standard.bool(forKey: "eraser.partial") {
+        didSet { UserDefaults.standard.set(partialErase, forKey: "eraser.partial") }
+    }
+    @Published var markerEraseOnly = false
+    @Published var matchInkColor = false
+    @Published var eraserColor = InkColor.black
+    @Published var rectangularSelection = false
+    @Published var drafting = DraftingMode.free
+    @Published var formulaDraft: FormulaDraft?
+    @Published var axesDraft: AxesDraft?
+    func openAxes(at index: Int32) {
+        guard let axes = try? session.graphAxes(page: pageIndex, index: index) else { return }
+        suspendInput()
+        axesDraft = AxesDraft(original: axes, page: pageIndex, revision: revision, x: axes.x, y: axes.y,
+                              radius: axes.radius, pitch: axes.pitch, unit: dpi / 25.4)
+    }
+    func updateAxes(_ draft: AxesDraft) throws {
+        guard pageIndex == draft.page else { throw DocumentStoreError.recoveryConflict }
+        try session.putAxes(page: pageIndex, original: draft.original, style: nil, group: draft.original.group,
+                            x: draft.x, y: draft.y, radius: draft.radius, pitch: draft.pitch, expectedRevision: draft.revision)
+        try changed()
+    }
+    var visibleWorld = CGRect.null
+    func newFormula() throws {
+        guard let layer = try writableLayer() else { throw DocumentStoreError.recoveryConflict }
+        let page = try session.snapshot.document.page(index: pageIndex)
+        let area = isCanvas && !visibleWorld.isNull ? visibleWorld : CGRect(x: 0, y: 0, width: page.width, height: page.height)
+        let visible = area.intersection(visibleWorld)
+        let zone = visible.isNull ? area : visible
+        suspendInput()
+        formulaDraft = FormulaDraft(position: CGPoint(x:zone.minX + zone.width*0.1, y:zone.midY),
+            argb:penColor.argb, page:pageIndex, layer:layer, revision:revision, area:area, dpi:dpi)
+    }
+    func saveFormula(_ draft: FormulaDraft, image: CGImage?) throws {
+        guard revision == draft.revision, pageIndex == draft.page, try writableLayer() == draft.layer else {
+            throw DocumentStoreError.recoveryConflict
+        }
+        if let image {
+            let bounds = draft.bounds(image)
+            try session.putFormula(page:pageIndex, token:draft.token, source:draft.source, x:bounds.minX,
+                                   y:bounds.minY, width:bounds.width, size:draft.size, argb:draft.argb)
+            try changed()
+        } else if let token = draft.token { try erase(token:token) }
+    }
+    @Published var angleSnap = true
+    @Published var tickSpacing = 5.0
+    @Published var returnAfterErasing = UserDefaults.standard.bool(forKey: "eraser.return") {
+        didSet { UserDefaults.standard.set(returnAfterErasing, forKey: "eraser.return") }
+    }
     @Published var penColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.penColor") ?? "") ?? .black
     @Published var markerColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.markerColor") ?? "") ?? .black
     @Published var penNib: PenNib = PenNib(rawValue: UserDefaults.standard.string(forKey: "brush.penNib") ?? "") ?? .pressure {
@@ -105,14 +160,16 @@ final class EditingDocument: ObservableObject {
         }
     }
     var brushColor: InkColor {
-        get { tool == .highlighter ? markerColor : penColor }
+        get { tool == .eraser ? eraserColor : tool == .highlighter ? markerColor : penColor }
         set {
-            if tool == .highlighter { markerColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.markerColor") }
+            if tool == .eraser { eraserColor = newValue }
+            else if tool == .highlighter { markerColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.markerColor") }
             else { penColor = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "brush.penColor") }
         }
     }
     @Published private(set) var inputEpoch = 0
     private let session: DocumentSession
+    var sessionIdentity: String { session.sessionId }
     private let repository: DocumentRepository
     private let catalog: DocumentCatalog?
     private(set) var readingPosition: ReadingPosition?
@@ -201,10 +258,11 @@ final class EditingDocument: ObservableObject {
     func canvasSnapshot() throws -> DocumentCanvasSnapshot {
         try canvasSnapshot(at: pageIndex)
     }
+    func currentPage() throws -> NotePage { try session.snapshot.document.page(index: pageIndex) }
     func canvasSnapshot(at index: Int32) throws -> DocumentCanvasSnapshot {
         let page = try session.snapshot.document.page(index: index)
-        let tokens = try (0..<page.itemCount).map { try session.itemToken(page: index, item: $0) }
-        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: index, sessionID: session.sessionId, infinite: isCanvas)
+        let tokens = try session.pageTokens(page: index)
+        return DocumentCanvasSnapshot(page: page, tokens: tokens, revision: session.revision, index: index, sessionID: session.sessionId, infinite: isCanvas, dpi: dpi)
     }
     func addLayer() throws {
         suspendInput()
@@ -235,10 +293,23 @@ final class EditingDocument: ObservableObject {
         guard index >= 0 && index < pageCount else { throw PDFReadError.invalidPage }
         try navigate(by: index - pageIndex)
     }
-    func appendPage() throws {
+    func appendPage(sizeMM: CGSize? = nil) throws {
         inputEpoch += 1
         let page = try session.snapshot.document.page(index: pageIndex)
-        pageIndex = try session.appendBlankPage(width: page.width, height: page.height)
+        let w = sizeMM.map { $0.width * dpi / 25.4 } ?? page.width
+        let h = sizeMM.map { $0.height * dpi / 25.4 } ?? page.height
+        pageIndex = try session.appendPaperPage(sourcePage: pageIndex, width: w, height: h)
+        try changed()
+    }
+    var paper: PaperTemplate {
+        let page = try? session.snapshot.document.page(index: pageIndex)
+        return PaperTemplate(json: try? page?.propertyJSON(name: isCanvas ? "background" : "style"))
+    }
+    var dpi: Double { session.snapshot.document.dpi }
+    func applyPaper(_ paper: PaperTemplate, all: Bool) throws {
+        suspendInput()
+        try session.setPaper(page: pageIndex, pattern: paper.pattern, spacing: paper.spacing,
+                             layout: Int32(paper.layout), allPages: all)
         try changed()
     }
     func removePage() throws {
@@ -255,6 +326,36 @@ final class EditingDocument: ObservableObject {
     func redo() throws { inputEpoch += 1; if try session.redo() { try changed() } }
     func erase(token: String) throws { if try session.erase(token: token) { try changed() } }
     func erase(tokens: [String]) throws { if try session.eraseMany(tokens: tokens) > 0 { try changed() } }
+    func cut(tokens: [String], path: SampleBatch, radius: Double) throws {
+        if try session.cutStrokes(page: pageIndex, tokens: tokens, path: path, radius: radius) { try changed() }
+    }
+    func appendDrawing(_ paths: [[CGPoint]], width: Double, argb: Int32, layer: String, axisPitch: Double? = nil) throws {
+        guard !paths.isEmpty else { return }
+        let bridge = AppleInkBuffer(), codec = NoteCodec()
+        let brush = try InkBrush(kind: "uniform", opacity: 1)
+        let items = try paths.prefix(axisPitch == nil ? paths.count : 1).map { points -> String in
+            var values = [Double]()
+            for (i, p) in points.enumerated() { values += [Double(p.x), Double(p.y), 1, Double(i)] }
+            let data = values.withUnsafeBytes { Data($0) }
+            let samples = try bridge.samples(data: data)
+            let json = try codec.styledStrokeJSONAtScale(samples: samples, width: width, brush: brush,
+                                                         layerId: layer, argb: argb, smoothScale: 1)
+            guard var fields = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+                throw DocumentStoreError.recoveryConflict
+            }
+            fields["straight"] = true
+            return String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+        }
+        if let axisPitch, let line = paths.first, line.count == 2 {
+            let radius = (line[1].x - line[0].x) / 2
+            try session.putAxes(page: pageIndex, original: nil, style: items.first, group: UUID().uuidString,
+                                x: line[0].x + radius, y: line[0].y, radius: radius,
+                                pitch: max(axisPitch, radius / 32), expectedRevision: revision)
+        } else {
+            try session.appendDrawing(page: pageIndex, strokes: items)
+        }
+        try changed()
+    }
     func writableLayer() throws -> String? {
         let page = try session.snapshot.document.page(index: pageIndex)
         for index in 0..<page.layerCount {
@@ -265,6 +366,32 @@ final class EditingDocument: ObservableObject {
     }
     func select(tokens: Set<String>, bounds: CGRect?) { selectedTokens = tokens; selectionBounds = bounds }
     func deleteSelection() throws { try erase(tokens: Array(selectedTokens)) }
+    private static var clipboard: (strokes:[String], bounds:CGRect)?
+    static func clearClipboard() { clipboard = nil }
+    func copySelection(cut: Bool) throws {
+        guard let bounds = selectionBounds else { return }
+        let strokes = try session.selectionCopy(page:pageIndex,tokens:Array(selectedTokens))
+        guard strokes.count <= 512 else { throw DocumentStoreError.recoveryConflict }
+        Self.clipboard = (strokes,bounds)
+        if cut { try deleteSelection() }
+        else { objectWillChange.send() }
+    }
+    var hasCopiedInk: Bool { Self.clipboard != nil }
+    func pasteInk() throws {
+        guard let clip = Self.clipboard else { return }
+        let p = try currentPage()
+        let paper = CGRect(x:0,y:0,width:p.width,height:p.height)
+        let visible = isCanvas ? visibleWorld : paper.intersection(visibleWorld)
+        let target = visible.isNull ? paper : visible
+        try session.pasteStrokes(page:pageIndex,strokes:clip.strokes,
+            dx:target.midX-clip.bounds.midX,dy:target.midY-clip.bounds.midY)
+        try changed()
+    }
+    func restyleSelection(_ color: InkColor?) throws {
+        try session.restyle(page:pageIndex,tokens:Array(selectedTokens),argb:color?.argb ?? penColor.argb,
+                            width:penWidth,changeColor:color != nil)
+        try changed()
+    }
     func translateSelection(dx: Double, dy: Double) throws {
         try session.translateStrokes(tokens: Array(selectedTokens), dx: dx, dy: dy); try changed()
     }
@@ -386,6 +513,7 @@ final class DocumentLibraryModel: ObservableObject {
         let nextCatalog = try DocumentCatalog(url: directory.appendingPathComponent("XNotesCatalog/catalog.json"))
         let nextRepository = try DocumentRepository(directory: directory.appendingPathComponent("XNotesDocuments"), validator: Self.validateArchive)
         catalog = nextCatalog; repository = nextRepository; activeDirectory = directory
+        EditingDocument.clearClipboard()
         transfer = nil; recovery = nil; documents = []; catalogState = CatalogSnapshot(); locationVersion = UUID()
     }
     private func available() throws { guard !maintenance else { throw LibraryBackupError.libraryBusy } }
@@ -546,6 +674,34 @@ final class DocumentLibraryModel: ObservableObject {
         try await refresh()
         return editor
     }
+    private let thumbnails = NSCache<NSString, CGImage>()
+    func thumbnail(_ record: DocumentRecord) async -> CGImage? {
+        let version = locationVersion
+        let key = "\(version)-\(record.generation)" as NSString
+        if let cached = thumbnails.object(forKey:key) { return cached }
+        guard let repository, !maintenance else { return nil }
+        do {
+            let bytes = try await repository.previewData(record)
+            try Task.checkCancellation()
+            let snapshot = try await Task.detached(priority:.utility) { () throws -> DocumentCanvasSnapshot? in
+                let note = try NoteCodec().open(manifestJSON:String(decoding:bytes.0,as:UTF8.self),
+                                                identityJSON:String(decoding:bytes.1,as:UTF8.self))
+                guard note.documentId == record.id else { return nil }
+                let p = try note.page(index:0)
+                guard p.itemCount <= 2000, p.pdfPage == nil, note.format != "xcanvas",
+                      bytes.0.count <= 512*1024 else { return nil }
+                return DocumentCanvasSnapshot(page:p,tokens:(0..<p.itemCount).map { String($0) },revision:0,
+                    index:0,sessionID:record.generation,infinite:note.format == "xcanvas",dpi:note.dpi)
+            }.value
+            guard let snapshot, version == locationVersion else { return nil }
+            let task = Task.detached(priority:.utility) { try snapshot.pageThumbnail(background:nil) }
+            let image = try await withTaskCancellationHandler(operation:{ try await task.value }, onCancel:{ task.cancel() })
+            guard let image, !Task.isCancelled, version == locationVersion else { return nil }
+            thumbnails.totalCostLimit = 8*1024*1024
+            thumbnails.setObject(image, forKey:key, cost:image.bytesPerRow*image.height)
+            return image
+        } catch { return nil }
+    }
     func open(_ id: String, owner: UUID) async throws -> EditingDocument {
         try available(); operations += 1; defer { operations -= 1 }
         guard !trashing.contains(id), catalogState.entries[id]?.trashedAt == nil else { throw DocumentStoreError.missingDocument }
@@ -572,8 +728,9 @@ final class DocumentLibraryModel: ObservableObject {
             let pdf: DocumentPDFLease?
             if loaded.value.externalPDF, let resourceID = loaded.value.pdfResourceId {
                 do { pdf = try await DocumentPDFLease.open(documentID: id, resourceID: resourceID, store: AppServices.shared.pdfStore()) }
-                catch PDFStoreError.missingObject { throw MissingPDF(documentID: id, resourceID: resourceID) }
-                catch PDFStoreError.hashMismatch { throw MissingPDF(documentID: id, resourceID: resourceID) }
+                catch let reason as PDFStoreError where reason == .missingObject || reason == .hashMismatch {
+                    throw MissingPDF(documentID: id, resourceID: resourceID, reason: reason)
+                }
             } else { pdf = nil }
             // 资源检查也会挂起；仍以同一文档只能有一个编辑会话为准。
             if let existing = editors[id] {

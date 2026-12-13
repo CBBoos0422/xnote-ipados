@@ -21,6 +21,17 @@ final class DocumentRepositoryTests: XCTestCase, @unchecked Sendable {
     }
     private func store(_ root: URL) throws -> DocumentRepository { try DocumentRepository(directory: root, validator: Self.validator) }
 
+    func testCardReadDoesNotTakeOwnershipOfEditorSession() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try store(root)
+        let opened = try await repo.create(title:"Test",manifest:manifest(0),identity:identity)
+        let preview = try await repo.previewData(opened.record)
+        XCTAssertEqual(preview.0,manifest(0))
+        _ = try await repo.save(sessionID:opened.sessionID,revision:1,manifest:manifest(1),identity:identity)
+        do { _ = try await repo.previewData(opened.record); XCTFail("read stale preview") }
+        catch { XCTAssertEqual(error as? DocumentStoreError,.staleRevision) }
+    }
+
     func testImportPreservesResourcesAcrossSaveAndRejectsIdentityCollision() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let source = root.appendingPathComponent("source.xnote")

@@ -34,9 +34,13 @@ final class CanvasRenderingResources {
 }
 
 private actor CanvasFrameBuilder {
+    private var previous: (DocumentCanvasSnapshot, CanvasFrame)?
     func build(_ snapshot: DocumentCanvasSnapshot) throws -> CanvasFrame {
         try Task.checkCancellation()
-        return try snapshot.build(dark: false)
+        let frame = try snapshot.build(dark: false, previous: previous)
+        try Task.checkCancellation()
+        previous = (snapshot,frame)
+        return frame
     }
 }
 
@@ -47,7 +51,9 @@ struct PagedCanvas: UIViewRepresentable {
         view.isUserInteractionEnabled = context.environment.isEnabled
         view.setWorkspaceAppearance(dark: context.environment.colorScheme == .dark)
         view.bind(editor)
-        do { try view.show(editor.canvasSnapshot()) } catch { view.showFailure() }
+        if view.needsSnapshot(editor) {
+            do { try view.show(editor.canvasSnapshot()) } catch { view.showFailure() }
+        }
     }
 }
 
@@ -61,6 +67,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private var commands: MTLCommandQueue?
     private var frameData: CanvasFrame?
     private var pdfTexture: MTLTexture?
+    private var formulaTextures = [Int32: MTLTexture]()
     private var pdfTexturePage: Int32?
     private var pageSize = CGSize(width: 1, height: 1)
     private var viewport: CanvasViewport?
@@ -74,9 +81,14 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private let input = InkInputController()
     private let selectionUnderlay = CAShapeLayer()
     private let selectionOutline = CAShapeLayer()
+    private let laser = CAShapeLayer()
+    private let measurement = UILabel()
     private var selectionPreview: [CGPoint]?
+    private var construction: [[CGPoint]] = []
     private var inputEpoch = -1
     private var wet: InkMesh?
+    private var presentation = InkPresentationState()
+    private var rulingCache: (PaperTemplate, CGRect, InkMesh?)?
     private var erased = Set<String>()
     private var inFlight = 0
     private var drawDeferred = false
@@ -106,6 +118,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         input.display = { [weak self] mesh, erased in
             self?.wet = mesh; self?.erased = erased; self?.metal.setNeedsDisplay()
         }
+        input.committed = { [weak self] mesh, token, revision, layer in
+            self?.presentation.commit(mesh, token: token, revision: revision, layer: layer)
+        }
         input.failed = { [weak self] in self?.deactivate(); self?.showFailure() }
         input.retire = { [weak self] id in self?.capture.forgetEstimates(for: id) }
         for outline in [selectionUnderlay, selectionOutline] {
@@ -114,7 +129,53 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         }
         selectionUnderlay.strokeColor = UIColor.white.cgColor; selectionUnderlay.lineWidth = 3
         selectionOutline.strokeColor = UIColor.black.cgColor; selectionOutline.lineWidth = 1
-        input.selectionPreview = { [weak self] points in self?.selectionPreview = points; self?.updateSelection() }
+        laser.fillColor = nil
+        laser.strokeColor = UIColor.systemRed.cgColor
+        laser.lineWidth = 4
+        laser.lineCap = .round
+        laser.lineJoin = .round
+        layer.addSublayer(laser)
+        measurement.font = .monospacedDigitSystemFont(ofSize: TextSize.body, weight: .medium)
+        measurement.textColor = .white
+        measurement.backgroundColor = .black
+        measurement.layer.cornerRadius = Space.s8
+        measurement.clipsToBounds = true
+        measurement.isHidden = true
+        addSubview(measurement)
+        input.measurement = { [weak self] start, end in
+            guard let self, let viewport = self.viewport, let dpi = self.input.editor?.dpi else { return }
+            let dx = end.x-start.x, dy = start.y-end.y
+            let tip = viewport.viewPoint(end)
+            let label = self.measurement
+            label.text = String(format: "  %.1f°   %.1f mm  ", atan2(dy,dx)*180 / .pi, hypot(dx,dy)*25.4 / dpi)
+            label.sizeToFit()
+            label.frame.origin = CGPoint(x: max(0,min(self.bounds.width-label.bounds.width,tip.x-label.bounds.width/2)),
+                                         y: max(0,min(self.bounds.height-label.bounds.height,tip.y-minTouchTarget)))
+            label.isHidden = false
+        }
+        input.laserPreview = { [weak self] trace, ended in
+            guard let self else { return }
+            let laser = self.laser
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            laser.removeAllAnimations()
+            guard let viewport = self.viewport, let first = trace.first else { laser.path = nil; return }
+            let path = UIBezierPath()
+            path.move(to: viewport.viewPoint(first))
+            for point in trace { path.addLine(to: viewport.viewPoint(point)) }
+            laser.path = path.cgPath
+            laser.opacity = ended ? 0 : 1
+            if ended && !UIAccessibility.isReduceMotionEnabled {
+                let fade = CABasicAnimation(keyPath:"opacity")
+                fade.fromValue = 1; fade.toValue = 0; fade.duration = 0.65
+                laser.add(fade, forKey:"fade")
+            }
+        }
+        input.selectionPreview = { [weak self] points in
+            self?.measurement.isHidden = true
+            self?.construction = []; self?.selectionPreview = points; self?.updateSelection()
+        }
+        input.draftingPreview = { [weak self] paths in self?.construction = paths; self?.updateSelection() }
         NotificationCenter.default.addObserver(self, selector: #selector(deactivate), name: UIApplication.willResignActiveNotification, object: nil)
         failure.text = NSLocalizedString("document.renderFailed", comment: "")
         failure.textColor = .black; failure.backgroundColor = .white
@@ -131,6 +192,10 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         pinch.cancelsTouchesInView = false
         addGestureRecognizer(pinch)
+        let edit = UITapGestureRecognizer(target:self,action:#selector(editFormula(_:)))
+        edit.numberOfTapsRequired = 2
+        edit.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        addGestureRecognizer(edit)
         guard let device = metal.device, let rendererTask = resources.renderer else { showFailure(); return }
         commands = device.makeCommandQueue()
         metal.sampleCount = resources.sampleCount
@@ -160,6 +225,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     override func layoutSubviews() {
         super.layoutSubviews(); metal.frame = bounds; capture.frame = bounds
+        // 分屏/台前调度会经过零尺寸中间态，不能用它覆盖最后一次有效视口。
+        guard bounds.width > 0, bounds.height > 0 else { return }
         if lastViewSize != bounds.size || viewport == nil {
             deactivate()
             // 专注模式、键盘和旋转只改变显示区域，保留用户正在看的纸面位置与相对缩放。
@@ -172,12 +239,13 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             if bounds.width > 0, bounds.height > 0 {
                 viewport = try? CanvasViewport(page: pageSize, view: bounds.size, infinite: infinite)
                 if let previous {
-                    try? viewport?.restore(center: previous.0, zoom: previous.1, view: bounds.size)
+                    try? viewport?.restore(center: previous.0, zoom: min(8, max(0.25, previous.1)), view: bounds.size)
                 } else if infinite, let saved = input.editor?.readingPosition {
                     try? viewport?.restore(center: CGPoint(x: saved.x, y: saved.y), zoom: saved.zoom, view: bounds.size)
                 }
             }
         }
+        updateSelection()
         failure.frame = bounds.insetBy(dx: Space.s16, dy: Space.s16)
         warning.frame = CGRect(x: Space.s16, y: max(0, bounds.height - minTouchTarget - Space.s16), width: max(0, bounds.width - 2 * Space.s16), height: minTouchTarget)
         metal.setNeedsDisplay()
@@ -238,14 +306,30 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let bounds = input.editor?.selectionBounds
         let points = selectionPreview ?? (input.editor?.tool == .lasso ? bounds.map(InkInputController.corners) : nil)
         let path = UIBezierPath()
-        if let points, let viewport, let first = points.first {
+        if !construction.isEmpty, let viewport {
+            for line in construction {
+                guard let first = line.first else { continue }
+                let p = viewport.viewPoint(first)
+                if line.count == 1 {
+                    path.append(UIBezierPath(ovalIn: CGRect(x: p.x-1, y: p.y-1, width: 2, height: 2)))
+                } else {
+                    path.move(to: p)
+                    for point in line.dropFirst() { path.addLine(to: viewport.viewPoint(point)) }
+                }
+            }
+        } else if let points, let viewport, let first = points.first {
             path.move(to: viewport.viewPoint(first))
             for point in points.dropFirst() { path.addLine(to: viewport.viewPoint(point)) }
             if points.count > 2 { path.close() }
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        selectionUnderlay.lineDashPattern = construction.isEmpty ? [6,4] : nil
+        selectionOutline.lineDashPattern = selectionUnderlay.lineDashPattern
         selectionUnderlay.path = path.cgPath; selectionOutline.path = path.cgPath
         CATransaction.commit()
+    }
+    func needsSnapshot(_ editor: EditingDocument) -> Bool {
+        requested?.0 != editor.revision || requested?.1 != editor.pageIndex || lastSnapshot?.sessionID != editor.sessionIdentity
     }
     func show(_ snapshot: DocumentCanvasSnapshot) throws {
         guard requested?.0 != snapshot.revision || requested?.1 != snapshot.index || requested?.2 != snapshot.sessionID else { return }
@@ -259,7 +343,11 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         pageSize = CGSize(width: snapshot.page.width, height: snapshot.page.height)
         if newPage { viewport = nil; setNeedsLayout() }
         accessibilityValue = "loading"
-        if newPage { frameData = nil; pdfTexture = nil; pdfTexturePage = nil }
+        if newPage {
+            presentation = InkPresentationState()
+            frameData = nil; pdfTexture = nil; pdfTexturePage = nil
+        }
+        presentation.request(tokens: Set(snapshot.tokens), revision: snapshot.revision)
         loading?.cancel()
         loading = Task {
             do {
@@ -284,7 +372,29 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                     pdfTexture = texture; pdfTexturePage = page.int32Value
                 }
                 guard !Task.isCancelled, ticket == serial else { return }
-                frameData = prepared; failure.isHidden = true
+                if !prepared.formulas.isEmpty, let device = metal.device {
+                    let prior = formulaTextures
+                    let old = frameData?.formulas ?? []
+                    let textures = try await Task.detached(priority:.userInitiated) {
+                        var values = [Int32: MTLTexture]()
+                        let loader = MTKTextureLoader(device:device)
+                        for formula in prepared.formulas {
+                            try Task.checkCancellation()
+                            if let texture = prior[formula.index],
+                               old.contains(where: { $0.index == formula.index && $0.image === formula.image }) {
+                                values[formula.index] = texture
+                                continue
+                            }
+                            values[formula.index] = try loader.newTexture(cgImage:formula.image, options:[.SRGB:false,.origin:MTKTextureLoader.Origin.topLeft.rawValue])
+                        }
+                        return values
+                    }.value
+                    guard !Task.isCancelled, ticket == serial else { return }
+                    formulaTextures = textures
+                } else { formulaTextures.removeAll() }
+                frameData = prepared
+                presentation.publish(revision: prepared.revision)
+                failure.isHidden = true
                 #if XNOTES_UI_TESTING
                 NSLog("Canvas frame published: view=%@ ticket=%d window=%d", String(describing: ObjectIdentifier(self)), ticket, window != nil)
                 #endif
@@ -326,10 +436,36 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 }
                 let topLeft = viewport.pagePoint(bounds.origin), bottomRight = viewport.pagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
                 let world = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
+                input.editor?.visibleWorld = world
                 var meshes: [InkMesh] = []
+                if infinite {
+                    if rulingCache?.0 != frameData.paper || rulingCache?.1 != world {
+                        rulingCache = (frameData.paper, world, frameData.paper.mesh(in: world))
+                    }
+                    if let ruling = rulingCache?.2 { meshes.append(ruling) }
+                } else if let ruling = frameData.ruling { meshes.append(ruling) }
                 for layer in frameData.layerOrder {
-                    meshes += frameData.strokes.filter { $0.layer == layer && !erased.contains($0.token) && $0.bounds.intersects(world) }.map(\.mesh)
+                    var formulas = frameData.formulas.filter { $0.draft.layer == layer && $0.bounds.intersects(world) }[...]
+                    func encodeFormulas(before index: Int32) throws {
+                        while let formula = formulas.first, formula.index < index {
+                            try renderer.encode(meshes:meshes,transform:transform,into:encoder)
+                            meshes.removeAll(keepingCapacity:true)
+                            guard let texture = formulaTextures[formula.index] else { throw InkRenderError.unavailable }
+                            let rect = formula.bounds
+                            var t = transform
+                            t.z += Float(rect.minX)*t.x; t.w += Float(rect.minY)*t.y
+                            try renderer.encodePage(texture:texture,width:Float(rect.width),height:Float(rect.height),
+                                                    transform:t,transparent:true,into:encoder)
+                            formulas = formulas.dropFirst()
+                        }
+                    }
+                    for stroke in frameData.strokes where stroke.layer == layer && !erased.contains(stroke.token) && stroke.bounds.intersects(world) {
+                        try encodeFormulas(before:stroke.index)
+                        meshes.append(stroke.mesh)
+                    }
+                    try encodeFormulas(before:.max)
                     // 湿墨只在当前层的位置合成，不能越过更高图层。
+                    meshes += presentation.meshes(in: layer)
                     if layer == frameData.activeLayer, let wet { meshes.append(wet) }
                 }
                 try renderer.encode(meshes: meshes, transform: transform, into: encoder)
@@ -354,7 +490,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                     else {
                         self.accessibilityValue = "\(frameData.totalItems)"
                         #if XNOTES_UI_TESTING
-                        self.accessibilityLabel = "Page;zoom:\(Int(viewport.scale / viewport.fitScale * 100));x:\(Int(viewport.offset.x));y:\(Int(viewport.offset.y));pdf:\(self.pdfTexture != nil);visible:\(frameData.strokes.count);canvas:\(self.infinite);layer:\(frameData.activeLayer)"
+                        self.accessibilityLabel = "Page;zoom:\(Int(viewport.scale / viewport.fitScale * 100));x:\(Int(viewport.offset.x));y:\(Int(viewport.offset.y));pdf:\(self.pdfTexture != nil);visible:\(frameData.strokes.count);canvas:\(self.infinite);math:\(frameData.formulas.count);layer:\(frameData.activeLayer)"
                         self.accessibilityHint = "rendered:\(frameData.strokes.count);unsupported:\(frameData.unsupported);zoom:\(Int(viewport.scale / viewport.fitScale * 100));pdf:\(self.pdfTexture != nil)"
                         #else
                         self.accessibilityHint = NSLocalizedString("document.canvasHint", comment: "")
@@ -376,6 +512,22 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             if requested == nil, let lastSnapshot { try? show(lastSnapshot) }
             metal.setNeedsDisplay()
         }
+    }
+    @objc private func editFormula(_ gesture: UITapGestureRecognizer) {
+        guard let editor = input.editor, let viewport, let frameData, frameData.revision == editor.revision,
+              editor.pencil.allowsFingerGestures, !input.isActive else { return }
+        let p = viewport.pagePoint(gesture.location(in:self))
+        guard let formula = frameData.formulas.last(where:{ $0.editable && $0.bounds.contains(p) }) else {
+            let tolerance = 12 / viewport.scale
+            if let line = frameData.strokes.last(where: {
+                $0.isAxes && !$0.locked && $0.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
+            }) { editor.openAxes(at: line.index) }
+            return
+        }
+        var draft = formula.draft
+        if infinite { draft.area = editor.visibleWorld.union(formula.bounds) }
+        editor.suspendInput()
+        editor.formulaDraft = draft
     }
     @objc private func panPage(_ gesture: UIPanGestureRecognizer) {
         if gesture.state == .ended { persistReading(); return }

@@ -10,6 +10,7 @@ struct WorkspacePalette {
 }
 
 struct WorkspaceButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var selected = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
@@ -23,6 +24,9 @@ struct WorkspaceButtonStyle: ButtonStyle {
             .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
             .contentShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
             .opacity(enabled ? 1 : 0.35)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.94 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: selected)
     }
 }
 
@@ -39,6 +43,8 @@ struct WorkspaceIcon: View {
 /// 仅拖动把手移动面板，按钮点击和纸面手势不参与拖动。
 /// 持久化的是可用空间内的比例；旋转、窄窗口和工具布局变化后重新夹紧。
 struct FloatingWorkspacePanel<Content: View>: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let name: String
     let vertical: Bool
     @AppStorage private var x: Double
@@ -71,9 +77,13 @@ struct FloatingWorkspacePanel<Content: View>: View {
                 }
             }
             .padding(Space.s4)
-            .background(palette.paper)
-            .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
-            .overlay(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius).stroke(palette.line))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: WorkspaceMetrics.radius, style: .continuous)
+                if opaque { shape.fill(palette.paper).overlay(shape.stroke(palette.line)) }
+                else if #available(iOS 26.0, *) {
+                    Color.clear.glassEffect(.regular, in: shape)
+                } else { shape.fill(.regularMaterial).overlay(shape.stroke(palette.line)) }
+            }
             .fixedSize()
             .background(GeometryReader { proxy in
                 Color.clear
@@ -115,9 +125,19 @@ struct FloatingWorkspacePanel<Content: View>: View {
             .gesture(DragGesture(minimumDistance: Space.s4, coordinateSpace: .global)
                 .updating($translation) { value, state, _ in state = value.translation }
                 .onEnded { value in
-                    if span.width > 0 { x = Double(clamp(CGFloat(x) * span.width + value.translation.width, to: span.width) / span.width) }
-                    if span.height > 0 { y = Double(clamp(CGFloat(y) * span.height + value.translation.height, to: span.height) / span.height) }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                        x = snap(x, value.translation.width, span.width)
+                        y = snap(y, value.translation.height, span.height)
+                    }
                 })
+    }
+    private func snap(_ start: Double, _ delta: CGFloat, _ length: CGFloat) -> Double {
+        guard length > 0 else { return start }
+        let point = clamp(CGFloat(start) * length + delta, to: length)
+        let margin = min(Space.s24, length / 4)
+        if point <= margin { return 0 }
+        if length - point <= margin { return 1 }
+        return Double(point / length)
     }
     private func reset() { x = defaultX; y = defaultY }
 }

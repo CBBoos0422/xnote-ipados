@@ -5,15 +5,28 @@ import XNotesCore
 import CoreGraphics
 
 struct CanvasStroke: Sendable {
+    let index: Int32
     let token: String
     let locked: Bool
+    let isAxes: Bool
     let ribbon: [Float]
     let mesh: InkMesh
     let layer: String
     let bounds: CGRect
 }
 
+struct CanvasFormula: Sendable {
+    let index: Int32
+    let draft: FormulaDraft
+    let image: CGImage
+    let editable: Bool
+    var bounds: CGRect { draft.bounds(image) }
+}
+
 struct CanvasFrame: Sendable {
+    let formulas: [CanvasFormula]
+    let paper: PaperTemplate
+    let ruling: InkMesh?
     let revision: Int64
     let pageIndex: Int32
     let strokes: [CanvasStroke]
@@ -31,13 +44,21 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
     let index: Int32
     let sessionID: String
     let infinite: Bool
-    init(page: NotePage, tokens: [String], revision: Int64, index: Int32, sessionID: String, infinite: Bool = false) {
+    let dpi: Double
+    init(page: NotePage, tokens: [String], revision: Int64, index: Int32, sessionID: String, infinite: Bool = false, dpi: Double = 300) {
+        self.dpi = dpi
         self.page = page; self.tokens = tokens; self.revision = revision; self.index = index; self.sessionID = sessionID
         self.infinite = infinite
     }
-    func build(dark: Bool, onlyLayer: String? = nil) throws -> CanvasFrame {
+    func build(dark: Bool, onlyLayer: String? = nil, previous: (DocumentCanvasSnapshot, CanvasFrame)? = nil) throws -> CanvasFrame {
         var strokes = [CanvasStroke](), unsupported = 0
         var layerOrder: [String] = []
+        var formulas = [CanvasFormula]()
+        var cache = [Int32: CanvasStroke]()
+        if let (snapshot, frame) = previous, snapshot.sessionID == sessionID, snapshot.index == index,
+           frame.activeLayer == page.activeLayerId, !dark, onlyLayer == nil {
+            cache = Dictionary(uniqueKeysWithValues: frame.strokes.map { ($0.index, $0) })
+        }
         let bridge = AppleInkBuffer()
         for layerIndex in 0..<page.layerCount {
             let layer = try page.layer(index: layerIndex)
@@ -47,6 +68,34 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                 try Task.checkCancellation()
                 let item = try page.item(index: i)
                 guard item.layerId == layer.id else { continue }
+                // 仅复用同一不可变对象，修正、变换和换层时重新计算。
+                if let old = cache[i], old.token == tokens[Int(i)], let (snapshot, _) = previous,
+                   try snapshot.page.item(index:i) === item,
+                   old.locked == (layer.locked || layer.id != page.activeLayerId || item.propertyJSON(name:"locked") == "true") {
+                    strokes.append(old)
+                    continue
+                }
+                if item.kind == "text", item.propertyJSON(name:"xnotes_math") == "1",
+                   let fields = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String:Any],
+                   let source = fields["text"] as? String, let point = fields["pos"] as? [Double], point.count == 2,
+                   point.allSatisfy({ $0.isFinite && abs($0) < 1e12 }),
+                   let size = fields["point_size"] as? Double, (6...144).contains(size),
+                   let rgba = fields["rgba"] as? [NSNumber], rgba.count == 4 {
+                    let rgb = UInt32(0xff000000) | (UInt32(rgba[0].uint8Value)<<16) | (UInt32(rgba[1].uint8Value)<<8) | UInt32(rgba[2].uint8Value)
+                    // 同页公式未改动时复用排版与像素，更新 revision 后仍可安全编辑。
+                    let cached: CGImage?
+                    if let (snapshot, last) = previous, snapshot.sessionID == sessionID, snapshot.index == index,
+                       let match = last.formulas.first(where: { $0.index == i && $0.draft.source == source &&
+                           $0.draft.argb == Int32(bitPattern:rgb) }) { cached = match.image }
+                    else { cached = nil }
+                    guard let image = cached ?? (try? MathExpression.render(source, argb:rgb)) else { unsupported += 1; continue }
+                    let draft = FormulaDraft(token: tokens[Int(i)], source:source, position:CGPoint(x:point[0],y:point[1]),
+                        size:size, argb:Int32(bitPattern:rgb), page:index, layer:layer.id, revision:revision,
+                        area:CGRect(x:0,y:0,width:page.width,height:page.height), dpi:dpi)
+                    formulas.append(CanvasFormula(index:i,draft:draft,image:image,
+                        editable: !layer.locked && layer.id == page.activeLayerId && fields["locked"] as? Bool != true))
+                    continue
+                }
                 guard item.kind == "stroke",
                       let object = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
                       let tool = object["tool"] as? String, ["pen", "calligraphy", "highlighter"].contains(tool),
@@ -77,15 +126,17 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     let radius = CGFloat(ribbon[point + 2])
                     bounds = bounds.union(CGRect(x: CGFloat(ribbon[point]) - radius, y: CGFloat(ribbon[point + 1]) - radius, width: radius * 2, height: radius * 2))
                 }
-                strokes.append(CanvasStroke(token: tokens[Int(i)], locked: layer.locked || layer.id != page.activeLayerId || (object["locked"] as? Bool) == true,
-                    ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
+                strokes.append(CanvasStroke(index:i, token: tokens[Int(i)], locked: layer.locked || layer.id != page.activeLayerId || (object["locked"] as? Bool) == true,
+                    isAxes: object["xnotes_axes"] != nil, ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
             }
         }
-        return CanvasFrame(revision: revision, pageIndex: index, strokes: strokes, unsupported: unsupported, totalItems: page.itemCount, layerOrder: layerOrder, activeLayer: page.activeLayerId)
+        let paper = PaperTemplate(json: try page.propertyJSON(name: infinite ? "background" : "style"))
+        let ruling = infinite || page.pdfPage != nil || onlyLayer != nil ? nil : paper.mesh(in: CGRect(x: 0, y: 0, width: page.width, height: page.height))
+        return CanvasFrame(formulas: formulas, paper: paper, ruling: ruling, revision: revision, pageIndex: index, strokes: strokes, unsupported: unsupported, totalItems: page.itemCount, layerOrder: layerOrder, activeLayer: page.activeLayerId)
     }
     func thumbnail(layer: String, entirePage: Bool) throws -> CGImage? {
         let frame = try build(dark: false, onlyLayer: layer)
-        let content = frame.strokes.reduce(CGRect.null) { $0.union($1.bounds) }
+        let content = (frame.strokes.map(\.bounds) + frame.formulas.map(\.bounds)).reduce(CGRect.null) { $0.union($1) }
         let region = entirePage && !infinite ? CGRect(x: 0, y: 0, width: page.width, height: page.height) : content.insetBy(dx: -4, dy: -4)
         guard !region.isNull, region.width > 0, region.height > 0,
               let context = CGContext(data: nil, width: 144, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
@@ -93,7 +144,7 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
         let scale = min(144 / region.width, 96 / region.height)
         context.translateBy(x: (144 - region.width * scale) / 2, y: 96 - (96 - region.height * scale) / 2)
         context.scaleBy(x: scale, y: -scale); context.translateBy(x: -region.minX, y: -region.minY)
-        try Self.paint(frame.strokes, into: context)
+        try Self.paint(frame, into: context)
         return context.makeImage()
     }
     /// 页面缩略图使用当前可见笔迹和原 PDF。固定像素上限，独立于缩放状态，不写入笔记。
@@ -106,23 +157,43 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
         context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         if let background { context.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height)) }
         context.translateBy(x: 0, y: CGFloat(height)); context.scaleBy(x: CGFloat(width) / page.width, y: -CGFloat(height) / page.height)
-        try Self.paint(frame.strokes, into: context)
+        if let ruling = frame.ruling { Self.paintMesh(ruling, into: context) }
+        try Self.paint(frame, into: context)
         return context.makeImage()
     }
-    private static func paint(_ strokes: [CanvasStroke], into context: CGContext) throws {
-        for stroke in strokes {
-            try Task.checkCancellation()
-            let path = CGMutablePath(), vertices = stroke.mesh.vertices
+    private static func paint(_ frame: CanvasFrame, into context: CGContext) throws {
+        for layer in frame.layerOrder {
+            var formulas = frame.formulas.filter { $0.draft.layer == layer }[...]
+            func paintFormulas(before index: Int32) {
+                while let f = formulas.first, f.index < index {
+                    context.saveGState()
+                    context.setBlendMode(.normal)
+                    context.translateBy(x:f.bounds.minX,y:f.bounds.maxY)
+                    context.scaleBy(x:1,y:-1)
+                    context.draw(f.image,in:CGRect(origin:.zero,size:f.bounds.size))
+                    context.restoreGState()
+                    formulas = formulas.dropFirst()
+                }
+            }
+            for stroke in frame.strokes where stroke.layer == layer {
+                try Task.checkCancellation()
+                paintFormulas(before:stroke.index)
+                paintMesh(stroke.mesh, into: context)
+            }
+            paintFormulas(before:.max)
+        }
+    }
+    private static func paintMesh(_ mesh: InkMesh, into context: CGContext) {
+            let path = CGMutablePath(), vertices = mesh.vertices
             for i in stride(from: 0, to: vertices.count, by: 3) {
                 path.move(to: CGPoint(x: CGFloat(vertices[i].x), y: CGFloat(vertices[i].y)))
                 path.addLine(to: CGPoint(x: CGFloat(vertices[i + 1].x), y: CGFloat(vertices[i + 1].y)))
                 path.addLine(to: CGPoint(x: CGFloat(vertices[i + 2].x), y: CGFloat(vertices[i + 2].y))); path.closeSubpath()
             }
-            let c = stroke.mesh.color
+            let c = mesh.color
             context.setFillColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w))
-            context.setBlendMode(stroke.mesh.blend == .multiply ? .multiply : stroke.mesh.blend == .screen ? .screen : .normal)
+            context.setBlendMode(mesh.blend == .multiply ? .multiply : mesh.blend == .screen ? .screen : .normal)
             context.addPath(path); context.fillPath()
-        }
     }
     static func floats(_ data: Data) -> [Float] {
         var values = [Float](repeating: 0, count: data.count / MemoryLayout<Float>.size)

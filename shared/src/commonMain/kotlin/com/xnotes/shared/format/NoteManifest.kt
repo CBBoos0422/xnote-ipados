@@ -102,6 +102,7 @@ class NoteManifest private constructor(private val data: ManifestData, private v
         else {
             var root = data.payload.with("items", JsonSlice.arrayOf(pages.single().itemsCopy().map { it.payload }))
             pages.single().propertyJSON("layers")?.let { root = root.with("layers", JsonSlice.parse(it)) }
+            pages.single().propertyJSON("background")?.let { root = root.with("background", JsonSlice.parse(it)) }
             root.raw
         }
     }
@@ -120,7 +121,7 @@ class NoteManifest private constructor(private val data: ManifestData, private v
     }
     @Throws(NoteFormatException::class)
     fun propertyJSON(name: String): String? = boundary {
-        if (changedPages != null && format == "xcanvas" && name in listOf("items", "layers")) pages.single().propertyJSON(name)
+        if (changedPages != null && format == "xcanvas" && name in listOf("items", "layers", "background")) pages.single().propertyJSON(name)
         else if (name == "pages" && changedPages != null && format == "xnote") encodedPages().raw else data.fields[name]?.raw
     }
     private fun encodedPages() = JsonSlice.arrayOf(pages.map { it.encoded() })

@@ -11,7 +11,9 @@ final class AppServices {
     private init() {}
     func pdfStore() throws -> PDFObjectStore {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let directory = try LibraryLocation(support: support).directory().appendingPathComponent("PDFObjects")
+        // 创建目录前后保持相同的 URL，确保导入和编辑器复用同一份内存索引。
+        let directory = try LibraryLocation(support: support).directory()
+            .appendingPathComponent("PDFObjects", isDirectory: true).standardizedFileURL
         if let pdfObjects, pdfDirectory == directory { return pdfObjects }
         let created = try PDFObjectStore(directory: directory)
         pdfDirectory = directory

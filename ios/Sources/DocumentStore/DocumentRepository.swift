@@ -104,6 +104,15 @@ public actor DocumentRepository {
         }
     }
 
+    /// 首页只读取指定代次的元数据，不打开/关闭编辑会话，避免影响正在编辑的另一窗口。
+    public func previewData(_ value: DocumentRecord) throws -> (Data,Data) {
+        guard Self.validID(value.id), Self.validID(value.generation),
+              try record(value.id).generation == value.generation else { throw DocumentStoreError.staleRevision }
+        let archive = try NoteArchive(source: bundle(value.id,value.generation))
+        let manifest = try archive.data(named:"manifest.json",maximum:2*1024*1024)
+        let identity = try archive.data(named:"xnotes-identity.json",maximum:64*1024)
+        return (manifest,identity)
+    }
     public func open(_ id: String) throws -> OpenedDocument {
         guard Self.validID(id) else { throw DocumentStoreError.invalidIdentity }
         try recover(id)

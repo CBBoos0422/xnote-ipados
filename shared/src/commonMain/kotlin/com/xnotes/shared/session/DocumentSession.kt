@@ -1,6 +1,7 @@
 package com.xnotes.shared.session
 
 import com.xnotes.shared.format.*
+import com.xnotes.shared.SampleBatch
 
 class SessionException(message: String) : Exception(message)
 
@@ -46,6 +47,10 @@ class DocumentSession @Throws(SessionException::class) constructor(
     @Throws(SessionException::class)
     fun itemToken(page: Int, item: Int): String = sessionBoundary { state.tokens[page][item] }
 
+    /** 整页传出对象身份，避免每次落笔逐个跨 Swift/Kotlin 边界。 */
+    @Throws(SessionException::class)
+    fun pageTokens(page: Int): List<String> = sessionBoundary { state.tokens[page].toList() }
+
     @Throws(SessionException::class)
     fun addLayer(page: Int, id: String, name: String) = sessionBoundary {
         ensureOpen(); commit(State(state.document.addLayer(page, id, name), state.tokens))
@@ -87,6 +92,53 @@ class DocumentSession @Throws(SessionException::class) constructor(
     }
 
     @Throws(SessionException::class)
+    fun setPaper(page: Int, pattern: String, spacing: Double, layout: Int, allPages: Boolean) = sessionBoundary {
+        ensureOpen()
+        require(pattern in setOf("none", "grid", "dots", "lines"))
+        require(spacing.isFinite() && spacing in 1.0..10000.0 && layout in 0..24)
+        val key = if (state.document.format == "xcanvas") "background" else "style"
+        require(key != "background" || layout == 0)
+        var document = state.document
+        val selected = if (allPages) 0 until document.pageCount else page..page
+        for (index in selected) {
+            val existing = document.page(index)
+            require(existing.pdfPage == null)
+            val style = existing.propertyJSON(key)?.let { JsonSlice.parse(it) } ?: JsonSlice.parse("{}")
+            val fields = style.fields()
+            require("template" !in fields) { "Embedded template must be retained" }
+            fields["pattern"] = JsonSlice.text(pattern)
+            fields["spacing"] = JsonSlice.number(spacing)
+            if (key == "style") {
+                // iPad 扩展使用已有数值参数区，旧端仍可显示基础格线。
+                val params = fields["params"]?.fields() ?: linkedMapOf()
+                if (layout == 0) params.remove("xnotes_layout_v1")
+                else params["xnotes_layout_v1"] = JsonSlice.number(layout.toDouble())
+                if (params.isEmpty()) fields.remove("params") else fields["params"] = JsonSlice.objectOf(params)
+            }
+            val updated = existing.encoded().with(key, JsonSlice.objectOf(fields))
+            document = document.replacingPage(index, NotePage(updated))
+        }
+        commit(State(document, state.tokens))
+    }
+
+    @Throws(SessionException::class)
+    fun appendPaperPage(sourcePage: Int, width: Double, height: Double): Int = sessionBoundary {
+        ensureOpen()
+        val page = state.document.pageCount
+        val original = state.document.page(sourcePage)
+        var document = state.document.appendBlankPage(width,height)
+        val style = original.propertyJSON("style")
+        if (original.pdfPage == null && style != null) {
+            val paper = JsonSlice.parse(style)
+            if ("template" !in paper.fields()) {
+                document = document.replacingPage(page,NotePage(document.page(page).encoded().with("style",paper)))
+            }
+        }
+        commit(State(document,state.tokens + listOf(emptyList())))
+        page
+    }
+
+    @Throws(SessionException::class)
     fun appendBlankPage(width: Double, height: Double): Int = sessionBoundary {
         ensureOpen()
         val page = state.document.pageCount
@@ -112,6 +164,91 @@ class DocumentSession @Throws(SessionException::class) constructor(
         commit(State(document, tokens))
     }
 
+    /** 公式沿用文本对象，编辑时保留未知字段、对象身份、图层和原有顺序。 */
+    @Throws(SessionException::class)
+    fun putFormula(page: Int, token: String?, source: String, x: Double, y: Double,
+                   width: Double, size: Double, argb: Int) = sessionBoundary {
+        ensureOpen()
+        require(source.isNotBlank() && source.length <= 2048 && x.isFinite() && y.isFinite())
+        require(width.isFinite() && width > 0 && size in 6.0..144.0)
+        val current = state.document.page(page)
+        val layer = (0 until current.layerCount).map { current.layer(it) }.single { it.id == current.activeLayerId }
+        require(layer.visible && !layer.locked)
+        val index = if (token == null) current.itemCount else state.tokens[page].indexOf(token)
+        require(index >= 0)
+        val items = current.itemsCopy().toMutableList()
+        val fields = if (token == null) linkedMapOf<String,JsonSlice>() else {
+            val item = items[index]
+            require(item.kind == "text" && item.layerId == layer.id && item.propertyJSON("xnotes_math") == "1")
+            item.payload.fields().also { require(it["locked"]?.boolean() != true) }
+        }
+        fields["kind"] = JsonSlice.text("text")
+        fields["xnotes_math"] = JsonSlice.parse("1")
+        fields["text"] = JsonSlice.text(source)
+        fields["point_size"] = JsonSlice.number(size)
+        fields["width"] = JsonSlice.number(width)
+        fields["pos"] = JsonSlice.arrayOf(listOf(JsonSlice.number(x),JsonSlice.number(y)))
+        val rgb = listOf(16,8,0).map { (argb ushr it) and 255 }
+        fields["rgba"] = JsonSlice.parse((rgb + 255).joinToString(",","[","]"))
+        if (layer.id != "default") fields["layer"] = JsonSlice.text(layer.id)
+        val newItem = NoteItem(JsonSlice.objectOf(fields))
+        val tokens = state.tokens.toMutableList()
+        if (token == null) {
+            items.add(newItem)
+            tokens[page] = tokens[page] + nextToken()
+        } else items[index] = newItem
+        commit(State(state.document.replacingPage(page,current.replacing(items)),tokens))
+    }
+
+    @Throws(SessionException::class)
+    fun graphAxes(page: Int, index: Int): GraphAxes = sessionBoundary {
+        ensureOpen()
+        GraphAxes.read(state.document.page(page),index)
+    }
+
+    @Throws(SessionException::class)
+    fun putAxes(page: Int, original: GraphAxes?, style: String?, group: String,
+                x: Double, y: Double, radius: Double, pitch: Double, expectedRevision: Long) = sessionBoundary {
+        ensureOpen()
+        require(revision == expectedRevision)
+        val p = state.document.page(page)
+        val layer = (0 until p.layerCount).map { p.layer(it) }.single { it.id == p.activeLayerId }
+        require(layer.visible && !layer.locked)
+        val old = original?.let { GraphAxes.read(p,it.first).also { found -> require(found.group == group) } }
+        val start = old?.first ?: p.itemCount
+        val count = old?.count ?: 0
+        val axes = GraphAxes(start,x,y,radius,pitch,group)
+        val template = if (old != null) p.item(start) else NoteItem(JsonSlice.parse(requireNotNull(style)))
+        require(template.kind == "stroke" && template.layerId == layer.id)
+        val lines = List(axes.count) { i -> axes.line(i, if (i < count) p.item(start+i) else template, i < count) }
+        val items = p.itemsCopy().toMutableList()
+        items.subList(start,start+count).clear()
+        items.addAll(start,lines)
+        val tokens = state.tokens[page].toMutableList()
+        if (count > axes.count) tokens.subList(start+axes.count,start+count).clear()
+        if (count < axes.count) tokens.addAll(start+count,List(axes.count-count) { nextToken() })
+        commit(State(state.document.replacingPage(page,p.replacing(items)),state.tokens.toMutableList().apply { this[page] = tokens }))
+    }
+
+    /** 整个图形（含刻度、箭头或虚线）作为一个历史命令提交。 */
+    @Throws(SessionException::class)
+    fun appendDrawing(page: Int, strokes: List<String>) = sessionBoundary {
+        ensureOpen()
+        require(strokes.size in 1..512)
+        val source = state.document.page(page)
+        val layer = (0 until source.layerCount).map { source.layer(it) }.single { it.id == source.activeLayerId }
+        require(layer.visible && !layer.locked)
+        val additions = strokes.map { json ->
+            NoteItem(JsonSlice.parse(json)).also {
+                require(it.kind == "stroke" && it.layerId == layer.id && it.wireIdentity == null)
+                require(it.payload.fields().getValue("samples").elements().isNotEmpty())
+            }
+        }
+        val document = state.document.replacingPage(page, source.replacing(source.itemsCopy() + additions))
+        val tokens = state.tokens.toMutableList().apply { this[page] = this[page] + additions.map { nextToken() } }
+        commit(State(document, tokens))
+    }
+
     /** 一次完整笔画（或其他对象）对应一次撤销；预测点不能传到此接口。 */
     @Throws(SessionException::class)
     fun append(page: Int, itemJSON: String, acceptsCorrections: Boolean = false): String = sessionBoundary {
@@ -134,6 +271,35 @@ class DocumentSession @Throws(SessionException::class) constructor(
         commit(State(document, tokens))
         correctable.remove(token)
         true
+    }
+
+    @Throws(SessionException::class)
+    fun cutStrokes(page: Int, tokens: List<String>, path: SampleBatch, radius: Double): Boolean = sessionBoundary {
+        ensureOpen()
+        val source = state.document.page(page)
+        val selected = tokens.toSet()
+        require(state.tokens[page].containsAll(selected))
+        val layer = (0 until source.layerCount).map { source.layer(it) }.single { it.id == source.activeLayerId }
+        require(layer.visible && !layer.locked)
+        val members = mutableListOf<String>()
+        val items = mutableListOf<NoteItem>()
+        var changed = false
+        for ((i, token) in state.tokens[page].withIndex()) {
+            val item = source.item(i)
+            if (token !in selected) { items.add(item); members.add(token); continue }
+            require(item.layerId == layer.id)
+            val fragments = item.cutStroke(path, radius)
+            if (fragments.singleOrNull() !== item) changed = true
+            fragments.forEachIndexed { index, fragment ->
+                items.add(fragment); members.add(if (index == 0) token else nextToken())
+            }
+        }
+        if (changed) {
+            val document = state.document.replacingPage(page, source.replacing(items))
+            commit(State(document, state.tokens.toMutableList().apply { this[page] = members }))
+            correctable.removeAll(selected)
+        }
+        changed
     }
 
     /** 橡皮的一次手势提交一个命令；预览和取消留在平台层，不提前破坏文档。 */
@@ -182,6 +348,63 @@ class DocumentSession @Throws(SessionException::class) constructor(
             next = replacing(next, token, payload.with("samples", JsonSlice.arrayOf(samples)).raw)
         }
         if (next !== state) { commit(next); correctable.removeAll(selected) }
+    }
+
+    @Throws(SessionException::class)
+    fun restyle(page: Int, tokens: List<String>, argb: Int, width: Double, changeColor: Boolean) = sessionBoundary {
+        ensureOpen()
+        val p = state.document.page(page)
+        val selected = tokens.toSet()
+        require(selected.isNotEmpty() && state.tokens[page].containsAll(selected))
+        val layer = (0 until p.layerCount).map { p.layer(it) }.single { it.id == p.activeLayerId }
+        require(layer.visible && !layer.locked && width in 1.0..144.0)
+        val items = p.itemsCopy().mapIndexed { i, item ->
+            if (state.tokens[page][i] !in selected) return@mapIndexed item
+            require(item.kind == "stroke" && item.layerId == layer.id && item.propertyJSON("locked") != "true")
+            val style = item.payload.fields().getValue("config")
+            val changed = if (changeColor) {
+                val rgb = listOf(16,8,0).map { (argb ushr it) and 255 }
+                val alpha = style.fields().getValue("rgba").elements()[3].raw
+                style.with("rgba", JsonSlice.parse((rgb + alpha).joinToString(",","[","]")))
+            } else style.with("base_width",JsonSlice.number(width))
+            NoteItem(item.payload.with("config",changed))
+        }
+        commit(State(state.document.replacingPage(page,p.replacing(items)),state.tokens))
+        correctable.removeAll(selected)
+    }
+
+    @Throws(SessionException::class)
+    fun selectionCopy(page: Int, tokens: List<String>): List<String> = sessionBoundary {
+        ensureOpen()
+        val p = state.document.page(page)
+        val selected = tokens.toSet()
+        require(selected.isNotEmpty() && state.tokens[page].containsAll(selected))
+        state.tokens[page].mapIndexedNotNull { i, token ->
+            if (token !in selected) return@mapIndexedNotNull null
+            val item = p.item(i)
+            require(item.kind == "stroke" && item.propertyJSON("locked") != "true")
+            // 副本不继承原对象、分组或图层身份。
+            JsonSlice.objectOf(item.payload.fields().filterKeys { it !in setOf("id","group","layer","xnotes_axes") }).raw
+        }
+    }
+
+    @Throws(SessionException::class)
+    fun pasteStrokes(page: Int, strokes: List<String>, dx: Double, dy: Double) = sessionBoundary {
+        ensureOpen()
+        val layer = state.document.page(page).activeLayerId
+        require(dx.isFinite() && dy.isFinite())
+        val translated = strokes.map { raw ->
+            val item = JsonSlice.parse(raw)
+            val samples = item.fields().getValue("samples").elements().map { point ->
+                val values = point.elements().toMutableList()
+                require(values.size in 3..4)
+                values[0] = JsonSlice.number(values[0].number() + dx)
+                values[1] = JsonSlice.number(values[1].number() + dy)
+                JsonSlice.arrayOf(values)
+            }
+            item.with("layer",JsonSlice.text(layer)).with("samples",JsonSlice.arrayOf(samples)).raw
+        }
+        appendDrawing(page,translated)
     }
 
     @Throws(SessionException::class)

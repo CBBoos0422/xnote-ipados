@@ -114,8 +114,18 @@ public actor PDFObjectStore {
     public func acquireReference(owner: String, id: String) throws -> Lease {
         let previous = index.references[owner] ?? []
         guard previous.isEmpty || previous == [id] else { throw PDFStoreError.resourceConflict }
-        try pin(owner: owner, ids: [id])
-        return try acquire(id)
+        // 文档中记录的 SHA-256 是唯一允许恢复的身份。索引漏项时在同一次发布中
+        // 恢复对象与引用，不接受任意文件路径，也不以空索引覆盖损坏的索引。
+        let url = try checkedFile(id)
+        if previous.isEmpty || index.objects[id] == nil {
+            var next = index
+            if next.objects[id] == nil { next.objects[id] = Date() }
+            next.references[owner] = [id]
+            try commit(next)
+        }
+        let token = UUID()
+        leases[token] = id
+        return Lease(token: token, resourceID: id, url: url)
     }
 
     public func acquire(_ id: String) throws -> Lease {
@@ -153,8 +163,18 @@ public actor PDFObjectStore {
 
     private func verifiedURL(_ id: String) throws -> URL {
         guard Self.valid(id) else { throw PDFStoreError.invalidIdentifier }
+        guard index.objects[id] != nil else { throw PDFStoreError.missingObject }
+        return try checkedFile(id)
+    }
+    private func checkedFile(_ id: String) throws -> URL {
+        guard Self.valid(id) else { throw PDFStoreError.invalidIdentifier }
         let url = objectURL(id)
-        guard index.objects[id] != nil, FileManager.default.fileExists(atPath: url.path) else { throw PDFStoreError.missingObject }
+        let attributes: [FileAttributeKey: Any]
+        do { attributes = try FileManager.default.attributesOfItem(atPath: url.path) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            throw PDFStoreError.missingObject
+        }
+        guard attributes[.type] as? FileAttributeType == .typeRegular else { throw PDFStoreError.hashMismatch }
         guard try Self.hash(url) == id else { throw PDFStoreError.hashMismatch }
         return url
     }

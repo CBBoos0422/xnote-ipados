@@ -10,8 +10,17 @@ public struct InkMesh: Sendable {
     public let color: SIMD4<Float>
     public let blend: InkBlend
 
-    private init(vertices: [SIMD2<Float>], color: SIMD4<Float>, blend: InkBlend) {
+    init(vertices: [SIMD2<Float>], color: SIMD4<Float>, blend: InkBlend) {
         self.vertices = vertices; self.color = color; self.blend = blend
+    }
+    /// 预测段只重新剖分末端。合并为同一个 mesh，保持荧光笔的 stencil 去重。
+    public func extending(with tail: [Float]) throws -> InkMesh {
+        let prediction = try InkMesh(ribbon: tail, color: color, blend: blend)
+        return InkMesh(vertices: vertices + prediction.vertices, color: color, blend: blend)
+    }
+    private static let unitCircle: [SIMD2<Float>] = (0...24).map { j in
+        let angle = Float(j) * 2 * Float.pi / 24
+        return SIMD2(cos(angle), sin(angle))
     }
     public static func paper(width: Float, height: Float, dark: Bool) throws -> InkMesh {
         guard width.isFinite, height.isFinite, width > 0, height > 0 else { throw InkRenderError.invalidGeometry }
@@ -29,11 +38,10 @@ public struct InkMesh: Sendable {
         for i in 0..<count {
             let p = SIMD2(ribbon[i * 3], ribbon[i * 3 + 1]), r = ribbon[i * 3 + 2]
             if r > 0 {
-                let segments = 24
-                for j in 0..<segments {
-                    let a = Float(j) * 2 * .pi / Float(segments)
-                    let b = Float(j + 1) * 2 * .pi / Float(segments)
-                    vertices += [p, p + SIMD2(cos(a), sin(a)) * r, p + SIMD2(cos(b), sin(b)) * r]
+                for j in 0..<24 {
+                    vertices.append(p)
+                    vertices.append(p + Self.unitCircle[j] * r)
+                    vertices.append(p + Self.unitCircle[j+1] * r)
                 }
             }
             if i > 0 {
