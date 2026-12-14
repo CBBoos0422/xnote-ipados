@@ -10,7 +10,7 @@ struct WelcomeGuide: View {
     private let lessons = [
         Lesson("start", "plus", "square.and.arrow.down", "sidebar.left"),
         Lesson("write", "slider.horizontal.3", "hand.draw", "arrow.up.left.and.arrow.down.right"),
-        Lesson("class", "plus.circle", "pencil.and.ruler", "lasso")
+        Lesson("class", "plus.circle", "pencil.and.ruler", "function")
     ]
 
     var body: some View {

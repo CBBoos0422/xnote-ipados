@@ -503,7 +503,7 @@ private struct DocumentSessionScreen: View {
             GeometryReader { area in
                 let reserved = focusedWriting ? minTouchTarget + Space.s8 : Space.none
                 let available = max(minTouchTarget, area.size.width - reserved - Space.s16)
-                let toolCount: CGFloat = toolsCollapsed ? 3 : CGFloat(DrawingTool.allCases.count) + (editor.tool == .lasso ? 6 : 5)
+                let toolCount: CGFloat = toolsCollapsed ? 3 : CGFloat(DrawingTool.allCases.count) + (editor.tool == .lasso ? 7 : 5)
                 let panelLength = (toolCount + 1) * minTouchTarget + Space.s8
                 let vertical = available < panelLength && area.size.height >= panelLength + Space.s16
                 PagedCanvas(editor: editor)
@@ -715,8 +715,15 @@ private struct DocumentSessionScreen: View {
         } label: { WorkspaceIcon(key: "classroom.tools", symbol: "plus.circle") }
         .accessibilityIdentifier("classroom.tools")
         if editor.tool == .lasso {
+            // 选区建立前就预留位置，圈选结束时不移动其他工具。
+            Button(action: recognizeSelection) {
+                WorkspaceIcon(key: "math.recognize", symbol: "function")
+            }
+            .buttonStyle(WorkspaceButtonStyle())
+            .disabled(editor.selectedTokens.isEmpty)
+            .accessibilityIdentifier("math.recognizeSelection")
             Menu {
-                Button("math.recognize") { perform { try editor.newFormula(fromSelection:true) } }
+                Button("math.recognize", action: recognizeSelection)
                     .accessibilityIdentifier("math.recognize")
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
                     .accessibilityIdentifier("selection.delete")
@@ -748,6 +755,9 @@ private struct DocumentSessionScreen: View {
             .disabled(!editor.canUndo).buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.undo")
         Button { perform { try editor.redo() } } label: { WorkspaceIcon(key: "document.redo", symbol: "arrow.uturn.forward") }
             .disabled(!editor.canRedo).buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("document.redo")
+    }
+    private func recognizeSelection() {
+        perform { try editor.newFormula(fromSelection: true) }
     }
     private var pages: some View {
         HStack(spacing: Space.none) {
