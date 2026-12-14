@@ -114,22 +114,36 @@ final class EditingDocument: ObservableObject {
         try changed()
     }
     var visibleWorld = CGRect.null
-    func newFormula() throws {
+    func newFormula(fromSelection: Bool = false) throws {
         guard let layer = try writableLayer() else { throw DocumentStoreError.recoveryConflict }
         let page = try session.snapshot.document.page(index: pageIndex)
         let area = isCanvas && !visibleWorld.isNull ? visibleWorld : CGRect(x: 0, y: 0, width: page.width, height: page.height)
         let visible = area.intersection(visibleWorld)
         let zone = visible.isNull ? area : visible
+        var position = CGPoint(x:zone.minX + zone.width*0.1, y:zone.midY)
+        var ink: [String]?
+        if fromSelection {
+            guard let bounds = selectionBounds, !selectedTokens.isEmpty else { return }
+            ink = selectedTokens.count <= 96 ? try session.selectionCopy(page:pageIndex,tokens:Array(selectedTokens)) : []
+            let gap = dpi/25.4*3
+            let below = bounds.maxY + gap
+            position.x = min(max(bounds.minX,zone.minX),zone.midX)
+            position.y = below+gap*4 < zone.maxY ? below : max(zone.minY,bounds.minY-gap*5)
+        }
         suspendInput()
-        formulaDraft = FormulaDraft(position: CGPoint(x:zone.minX + zone.width*0.1, y:zone.midY),
-            argb:penColor.argb, page:pageIndex, layer:layer, revision:revision, area:area, dpi:dpi)
+        formulaDraft = FormulaDraft(position:position,argb:penColor.argb, page:pageIndex, layer:layer,
+            revision:revision, area:area, dpi:dpi, selectedInk:ink)
     }
     func saveFormula(_ draft: FormulaDraft, image: CGImage?) throws {
         guard revision == draft.revision, pageIndex == draft.page, try writableLayer() == draft.layer else {
             throw DocumentStoreError.recoveryConflict
         }
         if let image {
-            let bounds = draft.bounds(image)
+            var bounds = draft.bounds(image)
+            if !isCanvas && draft.token == nil {
+                bounds.origin.x = max(0,min(bounds.minX,draft.area.maxX-bounds.width))
+                bounds.origin.y = max(0,min(bounds.minY,draft.area.maxY-bounds.height))
+            }
             try session.putFormula(page:pageIndex, token:draft.token, source:draft.source, x:bounds.minX,
                                    y:bounds.minY, width:bounds.width, size:draft.size, argb:draft.argb)
             try changed()

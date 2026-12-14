@@ -77,6 +77,13 @@ public enum MathExpression {
                     guard !boxes.isEmpty, index < chars.count else { throw FormulaError.invalid }
                     let script: Box
                     if chars[index] == "{" { script = try group(size*0.68, depth) }
+                    else if chars[index].isNumber || "+-−".contains(chars[index]) {
+                        let start = index
+                        if "+-−".contains(chars[index]) { index += 1 }
+                        guard index < chars.count, chars[index].isNumber else { throw FormulaError.invalid }
+                        while index < chars.count && (chars[index].isNumber || chars[index] == ".") { index += 1 }
+                        script = glyphs(String(chars[start..<index]),size*0.68)
+                    }
                     else {
                         guard !"}^_\\".contains(chars[index]) else { throw FormulaError.invalid }
                         script = glyphs(String(chars[index]),size*0.68); index += 1
@@ -105,6 +112,20 @@ public enum MathExpression {
                             inner.paint(ctx,x+root.width,y)
                             ctx.fill(CGRect(x:x+root.width-2,y:y+inner.height+1,width:inner.width+2,height:2))
                         })
+                    } else if name == "plot" {
+                        guard depth == 0, boxes.isEmpty, index < chars.count, chars[index] == "{",
+                              chars.last == "}" else { throw FormulaError.invalid }
+                        guard index + 1 < chars.count - 1 else { throw FormulaError.invalid }
+                        let expression = String(chars[(index+1)..<(chars.count-1)])
+                        let curves = try OfflineMath.graph(expression)
+                        let equations = try expression.components(separatedBy:";").map { part -> Box in
+                            var caption = Parser(chars:Array(part))
+                            let box = try caption.parse(size*0.72,depth+1)
+                            guard caption.index == part.count, box.width < 1120 else { throw FormulaError.tooLarge }
+                            return box
+                        }
+                        index = chars.count
+                        boxes.append(plot(curves,equations))
                     } else if name == "begin" {
                         let marker = Array("{bmatrix}"), end = Array("\\end{bmatrix}")
                         guard chars[index...].starts(with: marker) else { throw FormulaError.invalid }
@@ -144,7 +165,8 @@ public enum MathExpression {
                     } else {
                         let names = ["pi":"π","alpha":"α","beta":"β","theta":"θ","sum":"∑","int":"∫",
                                      "infty":"∞","lim":"lim","to":"→","partial":"∂","times":"×","cdot":"·",
-                                     "sin":"sin","cos":"cos","tan":"tan","log":"log","ln":"ln","le":"≤","ge":"≥","ne":"≠"]
+                                     "sin":"sin","cos":"cos","tan":"tan","log":"log","ln":"ln","le":"≤","ge":"≥","ne":"≠",
+                                     "abs":"abs","exp":"exp","div":"÷","det":"det"]
                         guard let symbol = names[name] else { throw FormulaError.invalid }
                         boxes.append(glyphs(symbol,size))
                     }
@@ -153,6 +175,59 @@ public enum MathExpression {
             }
             guard !boxes.isEmpty else { throw FormulaError.invalid }
             return row(boxes)
+        }
+    }
+
+    // 图像和图例共享同一排版快照。三条曲线用线型区分，断点不跨越渐近线。
+    private static func plot(_ curves: [[Double]], _ equations: [Box]) -> Box {
+        let side: CGFloat = 720, unit = side/10
+        let height = equations.reduce(side+48) { $0 + $1.height + 12 }
+        let width = max(side+48,(equations.map(\.width).max() ?? 0)+112)
+        return Box(width:width,height:height) { c,x,y in
+            c.saveGState()
+            defer { c.restoreGState() }
+            c.translateBy(x:x+width/2,y:y+side/2+24)
+            c.setLineCap(.round)
+            let r = side/2
+            for n in -5...5 {
+                let t = CGFloat(n)*unit
+                c.setAlpha(n == 0 ? 0.85 : 0.16)
+                c.setLineWidth(n == 0 ? 3 : 1)
+                c.move(to:CGPoint(x:-r,y:t)); c.addLine(to:CGPoint(x:r,y:t))
+                c.move(to:CGPoint(x:t,y:-r)); c.addLine(to:CGPoint(x:t,y:r))
+                c.strokePath()
+            }
+            c.setAlpha(1)
+            for n in [-4,-2,2,4] {
+                let t = CGFloat(n)*unit
+                glyphs(String(n),25).paint(c,t+4,-32)
+                glyphs(String(n),25).paint(c,6,t+3)
+            }
+            glyphs("x",28).paint(c,r-14,6)
+            glyphs("y",28).paint(c,6,r-16)
+            let dashes: [[CGFloat]] = [[],[18,10],[3,10]]
+            var top = height-r-24
+            for (index,samples) in curves.enumerated() {
+                c.setLineDash(phase:0,lengths:dashes[index]); c.setLineWidth(4)
+                top -= equations[index].height+12
+                let middle = top + equations[index].height/2
+                c.move(to: CGPoint(x:-width/2+8,y:middle)); c.addLine(to:CGPoint(x:-width/2+82,y:middle))
+                c.strokePath()
+                equations[index].paint(c,-width/2+100,top)
+                c.saveGState()
+                c.clip(to:CGRect(x:-r,y:-r,width:side,height:side))
+                var previous: CGPoint?
+                for (i,value) in samples.enumerated() {
+                    guard value.isFinite, abs(value) <= 10 else { previous = nil; continue }
+                    let p = CGPoint(x:side*CGFloat(i)/CGFloat(samples.count-1)-r,y:CGFloat(value)*unit)
+                    if let previous, abs(previous.y-p.y) < side {
+                        c.addLine(to:p)
+                    } else { c.move(to:p) }
+                    previous = p
+                }
+                c.strokePath()
+                c.restoreGState()
+            }
         }
     }
 
@@ -166,6 +241,7 @@ public enum MathExpression {
             bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),
             bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { throw FormulaError.tooLarge }
         c.setFillColor(red:CGFloat((argb>>16)&255)/255,green:CGFloat((argb>>8)&255)/255,blue:CGFloat(argb&255)/255,alpha:1)
+        c.setStrokeColor(red:CGFloat((argb>>16)&255)/255,green:CGFloat((argb>>8)&255)/255,blue:CGFloat(argb&255)/255,alpha:1)
         box.paint(c,8,8)
         guard let image = c.makeImage() else { throw FormulaError.invalid }
         return image

@@ -1,6 +1,43 @@
 import XCTest
 
 final class WritingBrushTests: XCTestCase {
+    @MainActor func testLassoMathLeavesOriginalInkAndAppendsOneUndoableResult() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        prepareUITestApp(app)
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        app.launchArguments += ["--ink-ui-testing","--tools-ui-testing","--math-ink-ui-testing","-AppleLanguages","(\(language))"]
+        app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout:20))
+        app.buttons["library.create"].tap()
+        let page = app.descendants(matching:.any).matching(identifier:"document.page").firstMatch
+        func count(_ total: String, _ formulas: Int) {
+            expectation(for:NSPredicate(format:"value == %@ AND label CONTAINS %@",total,"math:\(formulas);"),evaluatedWith:page)
+            waitForExpectations(timeout:20)
+        }
+        count("0",0)
+        let replay = app.buttons["test.inkReplay"]
+        replay.tap(); count("4",0)
+        app.buttons["tool.lasso"].tap(); replay.tap()
+        expectation(for:NSPredicate(format:"label == '4'"),evaluatedWith:app.staticTexts["test.selectionEvidence"])
+        waitForExpectations(timeout:15)
+        app.buttons["selection.actions"].tap()
+        app.buttons["math.recognize"].tap()
+        XCTAssertTrue(app.staticTexts["math.result"].waitForExistence(timeout:15))
+        XCTAssertEqual(app.staticTexts["math.result"].label,"≈ 2")
+        XCTAssertEqual(app.textViews["math.source"].value as? String,"1+1")
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "27-math-reading"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["math.append"].tap()
+        XCTAssertEqual(app.textViews["math.source"].value as? String,"1+1 ≈ 2")
+        let confirm = app.buttons["math.apply"]
+        expectation(for:NSPredicate(format:"enabled == true"),evaluatedWith:confirm)
+        waitForExpectations(timeout:10)
+        confirm.tap(); count("5",1)
+        app.buttons["document.undo"].tap(); count("4",0)
+        app.buttons["document.redo"].tap(); count("5",1)
+    }
+
     @MainActor func testMatrixInsertUndoSaveAndRestart() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

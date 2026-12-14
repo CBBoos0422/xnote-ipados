@@ -688,6 +688,8 @@ private struct DocumentSessionScreen: View {
         .accessibilityIdentifier("classroom.tools")
         if editor.tool == .lasso {
             Menu {
+                Button("math.recognize") { perform { try editor.newFormula(fromSelection:true) } }
+                    .accessibilityIdentifier("math.recognize")
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
                     .accessibilityIdentifier("selection.delete")
                 Button("selection.enlarge") { perform { try editor.transformSelection(scale: 1.25, radians: 0) } }.accessibilityIdentifier("selection.enlarge")
