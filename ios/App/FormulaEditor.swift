@@ -80,6 +80,7 @@ struct FormulaDraft: Identifiable, Sendable {
     var revision: Int64
     var area: CGRect
     var dpi: Double
+    var selectedInk: [String]? = nil
     func bounds(_ image: CGImage) -> CGRect {
         let scale = size * dpi / (72 * 60)
         return CGRect(origin: position, size: CGSize(width: Double(image.width)*scale, height: Double(image.height)*scale))
@@ -125,7 +126,10 @@ private struct FormulaSource: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: UITextView, context: Context) {
-        if view.markedTextRange == nil && view.text != source { view.text = source }
+        if view.markedTextRange == nil && view.text != source {
+            view.text = source
+            view.selectedRange = NSRange(location:source.utf16.count,length:0)
+        }
     }
 }
 
@@ -136,6 +140,16 @@ struct FormulaEditor: View {
     @State private var failure = false
     @State private var preview: CGImage?
     @State private var renderedSource = ""
+    @State private var renderedColor: Int32?
+    @State private var reading: InkReading?
+    @State private var readError = false
+    @State private var calculation: FormulaCalculation?
+    @State private var argument = "1"
+    private var waiting: Bool { draft.selectedInk != nil && reading == nil && !readError }
+    private var ready: Bool {
+        preview != nil && renderedSource == draft.source && renderedColor == draft.argb && !waiting &&
+            (reading == nil || !draft.source.contains("?"))
+    }
     @Environment(\.dismiss) private var dismiss
     private let keys = [
         ("a/b",#"\frac{}{}"#), ("√",#"\sqrt{}"#), ("x²","^{}"), ("xᵢ","_{}"),
@@ -147,21 +161,31 @@ struct FormulaEditor: View {
         NavigationView {
             Form {
                 Section {
+                    if waiting { ProgressView("math.reading") }
+                    if readError { Text("math.readError").foregroundColor(.secondary) }
+                    if let reading {
+                        OriginalInkPreview(reading:reading)
+                        Text("math.review").font(.footnote).foregroundColor(.secondary)
+                    }
                     Group {
-                        if let preview, renderedSource == draft.source {
+                        if let preview, renderedSource == draft.source, renderedColor == draft.argb {
                             Image(decorative: preview, scale: 2).resizable().scaledToFit()
                         } else {
                             Text(LocalizedStringKey(draft.source.isEmpty ? "math.hint" : "math.invalid")).foregroundColor(.black)
                         }
-                    }.frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.header, maxHeight: WorkspaceMetrics.pagePreviewHeight)
+                    }.frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.header,
+                            maxHeight: draft.source.hasPrefix(#"\plot{"#) ? WorkspaceMetrics.sidebar : WorkspaceMetrics.pagePreviewHeight)
                         .padding(Space.s8).background(Color.white)
-                    FormulaSource(source: $draft.source, input: input).frame(height: WorkspaceMetrics.header)
+                    FormulaSource(source: $draft.source, input: input).frame(height: WorkspaceMetrics.header).disabled(waiting)
+                    MathControls(source: $draft.source, argument: $argument, calculation: calculation)
+                        .disabled(waiting)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: minTouchTarget))],spacing: Space.s4) {
                         ForEach(keys.indices, id:\.self) { i in
                             Button(keys[i].0) { input.insert(keys[i].1) }.buttonStyle(WorkspaceButtonStyle())
                                 .accessibilityIdentifier("math.key.\(i)")
                         }
                     }
+                    .disabled(waiting)
                     Button("math.copy") { UIPasteboard.general.string = draft.source }.disabled(draft.source.isEmpty)
                 }
                 Section {
@@ -189,20 +213,36 @@ struct FormulaEditor: View {
                 ToolbarItem(placement:.cancellationAction) { Button("common.cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
                     Button("common.ok") {
-                        guard let preview else { return }
+                        guard ready, let preview else { return }
                         do { try editor.saveFormula(draft, image: preview); dismiss() } catch { failure = true }
-                    }.disabled(preview == nil || renderedSource != draft.source).accessibilityIdentifier("math.apply")
+                    }.disabled(!ready).accessibilityIdentifier("math.apply")
                 }
             }
         }
         .navigationViewStyle(.stack).tint(.primary)
+        .task {
+            guard let ink = draft.selectedInk, waiting else { return }
+            let task = Task.detached(priority:.userInitiated) { try OfflineMath.read(strokeJSON:ink) }
+            do {
+                let candidate = try await withTaskCancellationHandler(operation:{ try await task.value },onCancel:{ task.cancel() })
+                try Task.checkCancellation()
+                reading = candidate
+                if draft.source.isEmpty { draft.source = candidate.source }
+            } catch { if !Task.isCancelled { readError = true } }
+        }
+        .task(id: [argument,draft.source]) {
+            let source = draft.source, x = argument
+            do { try await Task.sleep(nanoseconds:140_000_000) } catch { return }
+            let value = await Task.detached(priority:.userInitiated) { FormulaCalculation.make(source, argument:x) }.value
+            if !Task.isCancelled { calculation = value }
+        }
         .task(id: "\(draft.argb):\(draft.source)") {
             let source = draft.source, argb = UInt32(bitPattern: draft.argb)
             do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
             let image = await Task.detached(priority:.userInitiated) {
                 try? MathExpression.render(source, argb: argb)
             }.value
-            if !Task.isCancelled { preview = image; renderedSource = source }
+            if !Task.isCancelled { preview = image; renderedSource = source; renderedColor = Int32(bitPattern:argb) }
         }
     }
 }

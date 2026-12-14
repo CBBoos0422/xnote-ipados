@@ -225,6 +225,22 @@ jobs:
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 8
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
+      - name: Offline math selection, plotting and recording
+        id: ui_math
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
+        timeout-minutes: 12
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' math 2>&1 | tee tmp/ci/ui-math.log
+      - name: Keep classroom math review evidence
+        if: ${{ always() && (steps.ui_math.outcome == 'failure' || steps.ui_math.outcome == 'success') }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: classroom-math-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
+          retention-days: ${{ needs.plan.outputs.retention }}
+          if-no-files-found: error
+          path: |
+            tmp/ci/ui-math.log
+            tmp/ci/ui/*-math-attachments/
+            tmp/ci/ui/*-math.mp4
       - name: Library backup UI and recording
         id: ui_transfer
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}

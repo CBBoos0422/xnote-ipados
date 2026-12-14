@@ -688,6 +688,8 @@ private struct DocumentSessionScreen: View {
         .accessibilityIdentifier("classroom.tools")
         if editor.tool == .lasso {
             Menu {
+                Button("math.recognize") { perform { try editor.newFormula(fromSelection:true) } }
+                    .accessibilityIdentifier("math.recognize")
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
                     .accessibilityIdentifier("selection.delete")
                 Button("selection.enlarge") { perform { try editor.transformSelection(scale: 1.25, radians: 0) } }.accessibilityIdentifier("selection.enlarge")
@@ -752,6 +754,9 @@ private struct DocumentSessionScreen: View {
                 Button("test.replay") { editor.testInkReplay += 1 }.accessibilityIdentifier("test.inkReplay")
                 Button("Cancel replay") { editor.testInkCancel += 1 }.accessibilityIdentifier("test.inkCancel")
                 Text(editor.testInkEvidence()).accessibilityIdentifier("test.inkEvidence")
+                if ProcessInfo.processInfo.arguments.contains("--math-ink-ui-testing") {
+                    Text(editor.testFormulaSource()).accessibilityIdentifier("test.formulaSource")
+                }
                 if ProcessInfo.processInfo.arguments.contains("--pencil-ui-testing") {
                     Button("Pencil down") { editor.testPencilPhase = 1 }.accessibilityIdentifier("test.pencilDown")
                     Button("Pencil up") { editor.testPencilPhase = 2 }.accessibilityIdentifier("test.pencilUp")

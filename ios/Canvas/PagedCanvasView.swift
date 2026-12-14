@@ -587,6 +587,18 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             else { receive(.ended(id, moving ? [sample(600, 550, 1.04)] : [sample(250, 350, 1.04)])) }
             return
         }
+        if ProcessInfo.processInfo.arguments.contains("--math-ink-ui-testing") {
+            // 只回放四笔的坐标。识别、计算、选择与保存仍走正式入口。
+            for (ax,ay,bx,by) in [(355.0,410.0,360.0,590.0),(510,500,661,495),
+                                  (590,425,587,570),(817,407,812,595)] {
+                let stroke = UUID()
+                receive(.began(stroke,sample(ax,ay,1)))
+                receive(.moved(stroke,actual:[sample((ax+bx)/2,(ay+by)/2,1.01)],predicted:[]))
+                if cancelled { receive(.cancelled(stroke)) }
+                else { receive(.ended(stroke,[sample(bx,by,1.02)])) }
+            }
+            return
+        }
         receive(.began(id, sample(300, 400, 1, estimate: 42, pending: true)))
         receive(.moved(id, actual: [sample(500, 600, 1.01), sample(700, 400, 1.02)],
                        predicted: [sample(2000, 3000, 1.03)]))

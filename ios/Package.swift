@@ -19,7 +19,8 @@ let package = Package(
         .testTarget(name: "LocalTransferTests", dependencies: ["LocalTransfer"]),
         .target(name: "PencilInput"),
         .testTarget(name: "PencilInputTests", dependencies: ["PencilInput"]),
-        .target(name: "InkRenderer"),
+        .target(name: "ClassroomMath"),
+        .target(name: "InkRenderer", dependencies: ["ClassroomMath"]),
         .testTarget(name: "InkRendererTests", dependencies: ["InkRenderer"]),
         .systemLibrary(name: "CZlib"),
         .target(name: "NoteArchive", dependencies: ["CZlib"]),
@@ -32,4 +33,5 @@ let package = Package(
         .testTarget(name: "LocalStorageTests", dependencies: ["LocalStorage"]),
         .target(name: "InputProbe"),
         .testTarget(name: "InputProbeTests", dependencies: ["InputProbe"])
-    ])
+    ],
+    cxxLanguageStandard: .cxx17)
