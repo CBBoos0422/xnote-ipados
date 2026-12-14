@@ -190,7 +190,7 @@ struct FormulaEditor: View {
                 }
                 Section {
                     Stepper("\(Int(draft.size)) pt", value: $draft.size, in: 6...144)
-                    HStack {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: minTouchTarget), spacing: Space.none)]) {
                         ForEach(InkColor.allCases, id: \.rawValue) { color in
                             Button { draft.argb = color.argb } label: {
                                 Circle().fill(color.color).frame(width: Space.s24,height: Space.s24)

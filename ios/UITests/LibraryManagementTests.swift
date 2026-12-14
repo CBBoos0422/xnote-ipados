@@ -1,6 +1,62 @@
 import XCTest
 
 final class LibraryManagementTests: XCTestCase {
+    @MainActor private func firstLaunch(language: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        prepareUITestApp(app)
+        app.launchEnvironment["XNOTES_SKIP_GUIDE"] = nil
+        app.launchEnvironment["XNOTES_RESET_GUIDE"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(\(language))"]
+        app.launch()
+        app.launchEnvironment["XNOTES_RESET_GUIDE"] = nil
+        XCTAssertTrue(app.buttons["guide.next"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["library.create"].exists)
+        return app
+    }
+
+    @MainActor private func captureGuide(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name; shot.lifetime = .keepAlways; add(shot)
+    }
+
+    @MainActor func testFirstNoteGuideAndLibraryReplay() {
+        continueAfterFailure = false
+        let app = firstLaunch(language: ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en")
+        captureGuide("29-first-note")
+        app.buttons["guide.next"].tap()
+        XCTAssertTrue(app.buttons["guide.back"].waitForExistence(timeout: 5))
+        captureGuide("30-writing-guide")
+        app.buttons["guide.back"].tap()
+        XCTAssertFalse(app.buttons["guide.back"].exists)
+        app.buttons["guide.next"].tap()
+        app.buttons["guide.next"].tap()
+        XCTAssertTrue(app.buttons["guide.finish"].waitForExistence(timeout: 5))
+        captureGuide("31-classroom-guide")
+        app.buttons["guide.finish"].tap()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 15))
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["library.guide"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["guide.skip"].exists)
+        app.buttons["library.guide"].tap()
+        XCTAssertTrue(app.buttons["guide.next"].waitForExistence(timeout: 5))
+        app.buttons["guide.skip"].tap()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testChineseGuideInterruptionAndSkip() {
+        continueAfterFailure = false
+        let app = firstLaunch(language: "zh-Hans")
+        XCTAssertEqual(app.buttons["guide.next"].label, "继续")
+        captureGuide("32-guide-zh")
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["guide.skip"].waitForExistence(timeout: 20))
+        app.buttons["guide.skip"].tap()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 10))
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["guide.skip"].exists)
+    }
+
     @MainActor func testRenameFolderTrashRestoreAndRestart() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

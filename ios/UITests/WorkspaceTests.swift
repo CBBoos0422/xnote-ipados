@@ -24,6 +24,13 @@ final class WorkspaceTests: XCTestCase {
         app.buttons["library.create"].tap()
         let title = app.staticTexts["document.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 15))
+        for id in ["tool.pen", "brush.settings", "document.undo", "workspace.focus", "document.addPage"] {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), id)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 56, id)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 56, id)
+            XCTAssertTrue(app.frame.contains(button.frame), id)
+        }
         let first = title.label
         let page = app.descendants(matching: .any).matching(identifier: "document.page").firstMatch
         func count(_ value: String) {

@@ -21,7 +21,7 @@ export const uiSuites = {
   },
   files: {
     tests: ['LibraryManagementTests'],
-    screenshots: ['16-library-management_']
+    screenshots: ['16-library-management_', '29-first-note_', '30-writing-guide_', '31-classroom-guide_', '32-guide-zh_']
   },
   writing: {
     tests: ['WritingBrushTests'],

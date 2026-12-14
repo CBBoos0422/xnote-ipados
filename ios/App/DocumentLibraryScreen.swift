@@ -21,6 +21,7 @@ struct DocumentLibraryScreen: View {
     @State private var linksFor: LinkSource?
     @State private var graphPresented = false
     @State private var transferPresented = false
+    @State private var guidePresented = false
     @AppStorage("library.cards") private var cards = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -36,18 +37,19 @@ struct DocumentLibraryScreen: View {
                                           network: { editor.suspendInput(); graphPresented = true })
                         .id(editor.id)
                         .overlay(alignment: .topLeading) {
-                            if sidebar {
-                                noteSidebar
-                                    .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
-                                    .padding(Space.s8).padding(.top, WorkspaceMetrics.header)
-                                    .transition(.move(edge: .leading).combined(with: .opacity))
-                            }
+                            ZStack(alignment: .leading) {
+                                if sidebar {
+                                    noteSidebar
+                                        .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
+                                        .padding(Space.s8).padding(.top, WorkspaceMetrics.header)
+                                        .transition(.move(edge: .leading).combined(with: .opacity))
+                                }
+                            }.animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: sidebar)
                         }
                 } else {
                     home(wide: area.size.width >= WorkspaceMetrics.librarySplitWidth)
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: sidebar)
             .disabled(busy || library.maintenance)
             .overlay {
                 if busy {
@@ -78,6 +80,7 @@ struct DocumentLibraryScreen: View {
             NoteLinkSheet(library: library, sourceID: source.id) { id in linksFor = nil; replace(with: id) }
         }
         .sheet(isPresented: $transferPresented) { LibraryTransferSheet(library: library) }
+        .sheet(isPresented: $guidePresented) { WelcomeGuide { guidePresented = false } }
         .onChange(of: library.locationVersion) { _ in folder = nil; browseMode = "folder"; query = "" }
         .fullScreenCover(isPresented: $graphPresented) {
             NoteNetworkScreen(library: library, currentID: editor?.id,
@@ -90,52 +93,58 @@ struct DocumentLibraryScreen: View {
     }
 
     private func home(wide: Bool) -> some View {
-        let counts = library.connectionCounts
+        let records = filtered
+        let counts = cards && !records.isEmpty ? library.connectionCounts : [:]
         return HStack(spacing: Space.none) {
             if wide {
                 VStack(alignment: .leading, spacing: Space.s24) {
                     brand
-                    navigationScopes
-                    Spacer()
+                    ScrollView { navigationScopes }
                     Label("workspace.local", systemImage: "internaldrive")
                         .font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
                 }
                 .padding(Space.s16).frame(width: WorkspaceMetrics.sidebar)
                 .background(palette.surface)
             }
-            VStack(alignment: .leading, spacing: Space.s16) {
-                if !wide { brand }
-                VStack(alignment: .leading, spacing: Space.s4) {
-                    Text("library.title").font(.system(size: TextSize.title, weight: .semibold))
-                        .accessibilityIdentifier("library.title")
-                    Text("workspace.resume").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.s16) {
+                    if !wide { HStack { brand; Spacer(); transferButton } }
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: Space.s4) {
+                            Text("library.title").font(.system(size: TextSize.title, weight: .semibold))
+                                .accessibilityIdentifier("library.title")
+                            Text("workspace.resume").font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+                        }
+                        Spacer(minLength: Space.s4)
+                        Button { guidePresented = true } label: { WorkspaceIcon(key: "guide.open", symbol: "questionmark.circle") }
+                            .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.guide")
+                    }
+                    HStack(spacing: Space.s8) {
+                        createButton; Spacer(minLength: Space.none); importButton
+                        if wide { transferButton }
+                    }
+                    if !wide {
+                        ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.s4) { scopeButtons } }
+                    }
+                    search
+                    browserControls
+                    HStack {
+                        Text(String(format: NSLocalizedString("library.count", comment: ""), records.count))
+                            .font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
+                        Spacer()
+                        Button { cards = true } label: { WorkspaceIcon(key: "library.cards", symbol: "square.grid.2x2") }
+                            .buttonStyle(WorkspaceButtonStyle(selected: cards)).accessibilityIdentifier("library.cards")
+                        Button { cards = false } label: { WorkspaceIcon(key: "library.list", symbol: "list.bullet") }
+                            .buttonStyle(WorkspaceButtonStyle(selected: !cards)).accessibilityIdentifier("library.list")
+                    }
+                    if cards && !records.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: WorkspaceMetrics.noteCardWidth), spacing: Space.s16)], spacing: Space.s16) {
+                            ForEach(records, id: \.id) { record in documentButton(record, card: true, connections: counts[record.id, default: 0]) }
+                        }
+                    } else { documentRows(records) }
                 }
-                HStack(spacing: Space.s8) {
-                    createButton; Spacer(minLength: Space.none); importButton
-                    Button { transferPresented = true } label: { WorkspaceIcon(key: "backup.title", symbol: "externaldrive") }
-                        .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.transfer")
-                }
-                if !wide {
-                    ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.s4) { scopeButtons } }
-                }
-                search
-                browserControls
-                HStack {
-                    Text(String(format: NSLocalizedString("library.count", comment: ""), filtered.count))
-                        .font(.system(size: TextSize.body)).foregroundColor(palette.secondary)
-                    Spacer()
-                    Button { cards = true } label: { WorkspaceIcon(key: "library.cards", symbol: "square.grid.2x2") }
-                        .buttonStyle(WorkspaceButtonStyle(selected: cards)).accessibilityIdentifier("library.cards")
-                    Button { cards = false } label: { WorkspaceIcon(key: "library.list", symbol: "list.bullet") }
-                        .buttonStyle(WorkspaceButtonStyle(selected: !cards)).accessibilityIdentifier("library.list")
-                }
-                if cards && !filtered.isEmpty {
-                    ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: WorkspaceMetrics.noteCardWidth), spacing: Space.s16)], spacing: Space.s16) {
-                        ForEach(filtered, id: \.id) { record in documentButton(record, card: true, connections: counts[record.id, default: 0]) }
-                    } }
-                } else { documentRows }
+                .padding(wide ? Space.s24 : Space.s16)
             }
-            .padding(Space.s24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(palette.paper)
         }
@@ -180,10 +189,14 @@ struct DocumentLibraryScreen: View {
                     .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("workspace.hideSidebar")
             }
             search
-            navigationScopes
-            HStack(spacing: Space.s4) { createButton; importButton }
-            browserControls
-            documentRows
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.s8) {
+                    ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.s4) { scopeButtons } }
+                    HStack(spacing: Space.s4) { createButton; importButton }
+                    browserControls
+                    documentRows(filtered)
+                }
+            }
         }
         .padding(Space.s8).background(palette.paper)
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.radius))
@@ -204,9 +217,13 @@ struct DocumentLibraryScreen: View {
         .padding(.horizontal, Space.s8).frame(minHeight: minTouchTarget)
         .background(palette.surface).clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
     }
+    private var transferButton: some View {
+        Button { transferPresented = true } label: { WorkspaceIcon(key: "backup.title", symbol: "externaldrive") }
+            .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.transfer")
+    }
     @ViewBuilder private var createButton: some View {
         Button { replace(with: nil) } label: {
-            Label("library.create", systemImage: "plus").padding(.horizontal, Space.s16)
+            Label("library.create", systemImage: "plus").padding(.horizontal, Space.s8)
         }.buttonStyle(WorkspaceButtonStyle(selected: true)).accessibilityIdentifier("library.create")
         Button { replace(with: nil, canvas: true) } label: { WorkspaceIcon(key: "library.createCanvas", symbol: "infinity") }
             .buttonStyle(WorkspaceButtonStyle()).accessibilityIdentifier("library.createCanvas")
@@ -272,24 +289,22 @@ struct DocumentLibraryScreen: View {
             }
         }.font(.system(size: TextSize.body))
     }
-    private var documentRows: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.s4) {
-                if filtered.isEmpty {
-                    VStack(spacing: Space.s8) {
-                        Image(systemName: query.isEmpty ? (browseMode == "trash" ? "trash" : "doc.text") : "magnifyingglass")
-                            .font(.system(size: TextSize.title))
-                        Text(LocalizedStringKey(!query.isEmpty ? "workspace.noResults" : browseMode == "trash" ? "workspace.emptyTrash" : "library.empty"))
-                            .font(.system(size: TextSize.heading, weight: .medium))
-                        if query.isEmpty && browseMode != "trash" {
-                            Text("workspace.emptyHint").font(.system(size: TextSize.body))
-                        }
-                    }.foregroundColor(palette.secondary).multilineTextAlignment(.center)
-                        .padding(Space.s16).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.emptyArea)
-                        .accessibilityElement(children: .combine).accessibilityIdentifier("library.emptyState")
-                }
-                ForEach(filtered, id: \.id) { record in documentButton(record, card: false) }
+    private func documentRows(_ records: [DocumentRecord]) -> some View {
+        LazyVStack(alignment: .leading, spacing: Space.s4) {
+            if records.isEmpty {
+                VStack(spacing: Space.s8) {
+                    Image(systemName: query.isEmpty ? (browseMode == "trash" ? "trash" : "doc.text") : "magnifyingglass")
+                        .font(.system(size: TextSize.title))
+                    Text(LocalizedStringKey(!query.isEmpty ? "workspace.noResults" : browseMode == "trash" ? "workspace.emptyTrash" : "library.empty"))
+                        .font(.system(size: TextSize.heading, weight: .medium))
+                    if query.isEmpty && browseMode != "trash" {
+                        Text("workspace.emptyHint").font(.system(size: TextSize.body))
+                    }
+                }.foregroundColor(palette.secondary).multilineTextAlignment(.center)
+                    .padding(Space.s16).frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.emptyArea)
+                    .accessibilityElement(children: .combine).accessibilityIdentifier("library.emptyState")
             }
+            ForEach(records, id: \.id) { record in documentButton(record, card: false) }
         }
     }
     private func documentButton(_ record: DocumentRecord, card: Bool, connections: Int = 0) -> some View {
@@ -488,7 +503,7 @@ private struct DocumentSessionScreen: View {
             GeometryReader { area in
                 let reserved = focusedWriting ? minTouchTarget + Space.s8 : Space.none
                 let available = max(minTouchTarget, area.size.width - reserved - Space.s16)
-                let toolCount: CGFloat = toolsCollapsed ? 3 : editor.tool == .lasso ? 10 : 9
+                let toolCount: CGFloat = toolsCollapsed ? 3 : CGFloat(DrawingTool.allCases.count) + (editor.tool == .lasso ? 6 : 5)
                 let panelLength = (toolCount + 1) * minTouchTarget + Space.s8
                 let vertical = available < panelLength && area.size.height >= panelLength + Space.s16
                 PagedCanvas(editor: editor)
@@ -503,6 +518,7 @@ private struct DocumentSessionScreen: View {
                             else { HStack(spacing: Space.none) { tools } }
                         }
                         .padding(.leading, reserved)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toolsCollapsed)
                     }
                     .overlay {
                         if !toolsCollapsed && area.size.height >= 6 * minTouchTarget {
@@ -510,7 +526,14 @@ private struct DocumentSessionScreen: View {
                         }
                     }
                     .overlay {
-                        if !editor.isCanvas && !focusedWriting { FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) { pages } }
+                        if !editor.isCanvas && !focusedWriting {
+                            FloatingWorkspacePanel(name: "pages", x: 0.5, y: 1) {
+                                if available < 7 * minTouchTarget + Space.s8 {
+                                    ScrollView(.horizontal, showsIndicators: true) { pages }
+                                        .frame(width: max(minTouchTarget, available - minTouchTarget - Space.s8), height: minTouchTarget)
+                                } else { pages }
+                            }
+                        }
                     }
                     .overlay(alignment: .topLeading) {
                         if focusedWriting {
@@ -527,17 +550,23 @@ private struct DocumentSessionScreen: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        if pagesVisible && !editor.isCanvas {
-                            PagesSidebar(editor: editor) { pagesVisible = false }
-                                .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
-                                .padding(Space.s8).padding(.top, minTouchTarget + Space.s8)
+                        ZStack(alignment: .topTrailing) {
+                            if pagesVisible && !editor.isCanvas {
+                                PagesSidebar(editor: editor) { pagesVisible = false }
+                                    .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
+                                    .padding(Space.s8).padding(.top, minTouchTarget + Space.s8)
+                                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                            }
+                            if layersVisible {
+                                LayersSidebar(editor: editor) { layersVisible = false }
+                                    .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
+                                    .padding(Space.s8)
+                                    .padding(.top, minTouchTarget + Space.s8)
+                                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                            }
                         }
-                        if layersVisible {
-                            LayersSidebar(editor: editor) { layersVisible = false }
-                                .frame(width: min(WorkspaceMetrics.sidebar, area.size.width - Space.s16))
-                                .padding(Space.s8)
-                                .padding(.top, minTouchTarget + Space.s8)
-                        }
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: pagesVisible)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: layersVisible)
                     }
                     .overlay(alignment: .bottomLeading) {
                         if focusedWriting && editor.failed {
@@ -559,7 +588,6 @@ private struct DocumentSessionScreen: View {
         }
         }
         .background(palette.surface)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toolsCollapsed)
         .onAppear { pencilPaletteSerial = editor.pencilPaletteRequest }
         .sheet(isPresented: $paperSheet) { PaperChooser(editor: editor) }
         .sheet(isPresented: $pageSizeSheet) { PageSizeChooser(editor:editor) }
