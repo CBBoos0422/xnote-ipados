@@ -29,49 +29,10 @@ struct OriginalInkPreview: View {
     }
 }
 
-struct FormulaCalculation: Sendable {
-    let source: String
-    let argument: String
-    var value: String?
-    var insert: String?
-    var variable = false
-    var message: String?
-
-    static func make(_ source: String, argument: String) -> Self {
-        var result = Self(source:source,argument:argument)
-        var text = source.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !text.isEmpty, !text.hasPrefix(#"\plot{"#) else { return result }
-        if text.hasSuffix("=") { text.removeLast() }
-        guard !text.contains("="), !text.contains("≈"), !text.contains(";") else { return result }
-        let matrix = text.hasPrefix(#"\begin{bmatrix}"#)
-        do {
-            let answer: Double
-            if matrix {
-                answer = try OfflineMath.determinant(text)
-                text = #"\det("# + text + ")"
-            } else {
-                do { answer = try OfflineMath.evaluate(text) }
-                catch MathIssue.variable {
-                    result.variable = true
-                    guard let x = Double(argument), x.isFinite else { result.message = "math.badX"; return result }
-                    answer = try OfflineMath.evaluate(text,x:x)
-                    text += "  (x=" + argument + ")"
-                }
-            }
-            let number = OfflineMath.format(answer)
-            result.value = number
-            result.insert = text + " ≈ " + number
-        } catch MathIssue.domain { result.message = "math.domain" }
-          catch MathIssue.limit { result.message = "math.limit" }
-          catch { result.message = matrix ? "math.matrixHint" : "math.noValue" }
-        return result
-    }
-}
-
 struct MathControls: View {
     @Binding var source: String
     @Binding var argument: String
-    @Binding var calculation: FormulaCalculation?
+    let calculation: FormulaCalculation?
     private var isGraph: Bool { source.hasPrefix(#"\plot{"#) && source.hasSuffix("}") }
     private var result: FormulaCalculation? {
         guard let calculation, calculation.source == source, calculation.argument == argument else { return nil }
@@ -81,7 +42,8 @@ struct MathControls: View {
     var body: some View {
         VStack(alignment:.leading,spacing:Space.s4) {
             HStack(spacing:Space.s8) {
-                if result?.variable == true {
+                // 输入过程中结果会暂时失效，保留输入框和键盘焦点直到公式本身改变。
+                if calculation?.source == source && calculation?.variable == true {
                     Text("x =")
                     TextField("x",text:$argument).textFieldStyle(.roundedBorder)
                         .frame(maxWidth:WorkspaceMetrics.thumbnailWidth).accessibilityIdentifier("math.x")

@@ -754,6 +754,9 @@ private struct DocumentSessionScreen: View {
                 Button("test.replay") { editor.testInkReplay += 1 }.accessibilityIdentifier("test.inkReplay")
                 Button("Cancel replay") { editor.testInkCancel += 1 }.accessibilityIdentifier("test.inkCancel")
                 Text(editor.testInkEvidence()).accessibilityIdentifier("test.inkEvidence")
+                if ProcessInfo.processInfo.arguments.contains("--math-ink-ui-testing") {
+                    Text(editor.testFormulaSource()).accessibilityIdentifier("test.formulaSource")
+                }
                 if ProcessInfo.processInfo.arguments.contains("--pencil-ui-testing") {
                     Button("Pencil down") { editor.testPencilPhase = 1 }.accessibilityIdentifier("test.pencilDown")
                     Button("Pencil up") { editor.testPencilPhase = 2 }.accessibilityIdentifier("test.pencilUp")

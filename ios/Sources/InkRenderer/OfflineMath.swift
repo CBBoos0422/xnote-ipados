@@ -3,6 +3,45 @@ import ClassroomMath
 
 public enum MathIssue: Error, Sendable, Equatable { case syntax, domain, limit, variable }
 
+public struct FormulaCalculation: Sendable {
+    public let source: String
+    public let argument: String
+    public var value: String?
+    public var insert: String?
+    public var variable = false
+    public var message: String?
+
+    public static func make(_ source: String, argument: String) -> Self {
+        var result = Self(source:source,argument:argument)
+        var text = source.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !text.isEmpty, !text.hasPrefix(#"\plot{"#) else { return result }
+        if text.hasSuffix("=") { text.removeLast() }
+        guard !text.contains("="), !text.contains("≈"), !text.contains(";") else { return result }
+        let matrix = text.hasPrefix(#"\begin{bmatrix}"#)
+        do {
+            let answer: Double
+            if matrix {
+                answer = try OfflineMath.determinant(text)
+                text = #"\det("# + text + ")"
+            } else {
+                do { answer = try OfflineMath.evaluate(text) }
+                catch MathIssue.variable {
+                    result.variable = true
+                    guard let x = Double(argument), x.isFinite else { result.message = "math.badX"; return result }
+                    answer = try OfflineMath.evaluate(text,x:x)
+                    text += "  (x=" + argument + ")"
+                }
+            }
+            let number = OfflineMath.format(answer)
+            result.value = number
+            result.insert = text + " ≈ " + number
+        } catch MathIssue.domain { result.message = "math.domain" }
+          catch MathIssue.limit { result.message = "math.limit" }
+          catch { result.message = matrix ? "math.matrixHint" : "math.noValue" }
+        return result
+    }
+}
+
 public struct InkReading: Sendable {
     public let strokes: [[CGPoint]]
     public let source: String

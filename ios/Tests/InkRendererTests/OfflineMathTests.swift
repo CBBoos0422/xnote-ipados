@@ -2,6 +2,22 @@ import XCTest
 import InkRenderer
 
 final class OfflineMathTests: XCTestCase {
+    func testCorrectionSubstitutionAndResultInsertion() throws {
+        let result = FormulaCalculation.make("1+1=",argument:"1")
+        XCTAssertEqual(result.insert,"1+1 ≈ 2")
+        XCTAssertNil(FormulaCalculation.make(try XCTUnwrap(result.insert),argument:"1").insert)
+        let substituted = FormulaCalculation.make("2x+1",argument:"-12")
+        XCTAssertTrue(substituted.variable)
+        XCTAssertEqual(substituted.value,"-23")
+        XCTAssertNotNil(try MathExpression.render(try XCTUnwrap(substituted.insert)))
+        let determinant = FormulaCalculation.make(#"\begin{bmatrix}1&2\\3&4\end{bmatrix}"#,argument:"")
+        XCTAssertEqual(determinant.value,"-2")
+        XCTAssertNotNil(try MathExpression.render(try XCTUnwrap(determinant.insert)))
+        XCTAssertNil(FormulaCalculation.make("2x",argument:"").insert)
+        XCTAssertNil(FormulaCalculation.make("x",argument:"inf").insert)
+        XCTAssertNil(FormulaCalculation.make("x=1",argument:"2").insert)
+        XCTAssertNil(FormulaCalculation.make("1+?",argument:"1").insert)
+    }
     func testLassoJSONAndTemplateRecognition() throws {
         let lines = [[355,410,360,590],[510,500,661,495],[590,425,587,570],[817,407,812,595]]
         let input = lines.map { p in

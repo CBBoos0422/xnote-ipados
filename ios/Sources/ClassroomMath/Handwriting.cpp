@@ -119,6 +119,21 @@ std::string classify(const Ink &ink,double scale) {
 
 struct Token { Bounds bounds; std::string text; };
 
+// 根号的钩尖低于起笔，随后升到顶横。按笔迹几何包围的范围收取被开方项。
+bool radical(Stroke stroke, double &start) {
+    const auto b=box(stroke);
+    if (stroke.size()<4 || b.width()<b.height()*.6 || b.height()<=0) return false;
+    if (stroke.front().x>stroke.back().x) std::reverse(stroke.begin(),stroke.end());
+    const auto hook=std::max_element(stroke.begin(),stroke.end(),[](Point a,Point z){return a.y<z.y;});
+    if (hook==stroke.begin() || hook==stroke.end()-1 || hook->x>b.cx() ||
+        stroke.front().y < b.top+b.height()*.25 || stroke.front().y > b.top+b.height()*.85) return false;
+    auto roof=std::find_if(hook,stroke.end(),[&](Point p) {return p.y<b.top+b.height()*.12;});
+    if (roof==stroke.end() || roof->x<=hook->x || roof->x>b.left+b.width()*.72) return false;
+    if (std::any_of(roof,stroke.end(),[&](Point p){return p.y>b.top+b.height()*.2;})) return false;
+    start=roof->x;
+    return true;
+}
+
 std::string read(Ink ink, int depth) {
     if (depth>5 || ink.empty()) return "?";
     std::vector<Token> tokens;
@@ -126,6 +141,21 @@ std::string read(Ink ink, int depth) {
     std::stable_sort(ink.begin(),ink.end(),[](const Stroke &a,const Stroke &b) { return box(a).width()>box(b).width(); });
     for (size_t i=0;i<ink.size();) {
         const auto line=box(ink[i]);
+        double start=0;
+        if (radical(ink[i],start)) {
+            Ink inside, outside;
+            for (size_t j=0;j<ink.size();++j) if (j!=i) {
+                const auto b=box(ink[j]);
+                if (b.cx()>start && b.cx()<line.right && b.cy()>line.top && b.cy()<line.bottom)
+                    inside.push_back(ink[j]);
+                else outside.push_back(ink[j]);
+            }
+            if (!inside.empty()) {
+                tokens.push_back({line,"\\sqrt{"+read(inside,depth+1)+"}"});
+                ink=std::move(outside); i=0;
+                continue;
+            }
+        }
         if (!line.bar()) { ++i; continue; }
         Ink above,below,others;
         bool crosses=false;

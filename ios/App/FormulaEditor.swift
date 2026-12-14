@@ -126,7 +126,10 @@ private struct FormulaSource: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: UITextView, context: Context) {
-        if view.markedTextRange == nil && view.text != source { view.text = source }
+        if view.markedTextRange == nil && view.text != source {
+            view.text = source
+            view.selectedRange = NSRange(location:source.utf16.count,length:0)
+        }
     }
 }
 
@@ -170,10 +173,11 @@ struct FormulaEditor: View {
                         } else {
                             Text(LocalizedStringKey(draft.source.isEmpty ? "math.hint" : "math.invalid")).foregroundColor(.black)
                         }
-                    }.frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.header, maxHeight: WorkspaceMetrics.pagePreviewHeight)
+                    }.frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.header,
+                            maxHeight: draft.source.hasPrefix(#"\plot{"#) ? WorkspaceMetrics.sidebar : WorkspaceMetrics.pagePreviewHeight)
                         .padding(Space.s8).background(Color.white)
                     FormulaSource(source: $draft.source, input: input).frame(height: WorkspaceMetrics.header).disabled(waiting)
-                    MathControls(source: $draft.source, argument: $argument, calculation: $calculation)
+                    MathControls(source: $draft.source, argument: $argument, calculation: calculation)
                         .disabled(waiting)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: minTouchTarget))],spacing: Space.s4) {
                         ForEach(keys.indices, id:\.self) { i in
@@ -226,7 +230,7 @@ struct FormulaEditor: View {
                 if draft.source.isEmpty { draft.source = candidate.source }
             } catch { if !Task.isCancelled { readError = true } }
         }
-        .task(id: "\(argument):\(draft.source)") {
+        .task(id: [argument,draft.source]) {
             let source = draft.source, x = argument
             do { try await Task.sleep(nanoseconds:140_000_000) } catch { return }
             let value = await Task.detached(priority:.userInitiated) { FormulaCalculation.make(source, argument:x) }.value

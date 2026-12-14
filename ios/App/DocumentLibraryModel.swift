@@ -448,6 +448,16 @@ final class EditingDocument: ObservableObject {
     @Published var testInkReplay = 0
     @Published var testInkCancel = 0
     @Published var testPencilPhase = 0
+    func testFormulaSource() -> String {
+        guard let page = try? currentPage() else { return "error" }
+        for index in (0..<page.itemCount).reversed() {
+            guard let item = try? page.item(index:index), item.propertyJSON(name:"xnotes_math") == "1",
+                  let raw = item.propertyJSON(name:"text"),
+                  let source = try? JSONDecoder().decode(String.self, from:Data(raw.utf8)) else { continue }
+            return source
+        }
+        return "none"
+    }
     func testInkEvidence() -> String {
         guard let page = try? session.snapshot.document.page(index: pageIndex) else { return "error" }
         var samples = 0, predictionPoints = 0, correctedPoints = 0
