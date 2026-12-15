@@ -14,24 +14,34 @@ final class LibraryManagementTests: XCTestCase {
         return app
     }
 
-    @MainActor private func captureGuide(_ name: String) {
+    @MainActor private func captureGuide(_ name: String, in app: XCUIApplication, page: String, title: String) {
+        let heading = app.staticTexts["guide.\(page)"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.label, title)
+        for row in 0..<3 {
+            let tip = app.staticTexts["guide.\(page).tip.\(row)"]
+            XCTAssertTrue(tip.waitForExistence(timeout: 5))
+            XCTAssertFalse(tip.label.isEmpty || tip.label.hasPrefix("guide."), tip.label)
+        }
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
 
     @MainActor func testFirstNoteGuideAndLibraryReplay() {
         continueAfterFailure = false
-        let app = firstLaunch(language: ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en")
-        captureGuide("29-first-note")
+        let language = ProcessInfo.processInfo.environment["TEST_LANGUAGE"] ?? "en"
+        let app = firstLaunch(language: language)
+        let chinese = language == "zh-Hans"
+        captureGuide("29-first-note", in: app, page: "start", title: chinese ? "写下第一篇笔记" : "Your first note")
         app.buttons["guide.next"].tap()
         XCTAssertTrue(app.buttons["guide.back"].waitForExistence(timeout: 5))
-        captureGuide("30-writing-guide")
+        captureGuide("30-writing-guide", in: app, page: "write", title: chinese ? "给书写留出空间" : "Make room to write")
         app.buttons["guide.back"].tap()
         XCTAssertFalse(app.buttons["guide.back"].exists)
         app.buttons["guide.next"].tap()
         app.buttons["guide.next"].tap()
         XCTAssertTrue(app.buttons["guide.finish"].waitForExistence(timeout: 5))
-        captureGuide("31-classroom-guide")
+        captureGuide("31-classroom-guide", in: app, page: "class", title: chinese ? "在课上作图和写公式" : "From sketch to graph")
         app.buttons["guide.finish"].tap()
         XCTAssertTrue(app.buttons["library.create"].waitForExistence(timeout: 15))
         app.terminate(); app.launch()
@@ -47,7 +57,7 @@ final class LibraryManagementTests: XCTestCase {
         continueAfterFailure = false
         let app = firstLaunch(language: "zh-Hans")
         XCTAssertEqual(app.buttons["guide.next"].label, "继续")
-        captureGuide("32-guide-zh")
+        captureGuide("32-guide-zh", in: app, page: "start", title: "写下第一篇笔记")
         app.terminate(); app.launch()
         XCTAssertTrue(app.buttons["guide.skip"].waitForExistence(timeout: 20))
         app.buttons["guide.skip"].tap()

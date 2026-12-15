@@ -35,6 +35,7 @@ enum WorkspaceMetrics {
     static let noteCardWidth: CGFloat = 240
     static let noteCardHeight: CGFloat = 184
     static let guideWidth: CGFloat = 540
+    static let guideHeight: CGFloat = 820
     static let guideArtHeight: CGFloat = 216
     static let graphNodeWidth: CGFloat = 116
     static let graphNodeHeight: CGFloat = 96

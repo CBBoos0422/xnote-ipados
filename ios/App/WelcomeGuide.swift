@@ -56,7 +56,7 @@ struct WelcomeGuide: View {
                 .accessibilityIdentifier(last ? "guide.finish" : "guide.next")
             }
         }
-        .frame(maxWidth: WorkspaceMetrics.guideWidth)
+        .frame(maxWidth: WorkspaceMetrics.guideWidth, maxHeight: WorkspaceMetrics.guideHeight)
         .padding(Space.s16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundColor(palette.ink).background(palette.paper.ignoresSafeArea())
@@ -77,7 +77,7 @@ struct WelcomeGuide: View {
                             .frame(height: min(WorkspaceMetrics.guideArtHeight, area.size.height / 3))
                             .accessibilityHidden(true)
                     }
-                    Text(LocalizedStringKey("guide.\(lesson.name).title"))
+                    Text(verbatim: lesson.text("title"))
                         .font(.largeTitle.bold()).multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("guide.\(lesson.name)")
@@ -88,8 +88,9 @@ struct WelcomeGuide: View {
                                     .font(.title2).frame(width: minTouchTarget, height: minTouchTarget)
                                     .background(palette.surface, in: RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius, style: .continuous))
                                     .accessibilityHidden(true)
-                                Text(LocalizedStringKey("guide.\(lesson.name).\(row)"))
+                                Text(verbatim: lesson.text(String(row)))
                                     .font(.body).fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("guide.\(lesson.name).tip.\(row)")
                             }
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -104,6 +105,12 @@ struct WelcomeGuide: View {
         let name: String
         let icons: [String]
         init(_ name: String, _ icons: String...) { self.name = name; self.icons = icons }
+
+        // 先构建普通字符串，再按完整键查表。直接插值到 LocalizedStringKey 会查找带占位符的格式串。
+        func text(_ field: String) -> String {
+            let key = "guide.\(name).\(field)"
+            return NSLocalizedString(key, comment: "")
+        }
     }
 }
 
