@@ -21,11 +21,11 @@ struct WorkspaceButtonStyle: ButtonStyle {
             .frame(minWidth: minTouchTarget, minHeight: minTouchTarget)
             .foregroundColor(selected ? palette.paper : palette.ink)
             .background(selected ? palette.ink : configuration.isPressed ? palette.line : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
-            .contentShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius))
+            .clipShape(RoundedRectangle(cornerRadius: WorkspaceMetrics.controlRadius, style: .continuous))
+            .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.35)
-            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.94 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.975 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: configuration.isPressed ? 0.08 : 0.16), value: configuration.isPressed)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: selected)
     }
 }
@@ -139,5 +139,9 @@ struct FloatingWorkspacePanel<Content: View>: View {
         if length - point <= margin { return 1 }
         return Double(point / length)
     }
-    private func reset() { x = defaultX; y = defaultY }
+    private func reset() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.9)) {
+            x = defaultX; y = defaultY
+        }
+    }
 }

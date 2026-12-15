@@ -175,12 +175,26 @@ private struct PaperSample: View {
 
 struct BrushSettings: View {
     @State private var hex = ""
+    @State private var contentHeight: CGFloat = 0
     @AppStorage("brush.favorites") private var presets = Data()
     @ObservedObject var editor: EditingDocument
     var colorsOnly = false
     @Environment(\.colorScheme) private var scheme
     private var palette: WorkspacePalette { WorkspacePalette(dark: scheme == .dark) }
     var body: some View {
+        ScrollView {
+            controls
+                .background(GeometryReader { proxy in
+                    Color.clear.onAppear { contentHeight = proxy.size.height }
+                        .onChange(of: proxy.size.height) { contentHeight = $0 }
+                })
+        }
+        .frame(idealWidth: WorkspaceMetrics.brushPanel, maxWidth: WorkspaceMetrics.brushPanel,
+               idealHeight: contentHeight > 0 ? contentHeight : nil,
+               maxHeight: contentHeight > 0 ? contentHeight : nil)
+        .background(palette.paper)
+    }
+    private var controls: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
             Text(LocalizedStringKey(colorsOnly ? "brush.color" : "tool." + editor.tool.rawValue)).font(.system(size: TextSize.heading, weight: .semibold))
             if !colorsOnly && editor.tool == .lasso {
@@ -192,7 +206,7 @@ struct BrushSettings: View {
                 Toggle("eraser.markers", isOn: $editor.markerEraseOnly)
                 Toggle("eraser.color", isOn: $editor.matchInkColor)
                 if editor.matchInkColor {
-                    HStack {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: minTouchTarget), spacing: Space.none)]) {
                         ForEach(InkColor.allCases,id:\.rawValue) { color in
                             Button { editor.brushColor = color } label: {
                                 Circle().fill(color.color).frame(width:Space.s24,height:Space.s24)
@@ -255,7 +269,7 @@ struct BrushSettings: View {
             }
             if colorsOnly || (editor.tool != .eraser && editor.tool != .lasso) {
                 Text("brush.color")
-                HStack(spacing: Space.none) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: minTouchTarget), spacing: Space.none)]) {
                     ForEach(InkColor.allCases, id: \.rawValue) { color in
                         Button { editor.brushColor = color } label: {
                             Circle().fill(color.color).frame(width: WorkspaceMetrics.inkSwatch, height: WorkspaceMetrics.inkSwatch)
@@ -278,7 +292,7 @@ struct BrushSettings: View {
                         .disableAutocorrection(true)
                     Button("common.ok") {
                         if let color = InkColor(rawValue: hex) { editor.brushColor = color; hex = "" }
-                    }.disabled(InkColor(rawValue: hex) == nil)
+                    }.buttonStyle(WorkspaceButtonStyle()).disabled(InkColor(rawValue: hex) == nil)
                     if editor.tool == .pen || editor.tool == .highlighter {
                         Button {
                             let pen = BrushPreset(editor)

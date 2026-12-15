@@ -18,11 +18,20 @@ final class ClassroomMathTests: XCTestCase {
         count("0",0)
         let replay = app.buttons["test.inkReplay"]
         replay.tap(); count("4",0)
-        app.buttons["tool.lasso"].tap(); replay.tap()
+        app.buttons["tool.lasso"].tap()
+        let recognize = app.buttons["math.recognizeSelection"]
+        XCTAssertTrue(recognize.waitForExistence(timeout: 5))
+        XCTAssertFalse(recognize.isEnabled)
+        let frame = recognize.frame
+        XCTAssertGreaterThanOrEqual(frame.width, 56)
+        XCTAssertGreaterThanOrEqual(frame.height, 56)
+        replay.tap()
         expectation(for:NSPredicate(format:"label == '4'"),evaluatedWith:app.staticTexts["test.selectionEvidence"])
         waitForExpectations(timeout:15)
-        app.buttons["selection.actions"].tap()
-        app.buttons["math.recognize"].tap()
+        XCTAssertTrue(recognize.isEnabled && recognize.isHittable)
+        XCTAssertEqual(recognize.frame, frame)
+        recognize.tap()
+        XCTAssertTrue(app.textViews["math.source"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["math.result"].waitForExistence(timeout:15))
         XCTAssertEqual(app.staticTexts["math.result"].label,"≈ 2")
         XCTAssertEqual(app.textViews["math.source"].value as? String,"1+1")

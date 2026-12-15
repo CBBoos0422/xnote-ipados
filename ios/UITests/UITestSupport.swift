@@ -5,6 +5,7 @@ import XCTest
 func prepareUITestApp(_ app: XCUIApplication) {
     XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["TEST_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
     app.launchEnvironment["MTL_DEBUG_LAYER"] = "1"
+    app.launchEnvironment["XNOTES_SKIP_GUIDE"] = "1"
 }
 
 /// 通过用户可见的清空按钮替换名称，独立验证清空、空名称禁用和真实键盘输入。

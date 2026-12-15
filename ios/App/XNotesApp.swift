@@ -2,9 +2,35 @@ import SwiftUI
 
 @main
 struct XNotesApp: App {
-    init() { _ = CanvasRenderingResources.shared }
+    init() {
+        #if XNOTES_UI_TESTING
+        if ProcessInfo.processInfo.environment["XNOTES_RESET_GUIDE"] == "1" {
+            UserDefaults.standard.removeObject(forKey: "welcome.completed")
+        }
+        #endif
+        _ = CanvasRenderingResources.shared
+    }
     var body: some Scene {
-        WindowGroup { ProbeRootScreen() }
+        WindowGroup { LaunchScreen() }
+    }
+}
+
+/// 在载入文档库前展示引导，避免与恢复弹窗争抢展示位置。只有明确完成或跳过才记住选择。
+private struct LaunchScreen: View {
+    @AppStorage("welcome.completed") private var completed = false
+    private var showGuide: Bool {
+        #if XNOTES_UI_TESTING
+        if ProcessInfo.processInfo.environment["XNOTES_SKIP_GUIDE"] == "1" { return false }
+        #endif
+        return !completed && !ProcessInfo.processInfo.arguments.contains("--probe-ui")
+    }
+
+    var body: some View {
+        if showGuide {
+            WelcomeGuide { completed = true }
+        } else {
+            ProbeRootScreen()
+        }
     }
 }
 
