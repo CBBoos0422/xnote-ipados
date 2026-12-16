@@ -23,6 +23,23 @@ void ink(std::string expected,std::vector<XNInkPoint> points) {
     check(status==XNMathOK && result==expected,expected+" after scaling and translation read as "+result);
 }
 int main() {
+    double result=0, roots[16]={};
+    size_t count=0;
+    check(xn_roots("x^2=2",-3,3,roots,16,&count)==0 && count==2 &&
+          std::abs(roots[0]+std::sqrt(2.0))<1e-10 && std::abs(roots[1]-std::sqrt(2.0))<1e-10,"quadratic roots");
+    check(xn_roots("(x-1.31)^2",-3,3,roots,16,&count)==0 && count==1 && std::abs(roots[0]-1.31)<1e-8,"double root");
+    check(xn_roots("x^2-1",-1,1,roots,16,&count)==0 && count==2,"endpoints");
+    check(xn_roots("1/(x-0.123)",-1,1,roots,16,&count)==0 && !count,"pole is not root");
+    check(xn_roots("x^2+1",-2,2,roots,16,&count)==0 && !count,"no real roots");
+    check(xn_roots("x=x",-1,1,roots,16,&count)==XNMathDomain,"identity");
+    check(xn_roots("x^2=1",-2,2,roots,1,&count)==XNMathLimit && !count,"root output limit");
+    check(xn_derivative("x^3",2,&result)==0 && std::abs(result-12)<1e-7,"cubic derivative");
+    check(xn_derivative("sin(x)",0,&result)==0 && std::abs(result-1)<1e-7,"sine derivative");
+    check(xn_derivative("abs(x)",0,&result)==XNMathDomain,"cusp");
+    check(xn_integral("x^2",0,3,&result)==0 && std::abs(result-9)<1e-8,"integral");
+    check(xn_integral("sin(x)",std::acos(-1.0),0,&result)==0 && std::abs(result+2)<1e-8,"reversed integral");
+    check(xn_integral("1/x",-1,1,&result)!=0,"singular integral");
+    check(xn_integral("x++",0,1,&result)==XNMathSyntax,"malformed integral");
     value("-2^2+3*4",8);
     value("2^{-2}",.25);
     value("2^3^2",512);

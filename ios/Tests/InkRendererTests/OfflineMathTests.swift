@@ -2,6 +2,21 @@ import XCTest
 import InkRenderer
 
 final class OfflineMathTests: XCTestCase {
+    func testCalculusCanBeInsertedAndRendered() throws {
+        let cases: [(Calculus.Operation, String, String, String, Double)] = [
+            (.roots, "2x+1=5", "-3", "3", 2),
+            (.derivative, "x^2", "3", "", 6),
+            (.integral, "sin(x)", "0", "π", 2)
+        ]
+        for (op, source, a, b, expected) in cases {
+            let output = try XCTUnwrap(Calculus(source:source, operation:op, lower:a, upper:b).calculate())
+            let number = try XCTUnwrap(output.components(separatedBy:" ≈ ").last.flatMap { Double($0) })
+            XCTAssertEqual(number, expected, accuracy: 1e-7)
+            _ = try MathExpression.render(output)
+        }
+        XCTAssertNil(try Calculus(source:"x^2+1", operation:.roots, lower:"-5", upper:"5").calculate())
+        XCTAssertThrowsError(try Calculus(source:"abs(x)",operation:.derivative,lower:"0",upper:"1").calculate())
+    }
     func testCorrectionSubstitutionAndResultInsertion() throws {
         let result = FormulaCalculation.make("1+1=",argument:"1")
         XCTAssertEqual(result.insert,"1+1 ≈ 2")

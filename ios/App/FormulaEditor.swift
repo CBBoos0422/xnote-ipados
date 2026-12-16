@@ -187,6 +187,9 @@ struct FormulaEditor: View {
                     }
                     .disabled(waiting)
                     Button("math.copy") { UIPasteboard.general.string = draft.source }.disabled(draft.source.isEmpty)
+                    if !draft.source.hasPrefix(#"\plot{"#) {
+                        CalculusControls(source: $draft.source).disabled(waiting)
+                    }
                 }
                 Section {
                     Stepper("\(Int(draft.size)) pt", value: $draft.size, in: 6...144)
