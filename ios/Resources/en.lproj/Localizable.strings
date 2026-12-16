@@ -308,6 +308,15 @@
 "draft.laser" = "Laser pointer";
 "guide.open" = "Getting started";
 "guide.skip" = "Skip";
+"brush.nib.pencil" = "Pencil";
+"brush.nib.pencil.hint" = "Start tilted for broad, light shading. Pressure varies within each stroke.";
+"brush.nib.speed" = "Speed";
+"brush.nib.speed.hint" = "Write faster for a thinner line.";
+"brush.nib.taper" = "Taper";
+"brush.nib.taper.hint" = "Long strokes finish in a fine tip.";
+"brush.nib.dashed" = "Dashed";
+"brush.nib.dashed.hint" = "Dash spacing follows the pen width.";
+"brush.stabilizer" = "Smoothing";
 "math.x" = "Point x";
 "analysis.title" = "Equations & calculus";
 "analysis.roots" = "Roots";

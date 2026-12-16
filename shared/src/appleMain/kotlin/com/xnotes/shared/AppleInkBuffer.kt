@@ -57,6 +57,18 @@ class AppleInkBuffer {
         }
     }
 
+    @Throws(IllegalArgumentException::class)
+    fun suffix(samples: SampleBatch, start: Int): SampleBatch {
+        require(start in 0..samples.count)
+        val output = DoubleArray((samples.count - start) * 4)
+        for (i in start until samples.count) {
+            val j = (i - start) * 4
+            output[j] = samples.x(i); output[j+1] = samples.y(i)
+            output[j+2] = samples.pressure(i); output[j+3] = samples.time(i)
+        }
+        return SampleBatch(output)
+    }
+
     /** 仅用于不可变、已完成笔画的后台重建；实时输入采用 WetRibbon 增量路径。 */
     @Throws(IllegalArgumentException::class)
     fun finishedGeometry(samples: SampleBatch, width: Double, highlighter: Boolean, smoothScale: Double): NSData =
@@ -64,14 +76,18 @@ class AppleInkBuffer {
 
     @Throws(IllegalArgumentException::class)
     fun configuredGeometry(samples: SampleBatch, width: Double, pressureEnabled: Boolean, minimumFactor: Double,
-                           directionStrength: Double, straight: Boolean, smoothScale: Double, holdEnds: Boolean, finished: Boolean): NSData {
+                           directionStrength: Double, straight: Boolean, smoothScale: Double, holdEnds: Boolean, finished: Boolean,
+                           speedStrength: Double = 0.0, speedScale: Double = 1.0,
+                           taperEnabled: Boolean = false, taperMinimum: Double = 0.0): NSData {
+        require(speedScale.isFinite() && speedScale > 0 && speedStrength in 0.0..1.0 && taperMinimum in 0.0..1.0)
         require(width.isFinite() && width > 0 && smoothScale.isFinite() && smoothScale > 0)
         require(minimumFactor.isFinite() && minimumFactor in 0.0..1.0 && directionStrength.isFinite() && directionStrength >= 0)
         val n = samples.count
         val geometry = StrokeEngine.build(
             DoubleArray(n) { samples.x(it) }, DoubleArray(n) { samples.y(it) },
-            DoubleArray(n) { samples.pressure(it) }, null, width, pressureEnabled,
-            minimumFactor, directionStrength, smooth = !straight, holdEnds = holdEnds, finished = finished, smoothScale = smoothScale,
+            DoubleArray(n) { samples.pressure(it) }, if (speedStrength > 0) DoubleArray(n) { samples.time(it) } else null, width, pressureEnabled,
+            minimumFactor, directionStrength, speedStrength, taperEnabled, taperMinimum, speedScale,
+            smooth = !straight, holdEnds = holdEnds, finished = finished, smoothScale = smoothScale,
         )
         val output = FloatArray(n * 3)
         for (i in 0 until n) {
@@ -87,12 +103,12 @@ class AppleInkBuffer {
 
 /** 一个串行绘制工作队列拥有一条实时笔画；不与 UI 主线程共享此可变实例。 */
 @OptIn(ExperimentalForeignApi::class)
-class AppleLiveInk @Throws(IllegalArgumentException::class) constructor(width: Double, brush: InkBrush, smoothScale: Double) {
+class AppleLiveInk @Throws(IllegalArgumentException::class) constructor(width: Double, private val brush: InkBrush, private val smoothScale: Double) {
     private val ribbon: WetRibbon
     private var elapsed = 0.0
     init {
         require(width.isFinite() && width > 0 && smoothScale.isFinite() && smoothScale > 0)
-        ribbon = WetRibbon(width, brush.pressureEnabled, brush.minimumFactor, brush.directionStrength, 0.0, 1.0, true, brush.holdEnds, smoothScale)
+        ribbon = WetRibbon(width, brush.pressureEnabled, brush.minimumFactor, brush.directionStrength, brush.speedStrength, brush.speedScale, true, brush.holdEnds, smoothScale)
     }
     @Throws(IllegalArgumentException::class)
     fun append(data: NSData) {
@@ -105,9 +121,14 @@ class AppleLiveInk @Throws(IllegalArgumentException::class) constructor(width: D
     /** 每帧至多调用一次；一次复制整条显示快照，不逐点跨语言。后续优化可只上传未稳定尾部。 */
     fun geometry(): NSData {
         val output = FloatArray(ribbon.pointCount * 3)
+        val taper = if (brush.taperEnabled) {
+            val arc = DoubleArray(ribbon.pointCount)
+            for (i in 1 until arc.size) arc[i] = arc[i-1] + kotlin.math.hypot(ribbon.cx(i)-ribbon.cx(i-1), ribbon.cy(i)-ribbon.cy(i-1))
+            StrokeEngine.taperFactors(arc, brush.taperMinimum, smoothScale)
+        } else null
         for (i in 0 until ribbon.pointCount) {
             output[i * 3] = ribbon.cx(i).toFloat(); output[i * 3 + 1] = ribbon.cy(i).toFloat()
-            output[i * 3 + 2] = ribbon.hw(i).toFloat()
+            output[i * 3 + 2] = (ribbon.hw(i) * (taper?.get(i) ?: 1.0)).toFloat()
         }
         return if (output.isEmpty()) NSData() else output.usePinned {
             NSData.create(bytes = it.addressOf(0), length = (output.size * 4).toULong())

@@ -156,6 +156,9 @@ final class EditingDocument: ObservableObject {
     }
     @Published var penColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.penColor") ?? "") ?? .black
     @Published var markerColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.markerColor") ?? "") ?? .black
+    @Published var stabilizer = min(2.0, max(0.0, UserDefaults.standard.object(forKey: "brush.stabilizer") as? Double ?? 1)) {
+        didSet { UserDefaults.standard.set(stabilizer, forKey: "brush.stabilizer") }
+    }
     @Published var penNib: PenNib = PenNib(rawValue: UserDefaults.standard.string(forKey: "brush.penNib") ?? "") ?? .pressure {
         didSet { UserDefaults.standard.set(penNib.rawValue, forKey: "brush.penNib") }
     }

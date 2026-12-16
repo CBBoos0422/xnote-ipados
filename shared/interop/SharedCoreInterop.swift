@@ -51,18 +51,19 @@ struct SharedCoreInterop {
         let live = try AppleLiveInk(width: 3, brush: InkBrush(kind: "pressure", opacity: 0.9), smoothScale: 1)
         try live.append(data: packedData)
         precondition(live.geometry() == geometry)
-        let straight = try bridge.configuredGeometry(samples: bridged, width: 3, pressureEnabled: false, minimumFactor: 1, directionStrength: 0, straight: true, smoothScale: 1, holdEnds: true, finished: true)
+        let straight = try bridge.configuredGeometry(samples: bridged, width: 3, pressureEnabled: false, minimumFactor: 1, directionStrength: 0, straight: true, smoothScale: 1, holdEnds: true, finished: true, speedStrength: 0, speedScale: 1, taperEnabled: false, taperMinimum: 0)
         _ = coordinates.withUnsafeMutableBytes { straight.copyBytes(to: $0) }
         precondition(coordinates[3] == 55 && coordinates[2] == 1.5 && coordinates[5] == 1.5)
         print("PASS: copied Apple sample buffers, invalid batch errors and incremental pen geometry")
-        for kind in ["uniform", "calligraphy", "highlighter"] {
+        for kind in ["uniform", "calligraphy", "highlighter", "dashed", "speed", "taper", "pencil"] {
             let brush = try InkBrush(kind: kind, opacity: 0.25)
             let styled = try codec.styledStrokeJSONAtScale(samples: bridged, width: 6, brush: brush, layerId: "default", argb: -16777216, smoothScale: 1)
             let item = try note.appendItem(pageIndex: 0, itemJSON: styled).page(index: 0).item(index: 0)
             let restored = try bridge.documentSamples(item: item)
             let dry = try bridge.configuredGeometry(samples: restored, width: 6, pressureEnabled: brush.pressureEnabled,
                 minimumFactor: brush.minimumFactor, directionStrength: brush.directionStrength, straight: false,
-                smoothScale: 1, holdEnds: brush.holdEnds, finished: true)
+                smoothScale: 1, holdEnds: brush.holdEnds, finished: true, speedStrength: brush.speedStrength,
+                speedScale: brush.speedScale, taperEnabled: brush.taperEnabled, taperMinimum: brush.taperMinimum)
             let wet = try AppleLiveInk(width: 6, brush: brush, smoothScale: 1)
             try wet.append(data: bridge.packed(samples: restored))
             precondition(!dry.isEmpty && wet.geometry().count == dry.count)

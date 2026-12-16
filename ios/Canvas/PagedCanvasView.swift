@@ -411,6 +411,8 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     }
     func showFailure() { failure.isHidden = false; accessibilityValue = "error" }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.setNeedsDisplay() }
+    private var drawableRetries = 0
+    private var retryScheduled = false
     func draw(in view: MTKView) {
         if inFlight >= 3 { drawDeferred = true; return }
         guard let frameData, let renderer, let commands, let viewport, bounds.width > 0, bounds.height > 0,
@@ -419,8 +421,18 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             #if XNOTES_UI_TESTING
             NSLog("Canvas draw deferred: frame=%d renderer=%d queue=%d viewport=%d window=%d size=%@", frameData != nil, renderer != nil, commands != nil, viewport != nil, window != nil, String(describing: bounds.size))
             #endif
+            if window != nil, frameData != nil, viewport != nil, !bounds.isEmpty, !retryScheduled, drawableRetries < 6 {
+                drawableRetries += 1
+                retryScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                    guard let self else { return }
+                    self.retryScheduled = false
+                    if self.window != nil && self.drawableRetries > 0 { self.metal.setNeedsDisplay() }
+                }
+            }
             return
         }
+        drawableRetries = 0
         let scale = viewport.scale, offset = viewport.offset
         let transform = SIMD4<Float>(Float(2 * scale / bounds.width), Float(-2 * scale / bounds.height), Float(2 * offset.x / bounds.width - 1), Float(1 - 2 * offset.y / bounds.height))
         do {

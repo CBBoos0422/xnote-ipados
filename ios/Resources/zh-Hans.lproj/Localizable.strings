@@ -308,6 +308,15 @@
 "paper.height" = "高度（毫米）";
 "guide.open" = "使用教程";
 "guide.skip" = "跳过";
+"brush.nib.pencil" = "铅笔";
+"brush.nib.pencil.hint" = "斜着落笔画出宽而淡的侧锋，书写中可用压力调节粗细。";
+"brush.nib.speed" = "速度笔";
+"brush.nib.speed.hint" = "行笔越快，线条越细。";
+"brush.nib.taper" = "收锋笔";
+"brush.nib.taper.hint" = "长笔画沿路径逐渐收尖。";
+"brush.nib.dashed" = "虚线笔";
+"brush.nib.dashed.hint" = "虚线间隔随笔宽变化。";
+"brush.stabilizer" = "防抖";
 "math.x" = "求导点 x";
 "analysis.title" = "方程与微积分";
 "analysis.roots" = "解方程";

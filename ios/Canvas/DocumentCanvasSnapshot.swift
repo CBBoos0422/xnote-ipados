@@ -98,12 +98,10 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                 }
                 guard item.kind == "stroke",
                       let object = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
-                      let tool = object["tool"] as? String, ["pen", "calligraphy", "highlighter"].contains(tool),
+                      let tool = object["tool"] as? String, ["pen", "calligraphy", "highlighter", "speed", "taper", "dashed"].contains(tool),
                       let config = object["config"] as? [String: Any],
                       let rgba = config["rgba"] as? [NSNumber], rgba.count == 4,
                       (config["neon"] as? Bool) != true,
-                      (config["taper_enabled"] as? Bool) != true,
-                      ((config["speed_strength"] as? NSNumber)?.doubleValue ?? 0) == 0,
                       (object["cuts"] as? [Any])?.isEmpty ?? true else { unsupported += 1; continue }
                 let highlighter = tool == "highlighter"
                 let width = (config["base_width"] as? NSNumber)?.doubleValue ?? (highlighter ? 16 : tool == "calligraphy" ? 6 : 3)
@@ -114,13 +112,21 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     directionStrength: (config["direction_strength"] as? NSNumber)?.doubleValue ?? (tool == "calligraphy" ? 0.60 : 0),
                     straight: (object["straight"] as? Bool) ?? false,
                     smoothScale: (object["smooth_scale"] as? NSNumber)?.doubleValue ?? 1,
-                    holdEnds: tool != "calligraphy", finished: true)
+                    holdEnds: tool != "calligraphy", finished: true,
+                    speedStrength: config["speed_strength"] as? Double ?? 0, speedScale: object["speed_scale"] as? Double ?? 1,
+                    taperEnabled: config["taper_enabled"] as? Bool ?? false, taperMinimum: config["taper_min_factor"] as? Double ?? 0)
                 let ribbon = Self.floats(bytes)
                 var color = SIMD4<Float>(rgba[0].floatValue / 255, rgba[1].floatValue / 255, rgba[2].floatValue / 255, rgba[3].floatValue / 255)
                 if dark && color.x == 0 && color.y == 0 && color.z == 0 { color.x = 1; color.y = 1; color.z = 1 }
                 let inverse = (config["highlighter_inverse"] as? Bool) ?? false
                 if highlighter { color.w *= (config["highlighter_alpha"] as? NSNumber)?.floatValue ?? 0.90 }
-                let mesh = try InkMesh(ribbon: ribbon, color: color, blend: highlighter ? (inverse ? .screen : .multiply) : .sourceOver)
+                let mesh: InkMesh
+                if tool == "dashed" {
+                    mesh = try StudioInk.dashed(ribbon, length: Float(config["dash_length"] as? Double ?? (width * 4)),
+                        gap: Float(config["dash_gap"] as? Double ?? (width * 2.5)), color: color)
+                } else {
+                    mesh = try InkMesh(ribbon: ribbon, color: color, blend: highlighter ? (inverse ? .screen : .multiply) : .sourceOver)
+                }
                 var bounds = CGRect.null
                 for point in stride(from: 0, to: ribbon.count, by: 3) {
                     let radius = CGFloat(ribbon[point + 2])

@@ -13,7 +13,17 @@ private struct InkStyle: Sendable {
     let argb: Int32
     let kind: String
     let opacity: Double
-    func brush() throws -> InkBrush { try InkBrush(kind: kind, opacity: opacity) }
+    let zoom: Double
+    func brush() throws -> InkBrush { try InkBrush(kind: kind, opacity: opacity).atZoom(zoom: zoom) }
+    func mesh(_ ribbon: [Float]) throws -> InkMesh {
+        let bits = UInt32(bitPattern: argb)
+        let color = SIMD4<Float>(Float((bits >> 16) & 255) / 255, Float((bits >> 8) & 255) / 255,
+            Float(bits & 255) / 255, highlighter ? Float(opacity) : Float(bits >> 24) / 255)
+        if kind == "dashed" {
+            return try StudioInk.dashed(ribbon, length: Float(width * 4), gap: Float(width * 2.5), color: color)
+        }
+        return try InkMesh(ribbon: ribbon, color: color, blend: highlighter ? .multiply : .sourceOver)
+    }
 }
 
 private struct LiveRequest: Sendable {
@@ -22,6 +32,7 @@ private struct LiveRequest: Sendable {
     var reset: Bool
     var actual: [Data]
     var predicted: Data
+    var count: Int32
 }
 
 /// 一个 actor 独占可变 WetRibbon；UI 合并等待中的批次，不为每个采样点创建任务。
@@ -52,14 +63,13 @@ private actor LiveInkBuilder {
             let tail = DocumentCanvasSnapshot.floats(try bridge.configuredGeometry(samples: samples,
                 width: request.style.width, pressureEnabled: brush.pressureEnabled, minimumFactor: brush.minimumFactor,
                 directionStrength: brush.directionStrength, straight: false, smoothScale: request.style.scale,
-                holdEnds: brush.holdEnds, finished: false))
+                holdEnds: brush.holdEnds, finished: false, speedStrength: brush.speedStrength, speedScale: brush.speedScale,
+                taperEnabled: false, taperMinimum: 0))
             ribbon.append(contentsOf: tail.dropFirst(3))
         }
-        let bits = UInt32(bitPattern: request.style.argb)
-        let color = SIMD4<Float>(Float((bits >> 16) & 255) / 255, Float((bits >> 8) & 255) / 255, Float(bits & 255) / 255, request.style.highlighter ? Float(request.style.opacity) : 1)
-        let blend: InkBlend = request.style.highlighter ? .multiply : .sourceOver
-        let actual = try InkMesh(ribbon: Array(ribbon.prefix(actualCount)), color: color, blend: blend)
+        let actual = try request.style.mesh(Array(ribbon.prefix(actualCount)))
         guard actualCount >= 3, actualCount < ribbon.count else { return (actual, actual) }
+        if request.style.kind == "dashed" { return (actual, try request.style.mesh(ribbon)) }
         return (actual, try actual.extending(with: Array(ribbon[(actualCount - 3)...])))
     }
 }
@@ -93,11 +103,17 @@ final class InkInputController {
         var spacing = 1.0
         var token: String?
         var actualMesh: InkMesh?
+        var displayedCount: Int32 = 0
         var polygon: [SIMD2<Float>] = []
         var moveBounds: CGRect?
-        init(id: UUID, viewport: CanvasViewport, page: Int32, layer: String, tool: DrawingTool, origin: TimeInterval, width: Double, argb: Int32, kind: String, opacity: Double) {
+        init(id: UUID, viewport: CanvasViewport, page: Int32, layer: String, tool: DrawingTool, origin: TimeInterval, width: Double, argb: Int32, kind: String, opacity: Double, altitude: Double, stabilizer: Double) {
             self.id = id; self.viewport = viewport; self.page = page; self.layer = layer; self.tool = tool; self.origin = origin
-            style = InkStyle(width: width, highlighter: tool == .highlighter, scale: viewport.scale, argb: argb, kind: kind, opacity: opacity)
+            let graphite = StudioInk.pencil(altitude: altitude)
+            let pencil = kind == "pencil" && tool == .pen
+            let color = pencil ? Int32(bitPattern: UInt32(graphite.alpha) << 24 | (UInt32(bitPattern: argb) & 0x00ffffff)) : argb
+            style = InkStyle(width: pencil ? width * graphite.width : width, highlighter: tool == .highlighter,
+                             scale: viewport.scale * max(0.001, tool == .pen ? stabilizer : 1), argb: color, kind: kind,
+                             opacity: opacity, zoom: viewport.scale)
         }
     }
     weak var editor: EditingDocument?
@@ -131,7 +147,8 @@ final class InkInputController {
                 guard editor.isCanvas || (point.x >= 0 && point.y >= 0 && point.x <= page.width && point.y <= page.height) else { return }
                 let stroke = Stroke(id: id, viewport: viewport, page: editor.pageIndex, layer: layer,
                                     tool: editor.tool, origin: sample.timestamp, width: editor.brushWidth, argb: editor.brushColor.argb,
-                                    kind: editor.tool == .highlighter ? "highlighter" : editor.penNib.rawValue, opacity: editor.markerOpacity)
+                                    kind: editor.tool == .highlighter ? "highlighter" : editor.penNib.rawValue, opacity: editor.markerOpacity,
+                                    altitude: sample.altitude, stabilizer: editor.stabilizer)
                 stroke.partial = editor.partialErase
                 stroke.markersOnly = editor.markerEraseOnly
                 stroke.rectangular = editor.rectangularSelection
@@ -200,11 +217,13 @@ final class InkInputController {
                     } else { try editor.erase(tokens: Array(stroke.erased)) }
                     selectionPreview?(nil)
                 } else {
-                    stroke.token = try editor.appendInk(samples: stroke.capture.finish(), width: stroke.style.width,
+                    let samples = try stroke.capture.finish()
+                    stroke.token = try editor.appendInk(samples: samples, width: stroke.style.width,
                         brush: stroke.style.brush(), smoothScale: stroke.style.scale, page: stroke.page, layer: stroke.layer, argb: stroke.style.argb)
-                    if let token = stroke.token, let mesh = stroke.actualMesh {
+                    if let token = stroke.token, let mesh = (try? handoff(stroke, samples)) ?? stroke.actualMesh {
                         committed?(mesh, token, editor.revision, stroke.layer)
                     }
+                    stroke.actualMesh = nil
                     if stroke.estimates.isEmpty, let token = stroke.token { editor.finishCorrections(token: token) }
                     else { completed[id] = stroke; completedOrder.append(id); trimCompleted() }
                 }
@@ -329,10 +348,25 @@ final class InkInputController {
         }
         return packed.withUnsafeBytes { Data($0) }
     }
+    /// 后台还在处理抬笔批次时，只补未呈现的实采尾段。点按没有前帧也能立即留下笔迹。
+    private func handoff(_ stroke: Stroke, _ samples: SampleBatch) throws -> InkMesh {
+        if stroke.displayedCount == samples.count, let mesh = stroke.actualMesh { return mesh }
+        let brush = try stroke.style.brush()
+        let start = stroke.style.kind == "dashed" ? 0 : max(0, stroke.displayedCount - 1)
+        let tail = try bridge.suffix(samples: samples, start: start)
+        let ribbon = DocumentCanvasSnapshot.floats(try bridge.configuredGeometry(samples: tail, width: stroke.style.width,
+            pressureEnabled: brush.pressureEnabled, minimumFactor: brush.minimumFactor,
+            directionStrength: brush.directionStrength, straight: false, smoothScale: stroke.style.scale,
+            holdEnds: brush.holdEnds, finished: true, speedStrength: brush.speedStrength, speedScale: brush.speedScale,
+            taperEnabled: brush.taperEnabled, taperMinimum: brush.taperMinimum))
+        if start > 0, let mesh = stroke.actualMesh { return try mesh.extending(with: ribbon) }
+        return try stroke.style.mesh(ribbon)
+    }
     private func enqueue(_ stroke: Stroke, data: Data, predicted: Data, reset: Bool = false) {
         if !reset, pending?.id == stroke.id {
             pending?.actual.append(data); pending?.predicted = predicted
-        } else { pending = LiveRequest(id: stroke.id, style: stroke.style, reset: reset, actual: [data], predicted: predicted) }
+            pending?.count = stroke.capture.actualCount
+        } else { pending = LiveRequest(id: stroke.id, style: stroke.style, reset: reset, actual: [data], predicted: predicted, count: stroke.capture.actualCount) }
         guard drawing == nil else { return }
         drawing = Task {
             defer { drawing = nil }
@@ -343,6 +377,7 @@ final class InkInputController {
                     guard let stroke = active, stroke.id == request.id, pending?.reset != true else { continue }
                     // 连写时即使下一批已经到达，也先呈现已完成的实采部分，避免预览饥饿。
                     stroke.actualMesh = mesh.actual
+                    stroke.displayedCount = request.count
                     display?(pending == nil ? mesh.preview : mesh.actual, [])
                 } catch { if active?.id == request.id { cancelActive(); failed?() } }
             }
