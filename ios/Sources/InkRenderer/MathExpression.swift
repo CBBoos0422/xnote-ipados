@@ -116,8 +116,9 @@ public enum MathExpression {
                         guard depth == 0, boxes.isEmpty, index < chars.count, chars[index] == "{",
                               chars.last == "}" else { throw FormulaError.invalid }
                         guard index + 1 < chars.count - 1 else { throw FormulaError.invalid }
-                        let expression = String(chars[(index+1)..<(chars.count-1)])
-                        let curves = try OfflineMath.graph(expression)
+                        let spec = try PlotRange(String(chars[(index+1)..<(chars.count-1)]))
+                        let expression = spec.expression
+                        let curves = try OfflineMath.graph(expression, extent: spec.extent)
                         let equations = try expression.components(separatedBy:";").map { part -> Box in
                             var caption = Parser(chars:Array(part))
                             let box = try caption.parse(size*0.72,depth+1)
@@ -125,7 +126,7 @@ public enum MathExpression {
                             return box
                         }
                         index = chars.count
-                        boxes.append(plot(curves,equations))
+                        boxes.append(plot(curves,equations,extent: spec.extent))
                     } else if name == "begin" {
                         let marker = Array("{bmatrix}"), end = Array("\\end{bmatrix}")
                         guard chars[index...].starts(with: marker) else { throw FormulaError.invalid }
@@ -179,7 +180,7 @@ public enum MathExpression {
     }
 
     // 图像和图例共享同一排版快照。三条曲线用线型区分，断点不跨越渐近线。
-    private static func plot(_ curves: [[Double]], _ equations: [Box]) -> Box {
+    private static func plot(_ curves: [[Double]], _ equations: [Box], extent: Double) -> Box {
         let side: CGFloat = 720, unit = side/10
         let height = equations.reduce(side+48) { $0 + $1.height + 12 }
         let width = max(side+48,(equations.map(\.width).max() ?? 0)+112)
@@ -200,12 +201,13 @@ public enum MathExpression {
             c.setAlpha(1)
             for n in [-4,-2,2,4] {
                 let t = CGFloat(n)*unit
-                glyphs(String(n),25).paint(c,t+4,-32)
-                glyphs(String(n),25).paint(c,6,t+3)
+                let label = OfflineMath.format(Double(n) * extent / 5)
+                glyphs(label,25).paint(c,t+4,-32)
+                glyphs(label,25).paint(c,6,t+3)
             }
             glyphs("x",28).paint(c,r-14,6)
             glyphs("y",28).paint(c,6,r-16)
-            let dashes: [[CGFloat]] = [[],[18,10],[3,10]]
+            let dashes: [[CGFloat]] = [[],[18,10],[3,10],[24,8,3,8],[10,6],[32,8,4,8,4,8]]
             var top = height-r-24
             for (index,samples) in curves.enumerated() {
                 c.setLineDash(phase:0,lengths:dashes[index]); c.setLineWidth(4)
@@ -218,8 +220,8 @@ public enum MathExpression {
                 c.clip(to:CGRect(x:-r,y:-r,width:side,height:side))
                 var previous: CGPoint?
                 for (i,value) in samples.enumerated() {
-                    guard value.isFinite, abs(value) <= 10 else { previous = nil; continue }
-                    let p = CGPoint(x:side*CGFloat(i)/CGFloat(samples.count-1)-r,y:CGFloat(value)*unit)
+                    guard value.isFinite, abs(value) <= 2 * extent else { previous = nil; continue }
+                    let p = CGPoint(x:side*CGFloat(i)/CGFloat(samples.count-1)-r,y:CGFloat(value / extent)*r)
                     if let previous, abs(previous.y-p.y) < side {
                         c.addLine(to:p)
                     } else { c.move(to:p) }
@@ -233,9 +235,28 @@ public enum MathExpression {
 
     public static func render(_ source: String, argb: UInt32 = 0xff000000) throws -> CGImage {
         guard source.utf8.count <= 2048, !source.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw FormulaError.invalid }
-        var parser = Parser(chars: Array(source))
-        let box = try parser.parse(60,0)
-        guard parser.index == parser.chars.count else { throw FormulaError.invalid }
+        let box: Box
+        if source.hasPrefix(#"\text{"#), source.hasSuffix("}") {
+            let text = String(source.dropFirst(6).dropLast())
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw FormulaError.invalid }
+            var lines = [Box]()
+            for line in text.components(separatedBy: "\n") {
+                var chunk = ""
+                for character in line {
+                    chunk.append(character)
+                    if chunk.count == 24 { lines.append(glyphs(chunk,60)); chunk = "" }
+                }
+                if !chunk.isEmpty || line.isEmpty { lines.append(glyphs(chunk,60)) }
+            }
+            let rows = lines
+            box = Box(width: rows.map(\.width).max() ?? 1, height: CGFloat(rows.count) * 88) { ctx,x,y in
+                for (i,row) in rows.reversed().enumerated() { row.paint(ctx,x,y + CGFloat(i)*88) }
+            }
+        } else {
+            var parser = Parser(chars: Array(source))
+            box = try parser.parse(60,0)
+            guard parser.index == parser.chars.count else { throw FormulaError.invalid }
+        }
         guard box.width <= 4080, box.height <= 1520 else { throw FormulaError.tooLarge }
         guard let c = CGContext(data:nil,width:Int(ceil(box.width))+16,height:Int(ceil(box.height))+16,
             bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),

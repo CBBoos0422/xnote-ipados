@@ -43,6 +43,14 @@ public struct CanvasViewport: Sendable {
         guard next.x.isFinite, next.y.isFinite else { throw InkRenderError.invalidGeometry }
         offset = next
     }
+    public mutating func focus(_ rect: CGRect, in size: CGSize) throws {
+        guard rect.width > 0, rect.height > 0, size.width > 0, size.height > 0,
+              !rect.isInfinite, !rect.isNull else { throw InkRenderError.invalidGeometry }
+        let next = min(size.width / rect.width, size.height / rect.height)
+        guard next.isFinite, next > 0 else { throw InkRenderError.invalidGeometry }
+        scale = next
+        offset = CGPoint(x: -rect.minX * scale, y: -rect.minY * scale)
+    }
     public mutating func zoom(by factor: Double, at anchor: CGPoint) throws {
         guard factor.isFinite, factor > 0, anchor.x.isFinite, anchor.y.isFinite else { throw InkRenderError.invalidGeometry }
         let point = pagePoint(anchor)

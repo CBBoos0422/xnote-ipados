@@ -54,6 +54,8 @@ internal fun NoteItem.cutStroke(eraser: SampleBatch, radius: Double): List<NoteI
     require(kind == "stroke" && radius.isFinite() && radius > 0 && eraser.count > 0)
     val fields = payload.fields()
     require(fields["locked"]?.boolean() != true && fields["cuts"]?.elements()?.isEmpty() != false)
+    // 凸形和遮挡胶带作为完整对象擦除，避免切开轮廓后重新闭合出意外的填充区域。
+    if (fields["xnotes_fill"]?.boolean() == true || fields["xnotes_tape"]?.boolean() == true) return emptyList()
     val path = List(eraser.count) { XY(eraser.x(it), eraser.y(it)) }
     val source = fields.getValue("samples").elements()
     val samples = source.map { it.elements().also { a -> require(a.size in 3..4) } }

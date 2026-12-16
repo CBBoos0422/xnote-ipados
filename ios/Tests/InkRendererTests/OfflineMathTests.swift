@@ -2,6 +2,21 @@ import XCTest
 import InkRenderer
 
 final class OfflineMathTests: XCTestCase {
+    func testCalculusCanBeInsertedAndRendered() throws {
+        let cases: [(Calculus.Operation, String, String, String, Double)] = [
+            (.roots, "2x+1=5", "-3", "3", 2),
+            (.derivative, "x^2", "3", "", 6),
+            (.integral, "sin(x)", "0", "π", 2)
+        ]
+        for (op, source, a, b, expected) in cases {
+            let output = try XCTUnwrap(Calculus(source:source, operation:op, lower:a, upper:b).calculate())
+            let number = try XCTUnwrap(output.components(separatedBy:" ≈ ").last.flatMap { Double($0) })
+            XCTAssertEqual(number, expected, accuracy: 1e-7)
+            _ = try MathExpression.render(output)
+        }
+        XCTAssertNil(try Calculus(source:"x^2+1", operation:.roots, lower:"-5", upper:"5").calculate())
+        XCTAssertThrowsError(try Calculus(source:"abs(x)",operation:.derivative,lower:"0",upper:"1").calculate())
+    }
     func testCorrectionSubstitutionAndResultInsertion() throws {
         let result = FormulaCalculation.make("1+1=",argument:"1")
         XCTAssertEqual(result.insert,"1+1 ≈ 2")
@@ -47,7 +62,9 @@ final class OfflineMathTests: XCTestCase {
         XCTAssertTrue(data[1][2].isNaN)
         let graph = try MathExpression.render(#"\plot{x^2;sin(x);1/x}"#)
         XCTAssertGreaterThan(graph.height,700)
-        for bad in [#"\plot{}"#,#"\plot{1/0}"#,#"\plot{1;2;3;4}"#,#"\plot{\plot{x}}"#] {
+        XCTAssertGreaterThan(try MathExpression.render(#"\plot{@20:x;x^2;x^3;1;2;3}"#).height, 700)
+        XCTAssertGreaterThan(try MathExpression.render("\\text{课堂 #1\nUnit_2}").height, 100)
+        for bad in [#"\plot{}"#,#"\plot{1/0}"#,#"\plot{1;2;3;4;5;6;7}"#,#"\plot{@0:x}"#,#"\plot{\plot{x}}"#] {
             XCTAssertThrowsError(try MathExpression.render(bad))
         }
     }

@@ -76,7 +76,11 @@ public enum OfflineMath {
     }
 
     public static func read(strokeJSON: [String]) throws -> InkReading {
-        guard (1...96).contains(strokeJSON.count) else { throw MathIssue.limit }
+        try read(strokes: decode(strokeJSON: strokeJSON))
+    }
+
+    public static func decode(strokeJSON: [String]) throws -> [[CGPoint]] {
+        guard (1...512).contains(strokeJSON.count) else { throw MathIssue.limit }
         var strokes = [[CGPoint]](), remaining = 32768
         for raw in strokeJSON {
             try Task.checkCancellation()
@@ -93,7 +97,7 @@ public enum OfflineMath {
             }
             strokes.append(points)
         }
-        return try read(strokes:strokes)
+        return strokes
     }
 
     public static func evaluate(_ source: String, x: Double? = nil) throws -> Double {
@@ -114,7 +118,7 @@ public enum OfflineMath {
         guard !source.utf8.contains(0), source.utf8.count <= 1024, (2...2049).contains(count),
               (0.01...10000).contains(extent) else { throw MathIssue.limit }
         let expressions = source.components(separatedBy:";")
-        guard (1...3).contains(expressions.count) else { throw MathIssue.limit }
+        guard (1...6).contains(expressions.count) else { throw MathIssue.limit }
         return try expressions.map { part in
             var expression = part.trimmingCharacters(in:.whitespacesAndNewlines)
             if expression.hasPrefix("y=") { expression.removeFirst(2) }

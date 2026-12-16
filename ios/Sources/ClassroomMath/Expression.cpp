@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <string_view>
+#include <vector>
 
 namespace {
 using Text = std::string_view;
@@ -164,4 +165,148 @@ int xn_plot(const char *expression, double left, double right, size_t count, dou
         else ++valid;
     }
     return valid > 0 ? XNMathOK : XNMathDomain;
+}
+
+namespace {
+// 统一限制求值次数。每次运算只读本次表达式，解析失败不穿过 C ABI。
+struct Function {
+    Text lhs, rhs;
+    int budget = 32768;
+    Function(Text source, bool equation) : lhs(source) {
+        if (source.size() > 1024) fail(XNMathLimit);
+        auto equal = source.find('=');
+        if (equal != Text::npos) {
+            if (!equation || equal + 1 == source.size()) fail();
+            lhs = source.substr(0, equal);
+            rhs = source.substr(equal + 1);
+        }
+    }
+    double operator()(double x) {
+        if (--budget < 0) fail(XNMathLimit);
+        double a = Parser(lhs, x, true).result();
+        return rhs.empty() ? a : finiteValue(a - Parser(rhs, x, true).result());
+    }
+    double sample(double x) {
+        try { return (*this)(x); }
+        catch (Failure e) {
+            if (e.code != XNMathDomain) throw;
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+    }
+};
+bool validBound(double x) { return std::isfinite(x) && std::abs(x) <= 1e6; }
+template<class F> int calculate(F run) {
+    try { run(); return XNMathOK; }
+    catch (Failure e) { return e.code; }
+    catch (...) { return XNMathLimit; }
+}
+double simpson(double h, double a, double b, double c) {
+    return finiteValue(h*(a + 4*b + c)/6);
+}
+double integrate(Function &f, double a, double b, double fa, double fm, double fb,
+                 double whole, double tolerance, int depth) {
+    double m = (a+b)/2, l = f((a+m)/2), r = f((m+b)/2);
+    double first = simpson(m-a, fa, l, fm), last = simpson(b-m, fm, r, fb);
+    double delta = finiteValue(first + last - whole);
+    if (std::abs(delta) <= 15*tolerance) return finiteValue(first+last+delta/15);
+    if (depth >= 22) fail(XNMathLimit);
+    double left = integrate(f,a,m,fa,l,fm,first,tolerance/2,depth+1);
+    double right = integrate(f,m,b,fm,r,fb,last,tolerance/2,depth+1);
+    return finiteValue(left+right);
+}
+}
+
+int xn_integral(const char *expression, double a, double b, double *answer) {
+    if (!expression || !answer || !validBound(a) || !validBound(b)) return XNMathLimit;
+    return calculate([&] {
+        Function f(expression, false);
+        double result = 0;
+        // 先分段，避免只观察端点和中点，漏掉区间内的变化。
+        constexpr int pieces = 31;
+        for (int i=0; i<pieces; ++i) {
+            double x = a+(b-a)*i/pieces, y = i+1==pieces ? b : a+(b-a)*(i+1)/pieces;
+            double fx=f(x), fy=f(y), fm=f((x+y)/2);
+            double whole = simpson(y-x,fx,fm,fy);
+            result += integrate(f,x,y,fx,fm,fy,whole,1e-9*(1.0/pieces+std::abs(whole)),0);
+        }
+        *answer = finiteValue(result);
+    });
+}
+
+int xn_derivative(const char *expression, double at, double *answer) {
+    if (!expression || !answer || !validBound(at)) return XNMathLimit;
+    return calculate([&] {
+        Function f(expression,false);
+        const double center=f(at);
+        double h = std::max(0.001,std::abs(at)*1e-6);
+        double previous=0;
+        for (int i=0; i<16; ++i, h/=2) {
+            const double right = (f(at+h)-center)/h;
+            const double left = (center-f(at-h))/h;
+            const double slope = finiteValue((right+left)/2);
+            const double tolerance = 1e-7*(1+std::abs(slope));
+            if (i && std::abs(slope-previous)<tolerance && std::abs(right-left)<100*tolerance) {
+                *answer=finiteValue(slope+(slope-previous)/3);
+                return;
+            }
+            previous=slope;
+        }
+        fail(XNMathDomain);
+    });
+}
+
+int xn_roots(const char *expression, double a, double b, double *roots, size_t capacity, size_t *count) {
+    if (!expression || !roots || !count || !capacity || !validBound(a) || !validBound(b) || b<=a) return XNMathLimit;
+    *count=0;
+    return calculate([&] {
+        Function f(expression,true);
+        std::vector<double> candidates;
+        constexpr int n=1024;
+        double xs[n+1], ys[n+1];
+        int valid=0, nonzero=0;
+        for(int i=0;i<=n;++i) {
+            xs[i]=i==n ? b : a+(b-a)*i/n;
+            ys[i]=f.sample(xs[i]);
+            if (!std::isfinite(ys[i])) continue;
+            ++valid;
+            if (ys[i]==0) candidates.push_back(xs[i]); else ++nonzero;
+        }
+        if (!valid || !nonzero) fail(XNMathDomain);
+        for(int i=1;i<=n;++i) {
+            if (!std::isfinite(ys[i-1]) || !std::isfinite(ys[i])) continue;
+            if (ys[i-1] && ys[i] && std::signbit(ys[i-1])!=std::signbit(ys[i])) {
+                double l=xs[i-1],r=xs[i];
+                for(int j=0;j<64;++j) {
+                    double m=(l+r)/2, y=f.sample(m);
+                    if (!std::isfinite(y) || m==l || m==r) break;
+                    if (y==0) { l=r=m; break; }
+                    if (std::signbit(y)==std::signbit(ys[i-1])) l=m; else r=m;
+                }
+                double root=(l+r)/2;
+                // 两端异号也可能是极点，必须复核残差。
+                if (std::abs(f.sample(root)) <= 1e-7*std::min(std::abs(ys[i-1]),std::abs(ys[i])))
+                    candidates.push_back(root);
+            }
+            if(i==n || !std::isfinite(ys[i+1]) || !ys[i]) continue;
+            double side = std::min(std::abs(ys[i-1]),std::abs(ys[i+1]));
+            if (!(std::abs(ys[i])<side) || std::signbit(ys[i-1])!=std::signbit(ys[i+1])) continue;
+            // 相切的偶重根不变号，在绝对值局部极小处单独细化。
+            double l=xs[i-1],r=xs[i+1];
+            for(int j=0;j<64;++j) {
+                double p=(2*l+r)/3, q=(l+2*r)/3;
+                double fp=std::abs(f.sample(p)), fq=std::abs(f.sample(q));
+                if(fp<fq) r=q; else l=p;
+            }
+            double root=(l+r)/2;
+            if (std::abs(f.sample(root)) <= 1e-10*side) candidates.push_back(root);
+        }
+        std::sort(candidates.begin(),candidates.end());
+        size_t used=0;
+        for(double root:candidates) {
+            if (used && root-roots[used-1] <= 1e-10*(1+std::abs(root))) continue;
+            if (used>=capacity) fail(XNMathLimit);
+            roots[used++]=root;
+        }
+        *count=used;
+    });
 }

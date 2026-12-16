@@ -147,5 +147,8 @@ if ENV['GITHUB_ACTIONS'] == 'true'
 end
 run_bounded!('xcrun', 'simctl', 'bootstatus', udid, timeout: remaining.call, device: udid, terminal: true)
 device['state'] = 'Booted'
+if ENV['GITHUB_ACTIONS'] == 'true' && ENV['GITHUB_ENV']
+  File.open(ENV.fetch('GITHUB_ENV'), 'a') { |file| file.puts "XNOTES_CI_DEVICE=#{udid}" }
+end
 File.write(File.join(root, 'tmp/ci/selected-simulator.json'), JSON.pretty_generate({sdk: sdk, runtime: runtime, device: device}))
 puts "Booted #{device['name']} / #{runtime['version']}: #{udid}"

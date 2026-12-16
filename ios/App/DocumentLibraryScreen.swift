@@ -508,6 +508,24 @@ private struct DocumentSessionScreen: View {
                 let vertical = available < panelLength && area.size.height >= panelLength + Space.s16
                 PagedCanvas(editor: editor)
                     .id(editor.id)
+                    .overlay(alignment: .topTrailing) {
+                        LessonPanel(audio: editor.lessons)
+                            .padding(.top, (editor.reviewing ? 2 : 1) * minTouchTarget + Space.s16)
+                    }
+                    .overlay(alignment: .top) {
+                        if editor.reviewing {
+                            HStack {
+                                Text("review.hint").font(.footnote)
+                                Button("review.reset") { editor.revealed.removeAll() }
+                                Button("review.done") { editor.reviewing = false }
+                                    .accessibilityIdentifier("review.done")
+                            }
+                            .buttonStyle(WorkspaceButtonStyle())
+                            .padding(.horizontal, Space.s8)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Space.s16))
+                            .padding(.top, minTouchTarget + Space.s16)
+                        }
+                    }
                     .overlay {
                         FloatingWorkspacePanel(name: "tools", vertical: vertical, x: 0.5, y: 0) {
                             if vertical { VStack(spacing: Space.none) { tools } }
@@ -583,6 +601,15 @@ private struct DocumentSessionScreen: View {
                             .padding(Space.s8).accessibilityIdentifier("workspace.focusSaveFailure")
                         }
                     }
+                    .overlay(alignment: .bottom) {
+                        if editor.lens != nil {
+                            LensPanel(editor: editor)
+                                .frame(height: max(minTouchTarget * 2, min(area.size.height * 0.38, minTouchTarget * 5)))
+                                .padding(Space.s8)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: editor.lens != nil)
                     .overlay(alignment: .bottomTrailing) { testControls }
             }
         }
@@ -688,6 +715,7 @@ private struct DocumentSessionScreen: View {
             .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         Menu {
             Button("math.title") { perform { try editor.newFormula() } }.accessibilityIdentifier("math.open")
+            Button("audio.title") { editor.lessons.libraryVisible = true }.accessibilityIdentifier("audio.open")
             Button("selection.paste") { perform { try editor.pasteInk() } }.disabled(!editor.hasCopiedInk)
             Menu("draft.title") {
                 ForEach(DraftingMode.allCases, id: \.rawValue) { mode in
@@ -699,6 +727,11 @@ private struct DocumentSessionScreen: View {
                 }
             }
             Toggle("draft.snap", isOn: $editor.angleSnap)
+            Toggle("draft.fill", isOn: $editor.fillShapes).accessibilityIdentifier("draft.fill")
+            Button("review.start") { editor.reviewing = true }.accessibilityIdentifier("review.start")
+            if !editor.isCanvas {
+                Button("lens.start") { perform { try editor.startLens() } }.accessibilityIdentifier("lens.start")
+            }
             Menu("draft.pitch") {
                 ForEach([2,5,10,15,20], id: \.self) { pitch in
                     Button("\(pitch) mm") { editor.tickSpacing = Double(pitch) }
@@ -725,12 +758,21 @@ private struct DocumentSessionScreen: View {
             Menu {
                 Button("math.recognize", action: recognizeSelection)
                     .accessibilityIdentifier("math.recognize")
+                Button("recognition.text") { perform { try editor.newFormula(fromSelection: true, asText: true) } }
+                    .accessibilityIdentifier("recognition.text")
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
                     .accessibilityIdentifier("selection.delete")
                 Button("selection.enlarge") { perform { try editor.transformSelection(scale: 1.25, radians: 0) } }.accessibilityIdentifier("selection.enlarge")
                 Button("selection.shrink") { perform { try editor.transformSelection(scale: 0.8, radians: 0) } }
                 Button("selection.rotateRight") { perform { try editor.transformSelection(scale: 1, radians: .pi / 2) } }
                 Button("selection.rotateLeft") { perform { try editor.transformSelection(scale: 1, radians: -.pi / 2) } }
+                Menu("selection.organize") {
+                    Button("selection.join") { perform { try editor.groupSelection(join: true) } }
+                        .disabled(editor.selectedTokens.count < 2)
+                    Button("selection.split") { perform { try editor.groupSelection(join: false) } }
+                    Button("selection.flipX") { perform { try editor.mirrorSelection(horizontal: true) } }
+                    Button("selection.flipY") { perform { try editor.mirrorSelection(horizontal: false) } }
+                }
                 Button("selection.copy") { perform { try editor.copySelection(cut:false) } }
                 Button("selection.cut") { perform { try editor.copySelection(cut:true) } }
                 Menu("brush.color") {

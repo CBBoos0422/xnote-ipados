@@ -22,7 +22,7 @@ class InkBrushTest {
     }
 
     @Test fun stylesSurviveCorrectionsUndoRedoAndReopeningWithoutMutatingFrozenSave() {
-        for (kind in listOf("pressure", "uniform", "calligraphy", "highlighter", "gel", "brush")) {
+        for (kind in listOf("pressure", "uniform", "calligraphy", "highlighter", "gel", "brush", "speed", "taper", "dashed", "pencil")) {
             val document = codec.create("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 800.0, 1000.0, 300.0)
             val session = DocumentSession(document, kind)
             val token = session.append(0, ink(kind, 0.25), true)
@@ -37,6 +37,16 @@ class InkBrushTest {
             val reopened = codec.open(session.snapshot.document.manifestJSON(), document.identityJSON())
             assertEquals(corrected, reopened.page(0).item(0).json)
         }
+    }
+
+    @Test fun speedTimeAndDashesAreIndependentOfStabilization() {
+        val brush = InkBrush("speed", 1.0).atZoom(2.5)
+        val timed = codec.styledStrokeJSONAtScale(samples, 3.0, brush, "default", -1, 0.5)
+        assertTrue(timed.contains("\"speed_scale\":2.5"))
+        assertTrue(timed.contains("[40,20,0.8,20]"))
+        assertTrue(ink("dashed").contains("\"dash_length\":24"))
+        assertTrue(ink("taper").contains("\"taper_enabled\":true"))
+        assertFailsWith<IllegalArgumentException> { brush.atZoom(0.0) }
     }
 
     @Test fun uniformIsConstantAndCalligraphyRespondsToDirection() {

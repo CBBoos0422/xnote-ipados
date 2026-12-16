@@ -60,7 +60,9 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var saveKey = "document.saved"
     @Published private(set) var itemCount: Int32 = 0
     @Published private(set) var pageCount: Int32 = 0
-    @Published private(set) var pageIndex: Int32 = 0
+    @Published private(set) var pageIndex: Int32 = 0 {
+        didSet { if pageIndex != oldValue { lens = nil; revealed.removeAll() } }
+    }
     @Published private(set) var revision: Int64 = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -99,6 +101,23 @@ final class EditingDocument: ObservableObject {
     @Published var eraserColor = InkColor.black
     @Published var rectangularSelection = false
     @Published var drafting = DraftingMode.free
+    @Published var fillShapes = false
+    @Published var lens: WritingLens?
+    func startLens() throws {
+        let page = try currentPage()
+        let visible = CGRect(x: 0, y: 0, width: page.width, height: page.height).intersection(visibleWorld)
+        let line = min(18, max(5, tickSpacing)) * dpi / 25.4
+        let anchor = visible.isNull ? CGPoint(x: line, y: line) :
+            CGPoint(x: visible.minX + visible.width * 0.08, y: visible.minY + visible.height * 0.24)
+        reviewing = false
+        tool = .pen
+        drafting = .free
+        lens = WritingLens(page: CGSize(width: page.width, height: page.height), line: line, anchor: anchor)
+    }
+    @Published var reviewing = false {
+        didSet { if reviewing { lens = nil }; revealed.removeAll(); suspendInput() }
+    }
+    @Published var revealed = Set<String>()
     @Published var formulaDraft: FormulaDraft?
     @Published var axesDraft: AxesDraft?
     func openAxes(at index: Int32) {
@@ -114,7 +133,7 @@ final class EditingDocument: ObservableObject {
         try changed()
     }
     var visibleWorld = CGRect.null
-    func newFormula(fromSelection: Bool = false) throws {
+    func newFormula(fromSelection: Bool = false, asText: Bool = false) throws {
         guard let layer = try writableLayer() else { throw DocumentStoreError.recoveryConflict }
         let page = try session.snapshot.document.page(index: pageIndex)
         let area = isCanvas && !visibleWorld.isNull ? visibleWorld : CGRect(x: 0, y: 0, width: page.width, height: page.height)
@@ -124,7 +143,7 @@ final class EditingDocument: ObservableObject {
         var ink: [String]?
         if fromSelection {
             guard let bounds = selectionBounds, !selectedTokens.isEmpty else { return }
-            ink = selectedTokens.count <= 96 ? try session.selectionCopy(page:pageIndex,tokens:Array(selectedTokens)) : []
+            ink = selectedTokens.count <= 512 ? try session.selectionCopy(page:pageIndex,tokens:Array(selectedTokens)) : []
             let gap = dpi/25.4*3
             let below = bounds.maxY + gap
             position.x = min(max(bounds.minX,zone.minX),zone.midX)
@@ -132,7 +151,7 @@ final class EditingDocument: ObservableObject {
         }
         suspendInput()
         formulaDraft = FormulaDraft(position:position,argb:penColor.argb, page:pageIndex, layer:layer,
-            revision:revision, area:area, dpi:dpi, selectedInk:ink)
+            revision:revision, area:area, dpi:dpi, selectedInk:ink, asText:asText)
     }
     func saveFormula(_ draft: FormulaDraft, image: CGImage?) throws {
         guard revision == draft.revision, pageIndex == draft.page, try writableLayer() == draft.layer else {
@@ -156,6 +175,9 @@ final class EditingDocument: ObservableObject {
     }
     @Published var penColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.penColor") ?? "") ?? .black
     @Published var markerColor: InkColor = InkColor(rawValue: UserDefaults.standard.string(forKey: "brush.markerColor") ?? "") ?? .black
+    @Published var stabilizer = min(2.0, max(0.0, UserDefaults.standard.object(forKey: "brush.stabilizer") as? Double ?? 1)) {
+        didSet { UserDefaults.standard.set(stabilizer, forKey: "brush.stabilizer") }
+    }
     @Published var penNib: PenNib = PenNib(rawValue: UserDefaults.standard.string(forKey: "brush.penNib") ?? "") ?? .pressure {
         didSet { UserDefaults.standard.set(penNib.rawValue, forKey: "brush.penNib") }
     }
@@ -191,6 +213,46 @@ final class EditingDocument: ObservableObject {
     private var opened: OpenedDocument
     private var autosave: Task<Void, Never>?
     private var saving: Task<Void, Error>?
+    lazy var lessons = LessonAudio(editor: self)
+    @Published var playingCue: LessonCue?
+
+    func lessonList() async throws -> [LessonClip] {
+        try await repository.recordings(sessionID: opened.sessionID)
+    }
+    func extractLesson(_ clip: LessonClip, to url: URL) async throws -> [LessonMark] {
+        try await repository.extractRecording(sessionID: opened.sessionID, clip: clip, to: url)
+        let snapshot = FrozenCoreSnapshot(session.snapshot)
+        return try await Task.detached(priority: .userInitiated) {
+            let doc = snapshot.value.document
+            var marks = [LessonMark]()
+            let decoder = JSONDecoder()
+            for index in 0..<doc.pageCount {
+                let page = try doc.page(index: index)
+                for i in 0..<page.itemCount {
+                    try Task.checkCancellation()
+                    guard let json = try page.item(index: i).propertyJSON(name: "xnotes_cue"), json.utf8.count < 256,
+                          let cue = try? decoder.decode(LessonCue.self, from: Data(json.utf8)), cue.id == clip.id,
+                          cue.time.isFinite, cue.time >= 0, cue.time <= clip.duration + 1 else { continue }
+                    marks.append(LessonMark(page: index, cue: cue))
+                }
+            }
+            return marks.sorted { $0.cue.time < $1.cue.time }
+        }.value
+    }
+    func storeLesson(_ clip: LessonClip, adding url: URL?) async throws {
+        try await save()
+        while let saving { try await saving.value }
+        guard !closed else { throw DocumentStoreError.staleSession }
+        let task = Task {
+            defer { self.saving = nil }
+            let next = try await self.repository.changeRecording(sessionID: self.opened.sessionID, clip: clip, adding: url)
+            let previous = self.opened
+            self.opened = next
+            await self.repository.release(previous.leaseID)
+        }
+        saving = task
+        try await task.value
+    }
     private var closed = false
     private let pdf: DocumentPDFLease?
     let pdfRenderer: PDFRenderSession?
@@ -249,6 +311,7 @@ final class EditingDocument: ObservableObject {
     func suspendInput() { inputEpoch += 1 }
     func close() async throws {
         inputEpoch += 1
+        try await lessons.finishForExit()
         try await save()
         autosave?.cancel(); session.close(); closed = true
         await repository.release(opened.leaseID)
@@ -343,7 +406,7 @@ final class EditingDocument: ObservableObject {
     func cut(tokens: [String], path: SampleBatch, radius: Double) throws {
         if try session.cutStrokes(page: pageIndex, tokens: tokens, path: path, radius: radius) { try changed() }
     }
-    func appendDrawing(_ paths: [[CGPoint]], width: Double, argb: Int32, layer: String, axisPitch: Double? = nil) throws {
+    func appendDrawing(_ paths: [[CGPoint]], width: Double, argb: Int32, layer: String, axisPitch: Double? = nil, filled: Bool = false, tape: Bool = false) throws {
         guard !paths.isEmpty else { return }
         let bridge = AppleInkBuffer(), codec = NoteCodec()
         let brush = try InkBrush(kind: "uniform", opacity: 1)
@@ -358,6 +421,8 @@ final class EditingDocument: ObservableObject {
                 throw DocumentStoreError.recoveryConflict
             }
             fields["straight"] = true
+            if tape { fields["xnotes_tape"] = true }
+            if filled && !tape { fields["xnotes_fill"] = true }
             return String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
         }
         if let axisPitch, let line = paths.first, line.count == 2 {
@@ -380,6 +445,18 @@ final class EditingDocument: ObservableObject {
     }
     func select(tokens: Set<String>, bounds: CGRect?) { selectedTokens = tokens; selectionBounds = bounds }
     func deleteSelection() throws { try erase(tokens: Array(selectedTokens)) }
+    func groupSelection(join: Bool) throws {
+        let tokens = selectedTokens, bounds = selectionBounds
+        try session.groupStrokes(page: pageIndex, tokens: Array(tokens), join: join)
+        try changed()
+        select(tokens: tokens, bounds: bounds)
+    }
+    func mirrorSelection(horizontal: Bool) throws {
+        guard let bounds = selectionBounds else { return }
+        try session.mirrorStrokes(page: pageIndex, tokens: Array(selectedTokens), horizontal: horizontal,
+                                  center: horizontal ? bounds.midX : bounds.midY)
+        try changed()
+    }
     private static var clipboard: (strokes:[String], bounds:CGRect)?
     static func clearClipboard() { clipboard = nil }
     func copySelection(cut: Bool) throws {
@@ -418,13 +495,15 @@ final class EditingDocument: ObservableObject {
         try session.transformStrokes(tokens: Array(selectedTokens), centerX: bounds.midX, centerY: bounds.midY, scale: scale, radians: radians)
         try changed()
     }
-    func appendInk(samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216) throws -> String {
-        let json = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+    func appendInk(samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216, cue: LessonCue? = nil) throws -> String {
+        let raw = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+        let json = try cue?.annotate(raw) ?? raw
         let token = try session.append(page: page, itemJSON: json, acceptsCorrections: true)
         try changed(); return token
     }
-    func correctInk(token: String, samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, layer: String, argb: Int32 = -16777216) throws {
-        let json = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+    func correctInk(token: String, samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, layer: String, argb: Int32 = -16777216, cue: LessonCue? = nil) throws {
+        let raw = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+        let json = try cue?.annotate(raw) ?? raw
         if try session.correct(token: token, itemJSON: json) { try changed() }
     }
     func finishCorrections(token: String) { session.finishCorrections(token: token) }
@@ -741,7 +820,7 @@ final class DocumentLibraryModel: ObservableObject {
                 let note = try NoteCodec().open(manifestJSON: String(decoding: archive.data(named: "manifest.json"), as: UTF8.self),
                     identityJSON: String(decoding: archive.data(named: "xnotes-identity.json"), as: UTF8.self))
                 let safe = Set(["manifest.json", "xnotes-identity.json", "assets/source.pdf"])
-                return LoadedCoreNote(note, pageResourcesSupported: archive.entries.allSatisfy { safe.contains($0.name) })
+                return LoadedCoreNote(note, pageResourcesSupported: archive.entries.allSatisfy { safe.contains($0.name) || LessonClip.isResource($0.name) })
             }.value
             // 两个窗口可能同时等待读取完成；只保留一个可变编辑会话。
             if let existing = editors[id] {
@@ -801,7 +880,10 @@ final class DocumentLibraryModel: ObservableObject {
     func saveAll() async {
         let lease = BackgroundSaveLease()
         defer { lease.end() }
-        for editor in Array(editors.values) { try? await editor.save() }
+        for editor in Array(editors.values) {
+            try? await editor.lessons.finishForExit()
+            try? await editor.save()
+        }
     }
     #if XNOTES_UI_TESTING
     /// 故意绕过正式发布器模拟备份恢复后缺少私有原件；只进入测试构建。

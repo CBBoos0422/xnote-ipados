@@ -27,6 +27,10 @@ export const uiSuites = {
     tests: ['WritingBrushTests'],
     screenshots: ['19-writing-brushes_', '26-classroom-formula_']
   },
+  studio: {
+    tests: ['StudioTests'],
+    screenshots: ['33-writing-window_', '34-lesson-audio_']
+  },
   math: {
     tests: ['ClassroomMathTests'],
     screenshots: ['27-math-reading_', '28-math-plot_']

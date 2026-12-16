@@ -2,6 +2,7 @@ import Foundation
 import simd
 import InkRenderer
 import XNotesCore
+import DocumentStore
 import CoreGraphics
 
 struct CanvasStroke: Sendable {
@@ -9,6 +10,10 @@ struct CanvasStroke: Sendable {
     let token: String
     let locked: Bool
     let isAxes: Bool
+    let group: Int?
+    let cue: LessonCue?
+    let tape: Bool
+    let filled: Bool
     let ribbon: [Float]
     let mesh: InkMesh
     let layer: String
@@ -91,19 +96,18 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     guard let image = cached ?? (try? MathExpression.render(source, argb:rgb)) else { unsupported += 1; continue }
                     let draft = FormulaDraft(token: tokens[Int(i)], source:source, position:CGPoint(x:point[0],y:point[1]),
                         size:size, argb:Int32(bitPattern:rgb), page:index, layer:layer.id, revision:revision,
-                        area:CGRect(x:0,y:0,width:page.width,height:page.height), dpi:dpi)
+                        area:CGRect(x:0,y:0,width:page.width,height:page.height), dpi:dpi,
+                        asText:source.hasPrefix(#"\text{"#) && source.hasSuffix("}"))
                     formulas.append(CanvasFormula(index:i,draft:draft,image:image,
                         editable: !layer.locked && layer.id == page.activeLayerId && fields["locked"] as? Bool != true))
                     continue
                 }
                 guard item.kind == "stroke",
                       let object = try JSONSerialization.jsonObject(with: Data(item.json.utf8)) as? [String: Any],
-                      let tool = object["tool"] as? String, ["pen", "calligraphy", "highlighter"].contains(tool),
+                      let tool = object["tool"] as? String, ["pen", "calligraphy", "highlighter", "speed", "taper", "dashed"].contains(tool),
                       let config = object["config"] as? [String: Any],
                       let rgba = config["rgba"] as? [NSNumber], rgba.count == 4,
                       (config["neon"] as? Bool) != true,
-                      (config["taper_enabled"] as? Bool) != true,
-                      ((config["speed_strength"] as? NSNumber)?.doubleValue ?? 0) == 0,
                       (object["cuts"] as? [Any])?.isEmpty ?? true else { unsupported += 1; continue }
                 let highlighter = tool == "highlighter"
                 let width = (config["base_width"] as? NSNumber)?.doubleValue ?? (highlighter ? 16 : tool == "calligraphy" ? 6 : 3)
@@ -114,20 +118,37 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     directionStrength: (config["direction_strength"] as? NSNumber)?.doubleValue ?? (tool == "calligraphy" ? 0.60 : 0),
                     straight: (object["straight"] as? Bool) ?? false,
                     smoothScale: (object["smooth_scale"] as? NSNumber)?.doubleValue ?? 1,
-                    holdEnds: tool != "calligraphy", finished: true)
+                    holdEnds: tool != "calligraphy", finished: true,
+                    speedStrength: config["speed_strength"] as? Double ?? 0, speedScale: object["speed_scale"] as? Double ?? 1,
+                    taperEnabled: config["taper_enabled"] as? Bool ?? false, taperMinimum: config["taper_min_factor"] as? Double ?? 0)
                 let ribbon = Self.floats(bytes)
                 var color = SIMD4<Float>(rgba[0].floatValue / 255, rgba[1].floatValue / 255, rgba[2].floatValue / 255, rgba[3].floatValue / 255)
                 if dark && color.x == 0 && color.y == 0 && color.z == 0 { color.x = 1; color.y = 1; color.z = 1 }
                 let inverse = (config["highlighter_inverse"] as? Bool) ?? false
                 if highlighter { color.w *= (config["highlighter_alpha"] as? NSNumber)?.floatValue ?? 0.90 }
-                let mesh = try InkMesh(ribbon: ribbon, color: color, blend: highlighter ? (inverse ? .screen : .multiply) : .sourceOver)
+                let mesh: InkMesh
+                let tape = object["xnotes_tape"] as? Bool == true
+                let filled = tape || object["xnotes_fill"] as? Bool == true
+                if filled {
+                    mesh = try StudioInk.filled(ribbon, color: color)
+                } else if tool == "dashed" {
+                    mesh = try StudioInk.dashed(ribbon, length: Float(config["dash_length"] as? Double ?? (width * 4)),
+                        gap: Float(config["dash_gap"] as? Double ?? (width * 2.5)), color: color)
+                } else {
+                    mesh = try InkMesh(ribbon: ribbon, color: color, blend: highlighter ? (inverse ? .screen : .multiply) : .sourceOver)
+                }
                 var bounds = CGRect.null
                 for point in stride(from: 0, to: ribbon.count, by: 3) {
                     let radius = CGFloat(ribbon[point + 2])
                     bounds = bounds.union(CGRect(x: CGFloat(ribbon[point]) - radius, y: CGFloat(ribbon[point + 1]) - radius, width: radius * 2, height: radius * 2))
                 }
+                var cue: LessonCue?
+                if let raw = item.propertyJSON(name: "xnotes_cue"), raw.utf8.count < 256 {
+                    cue = try? JSONDecoder().decode(LessonCue.self, from: Data(raw.utf8))
+                }
                 strokes.append(CanvasStroke(index:i, token: tokens[Int(i)], locked: layer.locked || layer.id != page.activeLayerId || (object["locked"] as? Bool) == true,
-                    isAxes: object["xnotes_axes"] != nil, ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
+                    isAxes: object["xnotes_axes"] != nil, group: object["group"] as? Int, cue: cue, tape: tape, filled: filled,
+                    ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
             }
         }
         let paper = PaperTemplate(json: try page.propertyJSON(name: infinite ? "background" : "style"))

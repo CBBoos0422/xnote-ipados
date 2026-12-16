@@ -132,7 +132,9 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
-    timeout-minutes: 74
+    # 单模拟器依次运行九组 UI 和两种目标构建，给新组和逐组归档留出总时间。
+    # 每组命令、每条断言及单个书写用例的截止时间不变。
+    timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
       SIMULATOR_RUNTIME_VERSION: ${{ matrix.runtime }}
@@ -225,6 +227,23 @@ jobs:
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 8
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
+      - name: Studio brushes, writing window and audio entry
+        id: ui_studio
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
+        timeout-minutes: 9
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' studio 2>&1 | tee tmp/ci/ui-studio.log
+      - name: Retain studio screenshots and video
+        if: ${{ always() && (steps.ui_studio.outcome == 'failure' || steps.ui_studio.outcome == 'success') }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: studio-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
+          retention-days: ${{ needs.plan.outputs.retention }}
+          if-no-files-found: error
+          path: |
+            tmp/ci/ui-studio.log
+            tmp/ci/ui/*-studio-*.log
+            tmp/ci/ui/*-studio-attachments/
+            tmp/ci/ui/*-studio.mp4
       - name: First use, library management and recording
         id: ui_files
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
@@ -239,6 +258,7 @@ jobs:
           if-no-files-found: error
           path: |
             tmp/ci/ui-files.log
+            tmp/ci/ui/*-files-*.log
             tmp/ci/ui/*-files-attachments/
             tmp/ci/ui/*-files.mp4
       - name: Offline math selection, plotting and recording
@@ -255,6 +275,7 @@ jobs:
           if-no-files-found: error
           path: |
             tmp/ci/ui-math.log
+            tmp/ci/ui/*-math-*.log
             tmp/ci/ui/*-math-attachments/
             tmp/ci/ui/*-math.mp4
       - name: Library backup UI and recording
@@ -283,9 +304,21 @@ jobs:
         timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' core 2>&1 | tee tmp/ci/ui-core.log
       - name: Pencil and workspace UI interaction and recording
+        id: ui_interaction
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 12
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' interaction 2>&1 | tee tmp/ci/ui-interaction.log
+      - name: Keep workspace failure evidence
+        if: ${{ always() && steps.ui_interaction.outcome == 'failure' }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: workspace-failure-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
+          retention-days: ${{ needs.plan.outputs.retention }}
+          path: |
+            tmp/ci/ui-interaction.log
+            tmp/ci/ui/*-interaction-*.log
+            tmp/ci/ui/*-interaction-attachments/
+            tmp/ci/ui/*-interaction.mp4
       - name: Writing UI navigation and recording
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
         timeout-minutes: 9

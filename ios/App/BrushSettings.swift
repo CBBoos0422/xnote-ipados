@@ -6,7 +6,7 @@ extension Double {
     var clampedOpacity: Double { isFinite && (0.1...1).contains(self) ? self : 0.9 }
 }
 
-enum PenNib: String, CaseIterable, Codable { case pressure, uniform, calligraphy, gel, brush }
+enum PenNib: String, CaseIterable, Codable { case pressure, uniform, calligraphy, gel, brush, pencil, dashed, speed, taper }
 
 struct InkColor: RawRepresentable, Hashable, Codable {
     let rawValue: String
@@ -233,6 +233,13 @@ struct BrushSettings: View {
                 }
                 Text(LocalizedStringKey("brush.nib." + editor.penNib.rawValue + ".hint"))
                     .foregroundColor(palette.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Text("brush.stabilizer")
+                    Slider(value: $editor.stabilizer, in: 0...2, step: 0.1)
+                        .tint(palette.ink).accessibilityLabel(Text("brush.stabilizer"))
+                        .accessibilityIdentifier("brush.stabilizer")
+                    Text("\(Int((editor.stabilizer * 100).rounded()))%").monospacedDigit()
+                }.frame(minHeight: minTouchTarget)
             }
             if !colorsOnly && editor.tool != .lasso {
                 Text(LocalizedStringKey(editor.tool == .eraser ? "brush.eraserSize" : "brush.width"))
