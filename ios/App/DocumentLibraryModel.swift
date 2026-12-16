@@ -99,6 +99,11 @@ final class EditingDocument: ObservableObject {
     @Published var eraserColor = InkColor.black
     @Published var rectangularSelection = false
     @Published var drafting = DraftingMode.free
+    @Published var fillShapes = false
+    @Published var reviewing = false {
+        didSet { revealed.removeAll(); suspendInput() }
+    }
+    @Published var revealed = Set<String>()
     @Published var formulaDraft: FormulaDraft?
     @Published var axesDraft: AxesDraft?
     func openAxes(at index: Int32) {
@@ -346,7 +351,7 @@ final class EditingDocument: ObservableObject {
     func cut(tokens: [String], path: SampleBatch, radius: Double) throws {
         if try session.cutStrokes(page: pageIndex, tokens: tokens, path: path, radius: radius) { try changed() }
     }
-    func appendDrawing(_ paths: [[CGPoint]], width: Double, argb: Int32, layer: String, axisPitch: Double? = nil) throws {
+    func appendDrawing(_ paths: [[CGPoint]], width: Double, argb: Int32, layer: String, axisPitch: Double? = nil, filled: Bool = false, tape: Bool = false) throws {
         guard !paths.isEmpty else { return }
         let bridge = AppleInkBuffer(), codec = NoteCodec()
         let brush = try InkBrush(kind: "uniform", opacity: 1)
@@ -361,6 +366,8 @@ final class EditingDocument: ObservableObject {
                 throw DocumentStoreError.recoveryConflict
             }
             fields["straight"] = true
+            if tape { fields["xnotes_tape"] = true }
+            if filled && !tape { fields["xnotes_fill"] = true }
             return String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
         }
         if let axisPitch, let line = paths.first, line.count == 2 {
@@ -383,6 +390,18 @@ final class EditingDocument: ObservableObject {
     }
     func select(tokens: Set<String>, bounds: CGRect?) { selectedTokens = tokens; selectionBounds = bounds }
     func deleteSelection() throws { try erase(tokens: Array(selectedTokens)) }
+    func groupSelection(join: Bool) throws {
+        let tokens = selectedTokens, bounds = selectionBounds
+        try session.groupStrokes(page: pageIndex, tokens: Array(tokens), join: join)
+        try changed()
+        select(tokens: tokens, bounds: bounds)
+    }
+    func mirrorSelection(horizontal: Bool) throws {
+        guard let bounds = selectionBounds else { return }
+        try session.mirrorStrokes(page: pageIndex, tokens: Array(selectedTokens), horizontal: horizontal,
+                                  center: horizontal ? bounds.midX : bounds.midY)
+        try changed()
+    }
     private static var clipboard: (strokes:[String], bounds:CGRect)?
     static func clearClipboard() { clipboard = nil }
     func copySelection(cut: Bool) throws {

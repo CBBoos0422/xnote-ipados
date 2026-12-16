@@ -196,6 +196,9 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         edit.numberOfTapsRequired = 2
         edit.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         addGestureRecognizer(edit)
+        let reveal = UITapGestureRecognizer(target:self,action:#selector(toggleTape(_:)))
+        reveal.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        addGestureRecognizer(reveal)
         guard let device = metal.device, let rendererTask = resources.renderer else { showFailure(); return }
         commands = device.makeCommandQueue()
         metal.sampleCount = resources.sampleCount
@@ -256,6 +259,11 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             input.editor = editor; inputEpoch = editor.inputEpoch
         }
         updateSelection()
+        if reviewing != editor.reviewing || revealed != editor.revealed {
+            reviewing = editor.reviewing
+            revealed = editor.revealed
+            metal.setNeedsDisplay()
+        }
         #if XNOTES_UI_TESTING
         if editor.testInkReplay != replaySerial {
             replaySerial = editor.testInkReplay
@@ -292,7 +300,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         // 橡皮命中依赖帧中的对象/位置，仍需等待当前 revision 的几何。
         if case .began = event, (input.editor?.tool == .eraser || input.editor?.tool == .lasso),
            frameData.revision != input.editor?.revision { return }
-        input.receive(event, viewport: viewport, frame: frameData)
+        if !reviewing { input.receive(event, viewport: viewport, frame: frameData) }
     }
     private func setFingerGestures(enabled: Bool) {
         for gesture in gestureRecognizers ?? [] where gesture is UIPanGestureRecognizer || gesture is UIPinchGestureRecognizer {
@@ -472,13 +480,17 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                         }
                     }
                     for stroke in frameData.strokes where stroke.layer == layer && !erased.contains(stroke.token) && stroke.bounds.intersects(world) {
+                        if stroke.tape && (reviewing && revealed.contains(stroke.token)) { continue }
                         try encodeFormulas(before:stroke.index)
-                        meshes.append(stroke.mesh)
+                        if !stroke.tape { meshes.append(stroke.mesh) }
                     }
                     try encodeFormulas(before:.max)
                     // 湿墨只在当前层的位置合成，不能越过更高图层。
                     meshes += presentation.meshes(in: layer)
                     if layer == frameData.activeLayer, let wet { meshes.append(wet) }
+                }
+                for stroke in frameData.strokes where stroke.tape && !erased.contains(stroke.token) && stroke.bounds.intersects(world) {
+                    if !reviewing || !revealed.contains(stroke.token) { meshes.append(stroke.mesh) }
                 }
                 try renderer.encode(meshes: meshes, transform: transform, into: encoder)
             }
@@ -525,7 +537,17 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             metal.setNeedsDisplay()
         }
     }
+    private var reviewing = false
+    private var revealed = Set<String>()
+    @objc private func toggleTape(_ gesture: UITapGestureRecognizer) {
+        guard reviewing, let editor = input.editor, let viewport, let frameData, frameData.revision == editor.revision else { return }
+        let point = viewport.pagePoint(gesture.location(in: self))
+        let masks = frameData.strokes.filter { $0.tape && $0.bounds.contains(point) }
+        guard let mask = masks.last(where: { !revealed.contains($0.token) }) ?? masks.last else { return }
+        if !editor.revealed.insert(mask.token).inserted { editor.revealed.remove(mask.token) }
+    }
     @objc private func editFormula(_ gesture: UITapGestureRecognizer) {
+        guard !reviewing else { return }
         guard let editor = input.editor, let viewport, let frameData, frameData.revision == editor.revision,
               editor.pencil.allowsFingerGestures, !input.isActive else { return }
         let p = viewport.pagePoint(gesture.location(in:self))

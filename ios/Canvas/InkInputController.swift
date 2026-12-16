@@ -100,6 +100,7 @@ final class InkInputController {
         var paths = [[CGPoint]]()
         var trace = [CGPoint]()
         var snap = false
+        var fill = false
         var spacing = 1.0
         var token: String?
         var actualMesh: InkMesh?
@@ -158,6 +159,7 @@ final class InkInputController {
                 }
                 if stroke.tool == .pen {
                     stroke.drafting = editor.drafting
+                    stroke.fill = editor.fillShapes
                     stroke.anchor = point
                     stroke.snap = editor.angleSnap && stroke.drafting != .protractor
                     stroke.spacing = editor.tickSpacing * editor.dpi / 25.4
@@ -179,10 +181,14 @@ final class InkInputController {
                     selectionPreview?(nil)
                 } else if stroke.drafting == .shape, let paths = DraftingMode.snapped(
                     stroke.trace, minimum: 18 / stroke.viewport.scale, snapAngle: stroke.snap) {
-                    try editor.appendDrawing(paths, width: stroke.style.width, argb: stroke.style.argb, layer: stroke.layer)
+                    try editor.appendDrawing(paths, width: stroke.style.width, argb: stroke.style.argb, layer: stroke.layer,
+                                             filled: stroke.fill && (paths.first?.count ?? 0) > 3)
                 } else if stroke.drafting != .free && stroke.drafting != .shape {
-                    try editor.appendDrawing(stroke.paths, width: stroke.style.width, argb: stroke.style.argb,
-                                             layer: stroke.layer, axisPitch: stroke.drafting == .axes ? stroke.spacing : nil)
+                    let tape = stroke.drafting == .tape
+                    let fill = stroke.fill && [DraftingMode.rectangle, .circle, .ellipse, .triangle].contains(stroke.drafting)
+                    try editor.appendDrawing(stroke.paths, width: tape ? 2 : stroke.style.width, argb: tape ? -16777216 : stroke.style.argb,
+                                             layer: stroke.layer, axisPitch: stroke.drafting == .axes ? stroke.spacing : nil,
+                                             filled: fill, tape: tape)
                     selectionPreview?(nil)
                 } else if stroke.tool == .lasso {
                     if stroke.moveBounds != nil, let first = stroke.polygon.first, let last = stroke.polygon.last {
@@ -195,7 +201,12 @@ final class InkInputController {
                                 try Task.checkCancellation()
                                 if InkHitTest.lasso(ribbon: item.ribbon, polygon: polygon) { selected.append(item) }
                             }
-                            return selected
+                            let groups = Set(selected.compactMap(\.group))
+                            guard !groups.isEmpty else { return selected }
+                            let tokens = Set(selected.map(\.token))
+                            return frame.strokes.filter { item in
+                                !item.locked && (tokens.contains(item.token) || item.group.map(groups.contains) == true)
+                            }
                         }
                         selecting = Task { [weak self, weak editor] in
                             do {
@@ -307,7 +318,7 @@ final class InkInputController {
                     if stroke.markersOnly && item.mesh.blend == .sourceOver { continue }
                     let c = item.mesh.color
                     if let rgb = stroke.eraseRGB, rgb != SIMD3(c.x,c.y,c.z) { continue }
-                    if InkHitTest.swept(ribbon:item.ribbon, from:previous,to:point,radius:Float(radius)) {
+                    if (item.filled && item.bounds.contains(p)) || InkHitTest.swept(ribbon:item.ribbon, from:previous,to:point,radius:Float(radius)) {
                         stroke.erased.insert(item.token)
                     }
                 }

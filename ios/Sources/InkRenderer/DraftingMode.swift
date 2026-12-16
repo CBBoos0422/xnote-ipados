@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 public enum DraftingMode: String, CaseIterable, Sendable {
-    case free, shape, ruler, protractor, arrow, rectangle, ellipse, circle, triangle, axes, dashed, dotted, laser
+    case free, shape, ruler, protractor, arrow, rectangle, ellipse, circle, triangle, axes, dashed, dotted, laser, connector, tape
 
     /// 只在显式选用形状吸附时调用。多次折返或轮廓不明确时，保留原来的自由笔迹。
     public static func snapped(_ points: [CGPoint], minimum: CGFloat, snapAngle: Bool) -> [[CGPoint]]? {
@@ -67,7 +67,13 @@ public enum DraftingMode: String, CaseIterable, Sendable {
         case .arrow:
             let size = min(length/3, spacing/2)
             return [[a,end], [along(length-size,size/2), end, along(length-size,-size/2)]]
-        case .rectangle: return [[a,CGPoint(x:b.x,y:a.y),b,CGPoint(x:a.x,y:b.y),a]]
+        case .connector:
+            let mid = (a.x + b.x) / 2
+            let tip = abs(dx) < spacing/4 ? CGPoint(x:b.x,y:a.y) : CGPoint(x:mid,y:b.y)
+            let start = abs(dx) < spacing/4 ? [a,tip] : [a,CGPoint(x:mid,y:a.y),tip]
+            guard let head = DraftingMode.arrow.paths(from:tip,to:b,spacing:spacing,snap:false).last else { return [[a,b]] }
+            return [start + [b, head[0], b, head[2]]]
+        case .tape, .rectangle: return [[a,CGPoint(x:b.x,y:a.y),b,CGPoint(x:a.x,y:b.y),a]]
         case .triangle: return [[a,CGPoint(x:a.x,y:b.y),b,a]]
         case .circle, .ellipse:
             let center = self == .circle ? a : CGPoint(x: (a.x+b.x)/2, y: (a.y+b.y)/2)

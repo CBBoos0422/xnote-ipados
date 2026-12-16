@@ -373,6 +373,52 @@ class DocumentSession @Throws(SessionException::class) constructor(
         correctable.removeAll(selected)
     }
 
+    /** 同页分组 ID 沿用格式中的整数；批量构造后只提交一次，失败时不修改历史。 */
+    private fun nextGroup(page: Int): Int {
+        val used = state.document.page(page).itemsCopy().mapNotNull { it.propertyJSON("group")?.toIntOrNull() }.toSet()
+        return (1..used.size+1).first { it !in used }
+    }
+
+    private fun editSelection(page: Int, tokens: List<String>, change: (JsonSlice) -> JsonSlice) {
+        ensureOpen()
+        val p = state.document.page(page)
+        val layer = (0 until p.layerCount).map { p.layer(it) }.single { it.id == p.activeLayerId }
+        val selected = tokens.toSet()
+        require(layer.visible && !layer.locked && selected.isNotEmpty() && state.tokens[page].containsAll(selected))
+        val items = p.itemsCopy().mapIndexed { i, item ->
+            if (state.tokens[page][i] !in selected) item else {
+                require(item.kind == "stroke" && item.layerId == layer.id && item.propertyJSON("locked") != "true")
+                NoteItem(change(item.payload))
+            }
+        }
+        commit(State(state.document.replacingPage(page, p.replacing(items)), state.tokens))
+        correctable.removeAll(selected)
+    }
+
+    @Throws(SessionException::class)
+    fun groupStrokes(page: Int, tokens: List<String>, join: Boolean) = sessionBoundary {
+        require(!join || tokens.toSet().size >= 2)
+        val group = JsonSlice.parse(nextGroup(page).toString())
+        editSelection(page, tokens) { payload ->
+            if (join) payload.with("group", group) else JsonSlice.objectOf(payload.fields().filterKeys { it != "group" })
+        }
+    }
+
+    @Throws(SessionException::class)
+    fun mirrorStrokes(page: Int, tokens: List<String>, horizontal: Boolean, center: Double) = sessionBoundary {
+        require(center.isFinite())
+        val axis = if (horizontal) 0 else 1
+        editSelection(page, tokens) { payload ->
+            val points = payload.fields().getValue("samples").elements().map { point ->
+                val values = point.elements().toMutableList()
+                require(values.size in 3..4)
+                values[axis] = JsonSlice.number(2 * center - values[axis].number())
+                JsonSlice.arrayOf(values)
+            }
+            JsonSlice.objectOf(payload.fields().filterKeys { it != "xnotes_axes" }).with("samples", JsonSlice.arrayOf(points))
+        }
+    }
+
     @Throws(SessionException::class)
     fun selectionCopy(page: Int, tokens: List<String>): List<String> = sessionBoundary {
         ensureOpen()

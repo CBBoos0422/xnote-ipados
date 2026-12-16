@@ -2,6 +2,19 @@ import Foundation
 import simd
 
 public enum StudioInk {
+    /// 仅用于作图工具产生的闭合凸多边形，填充和轮廓共享一个 stencil。
+    public static func filled(_ ribbon: [Float], color: SIMD4<Float>) throws -> InkMesh {
+        let outline = try InkMesh(ribbon: ribbon, color: color)
+        guard ribbon.count >= 12, ribbon.count <= 3 * 256,
+              abs(ribbon[0] - ribbon[ribbon.count - 3]) < 0.1,
+              abs(ribbon[1] - ribbon[ribbon.count - 2]) < 0.1 else { return outline }
+        var vertices = outline.vertices
+        let a = SIMD2(ribbon[0], ribbon[1])
+        for i in stride(from: 3, to: ribbon.count - 6, by: 3) {
+            vertices += [a, SIMD2(ribbon[i], ribbon[i+1]), SIMD2(ribbon[i+3], ribbon[i+4])]
+        }
+        return InkMesh(vertices: vertices, color: color, blend: .sourceOver)
+    }
     /// 落笔时冻结铅笔侧锋。压力仍逐点记录，倾角只改变这一笔的基准宽度和石墨浓度。
     public static func pencil(altitude: Double) -> (width: Double, alpha: UInt8) {
         let side = altitude.isFinite ? min(1, max(0, (1.15 - altitude) / 0.84)) : 0

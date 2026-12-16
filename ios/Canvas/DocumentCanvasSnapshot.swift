@@ -9,6 +9,9 @@ struct CanvasStroke: Sendable {
     let token: String
     let locked: Bool
     let isAxes: Bool
+    let group: Int?
+    let tape: Bool
+    let filled: Bool
     let ribbon: [Float]
     let mesh: InkMesh
     let layer: String
@@ -121,7 +124,11 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                 let inverse = (config["highlighter_inverse"] as? Bool) ?? false
                 if highlighter { color.w *= (config["highlighter_alpha"] as? NSNumber)?.floatValue ?? 0.90 }
                 let mesh: InkMesh
-                if tool == "dashed" {
+                let tape = object["xnotes_tape"] as? Bool == true
+                let filled = tape || object["xnotes_fill"] as? Bool == true
+                if filled {
+                    mesh = try StudioInk.filled(ribbon, color: color)
+                } else if tool == "dashed" {
                     mesh = try StudioInk.dashed(ribbon, length: Float(config["dash_length"] as? Double ?? (width * 4)),
                         gap: Float(config["dash_gap"] as? Double ?? (width * 2.5)), color: color)
                 } else {
@@ -133,7 +140,8 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     bounds = bounds.union(CGRect(x: CGFloat(ribbon[point]) - radius, y: CGFloat(ribbon[point + 1]) - radius, width: radius * 2, height: radius * 2))
                 }
                 strokes.append(CanvasStroke(index:i, token: tokens[Int(i)], locked: layer.locked || layer.id != page.activeLayerId || (object["locked"] as? Bool) == true,
-                    isAxes: object["xnotes_axes"] != nil, ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
+                    isAxes: object["xnotes_axes"] != nil, group: object["group"] as? Int, tape: tape, filled: filled,
+                    ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
             }
         }
         let paper = PaperTemplate(json: try page.propertyJSON(name: infinite ? "background" : "style"))

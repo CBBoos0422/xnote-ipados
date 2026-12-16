@@ -23,6 +23,25 @@ class StrokeSelectionTest {
         assertEquals(ink(),s.snapshot.document.page(0).item(0).json)
     }
     private fun session() = DocumentSession(codec.createCanvas("8a5894d4-5696-40ab-bbf7-b0dd458b4265", 300.0), "selection")
+    @Test fun groupAndMirrorKeepUnknownDataAndUndoAtomically() {
+        val s = session()
+        val a = s.append(0,ink(),true)
+        val b = s.append(0,ink(),true)
+        val ids = listOf(a,b)
+        s.groupStrokes(0,ids,true)
+        val saved = s.snapshot.document
+        assertEquals("1",saved.page(0).item(1).propertyJSON("group"))
+        assertFalse(s.correct(a,ink()))
+        assertFailsWith<SessionException> { s.mirrorStrokes(0,listOf(a,"absent"),true,20.0) }
+        s.mirrorStrokes(0,ids,true,20.0)
+        val page = codec.open(s.snapshot.document.manifestJSON(),saved.identityJSON()).page(0)
+        assertEquals("[[30.0,20,0.5],[10.0,40,0.8]]",page.item(0).propertyJSON("samples"))
+        assertEquals(saved.page(0).item(1).propertyJSON("future"),page.item(1).propertyJSON("future"))
+        s.groupStrokes(0,ids,false)
+        assertNull(s.snapshot.document.page(0).item(0).propertyJSON("group"))
+        assertTrue(s.undo()); assertTrue(s.undo())
+        assertEquals(saved.manifestJSON(),s.snapshot.document.manifestJSON())
+    }
     private fun ink() = """{"kind":"stroke","id":91,"future":{"raw":12345678901234567890},"config":{"rgba":[22,44,66,255],"base_width":12},"tool":"pen","samples":[[10,20,0.5],[30,40,0.8]]}"""
     @Test fun groupMoveKeepsIdentityStyleSnapshotAndSingleUndo() {
         val session = session()

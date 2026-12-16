@@ -508,6 +508,20 @@ private struct DocumentSessionScreen: View {
                 let vertical = available < panelLength && area.size.height >= panelLength + Space.s16
                 PagedCanvas(editor: editor)
                     .id(editor.id)
+                    .overlay(alignment: .top) {
+                        if editor.reviewing {
+                            HStack {
+                                Text("review.hint").font(.footnote)
+                                Button("review.reset") { editor.revealed.removeAll() }
+                                Button("review.done") { editor.reviewing = false }
+                                    .accessibilityIdentifier("review.done")
+                            }
+                            .buttonStyle(WorkspaceButtonStyle())
+                            .padding(.horizontal, Space.s8)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Space.s16))
+                            .padding(.top, minTouchTarget + Space.s16)
+                        }
+                    }
                     .overlay {
                         FloatingWorkspacePanel(name: "tools", vertical: vertical, x: 0.5, y: 0) {
                             if vertical { VStack(spacing: Space.none) { tools } }
@@ -699,6 +713,8 @@ private struct DocumentSessionScreen: View {
                 }
             }
             Toggle("draft.snap", isOn: $editor.angleSnap)
+            Toggle("draft.fill", isOn: $editor.fillShapes).accessibilityIdentifier("draft.fill")
+            Button("review.start") { editor.reviewing = true }.accessibilityIdentifier("review.start")
             Menu("draft.pitch") {
                 ForEach([2,5,10,15,20], id: \.self) { pitch in
                     Button("\(pitch) mm") { editor.tickSpacing = Double(pitch) }
@@ -731,6 +747,13 @@ private struct DocumentSessionScreen: View {
                 Button("selection.shrink") { perform { try editor.transformSelection(scale: 0.8, radians: 0) } }
                 Button("selection.rotateRight") { perform { try editor.transformSelection(scale: 1, radians: .pi / 2) } }
                 Button("selection.rotateLeft") { perform { try editor.transformSelection(scale: 1, radians: -.pi / 2) } }
+                Menu("selection.organize") {
+                    Button("selection.join") { perform { try editor.groupSelection(join: true) } }
+                        .disabled(editor.selectedTokens.count < 2)
+                    Button("selection.split") { perform { try editor.groupSelection(join: false) } }
+                    Button("selection.flipX") { perform { try editor.mirrorSelection(horizontal: true) } }
+                    Button("selection.flipY") { perform { try editor.mirrorSelection(horizontal: false) } }
+                }
                 Button("selection.copy") { perform { try editor.copySelection(cut:false) } }
                 Button("selection.cut") { perform { try editor.copySelection(cut:true) } }
                 Menu("brush.color") {
