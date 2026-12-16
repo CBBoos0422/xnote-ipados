@@ -213,6 +213,46 @@ final class EditingDocument: ObservableObject {
     private var opened: OpenedDocument
     private var autosave: Task<Void, Never>?
     private var saving: Task<Void, Error>?
+    lazy var lessons = LessonAudio(editor: self)
+    @Published var playingCue: LessonCue?
+
+    func lessonList() async throws -> [LessonClip] {
+        try await repository.recordings(sessionID: opened.sessionID)
+    }
+    func extractLesson(_ clip: LessonClip, to url: URL) async throws -> [LessonMark] {
+        try await repository.extractRecording(sessionID: opened.sessionID, clip: clip, to: url)
+        let snapshot = FrozenCoreSnapshot(session.snapshot)
+        return try await Task.detached(priority: .userInitiated) {
+            let doc = snapshot.value.document
+            var marks = [LessonMark]()
+            let decoder = JSONDecoder()
+            for index in 0..<doc.pageCount {
+                let page = try doc.page(index: index)
+                for i in 0..<page.itemCount {
+                    try Task.checkCancellation()
+                    guard let json = try page.item(index: i).propertyJSON(name: "xnotes_cue"), json.utf8.count < 256,
+                          let cue = try? decoder.decode(LessonCue.self, from: Data(json.utf8)), cue.id == clip.id,
+                          cue.time.isFinite, cue.time >= 0, cue.time <= clip.duration + 1 else { continue }
+                    marks.append(LessonMark(page: index, cue: cue))
+                }
+            }
+            return marks.sorted { $0.cue.time < $1.cue.time }
+        }.value
+    }
+    func storeLesson(_ clip: LessonClip, adding url: URL?) async throws {
+        try await save()
+        while let saving { try await saving.value }
+        guard !closed else { throw DocumentStoreError.staleSession }
+        let task = Task {
+            defer { self.saving = nil }
+            let next = try await self.repository.changeRecording(sessionID: self.opened.sessionID, clip: clip, adding: url)
+            let previous = self.opened
+            self.opened = next
+            await self.repository.release(previous.leaseID)
+        }
+        saving = task
+        try await task.value
+    }
     private var closed = false
     private let pdf: DocumentPDFLease?
     let pdfRenderer: PDFRenderSession?
@@ -271,6 +311,7 @@ final class EditingDocument: ObservableObject {
     func suspendInput() { inputEpoch += 1 }
     func close() async throws {
         inputEpoch += 1
+        try await lessons.finishForExit()
         try await save()
         autosave?.cancel(); session.close(); closed = true
         await repository.release(opened.leaseID)
@@ -454,13 +495,15 @@ final class EditingDocument: ObservableObject {
         try session.transformStrokes(tokens: Array(selectedTokens), centerX: bounds.midX, centerY: bounds.midY, scale: scale, radians: radians)
         try changed()
     }
-    func appendInk(samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216) throws -> String {
-        let json = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+    func appendInk(samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, page: Int32, layer: String, argb: Int32 = -16777216, cue: LessonCue? = nil) throws -> String {
+        let raw = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+        let json = try cue?.annotate(raw) ?? raw
         let token = try session.append(page: page, itemJSON: json, acceptsCorrections: true)
         try changed(); return token
     }
-    func correctInk(token: String, samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, layer: String, argb: Int32 = -16777216) throws {
-        let json = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+    func correctInk(token: String, samples: SampleBatch, width: Double, brush: InkBrush, smoothScale: Double, layer: String, argb: Int32 = -16777216, cue: LessonCue? = nil) throws {
+        let raw = try NoteCodec().styledStrokeJSONAtScale(samples: samples, width: width, brush: brush, layerId: layer, argb: argb, smoothScale: smoothScale)
+        let json = try cue?.annotate(raw) ?? raw
         if try session.correct(token: token, itemJSON: json) { try changed() }
     }
     func finishCorrections(token: String) { session.finishCorrections(token: token) }
@@ -777,7 +820,7 @@ final class DocumentLibraryModel: ObservableObject {
                 let note = try NoteCodec().open(manifestJSON: String(decoding: archive.data(named: "manifest.json"), as: UTF8.self),
                     identityJSON: String(decoding: archive.data(named: "xnotes-identity.json"), as: UTF8.self))
                 let safe = Set(["manifest.json", "xnotes-identity.json", "assets/source.pdf"])
-                return LoadedCoreNote(note, pageResourcesSupported: archive.entries.allSatisfy { safe.contains($0.name) })
+                return LoadedCoreNote(note, pageResourcesSupported: archive.entries.allSatisfy { safe.contains($0.name) || LessonClip.isResource($0.name) })
             }.value
             // 两个窗口可能同时等待读取完成；只保留一个可变编辑会话。
             if let existing = editors[id] {
@@ -837,7 +880,10 @@ final class DocumentLibraryModel: ObservableObject {
     func saveAll() async {
         let lease = BackgroundSaveLease()
         defer { lease.end() }
-        for editor in Array(editors.values) { try? await editor.save() }
+        for editor in Array(editors.values) {
+            try? await editor.lessons.finishForExit()
+            try? await editor.save()
+        }
     }
     #if XNOTES_UI_TESTING
     /// 故意绕过正式发布器模拟备份恢复后缺少私有原件；只进入测试构建。

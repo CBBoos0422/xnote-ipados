@@ -122,6 +122,52 @@ public actor DocumentRepository {
         return lease(value, session: sessions[id]!.id)
     }
 
+    private func recordingSource(_ sessionID: String) throws -> (DocumentRecord, NoteArchive) {
+        guard let id = sessions.first(where: { $0.value.id == sessionID })?.key else { throw DocumentStoreError.staleSession }
+        let record = try record(id)
+        return (record, try NoteArchive(source: bundle(id, record.generation)))
+    }
+    public func recordings(sessionID: String) throws -> [LessonClip] {
+        try LessonClip.list(recordingSource(sessionID).1)
+    }
+    public func extractRecording(sessionID: String, clip: LessonClip, to destination: URL) throws {
+        let archive = try recordingSource(sessionID).1
+        guard try LessonClip.list(archive).contains(clip),
+              let entry = archive.entries.first(where: { $0.name == clip.audio }),
+              entry.size > 0, entry.size <= 1_073_741_824 else { throw DocumentStoreError.corruptRecord }
+        try Data().write(to: destination, options: .withoutOverwriting)
+        var done = false
+        defer { if !done { try? fileManager.removeItem(at: destination) } }
+        let file = try FileHandle(forWritingTo: destination)
+        defer { try? file.close() }
+        try archive.stream(entry) { chunk in try Task.checkCancellation(); try file.write(contentsOf: chunk) }
+        try file.synchronize()
+        done = true
+    }
+    /// 资源事务不推进笔迹 revision，始终从仓库当前代读取，不用旧编辑快照覆盖新笔迹。
+    public func changeRecording(sessionID: String, clip: LessonClip, adding file: URL?) throws -> OpenedDocument {
+        let (previous, archive) = try recordingSource(sessionID)
+        let existing = try LessonClip.list(archive)
+        guard clip.valid else { throw DocumentStoreError.corruptRecord }
+        if let file {
+            guard existing.count < 1024, !archive.entries.contains(where: { $0.name == clip.audio || $0.name == clip.index }),
+                  let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, (1...1_073_741_824).contains(size)
+            else { throw DocumentStoreError.recoveryConflict }
+        } else if !existing.contains(clip) { throw DocumentStoreError.missingDocument }
+        let metadata = try JSONEncoder().encode(clip)
+        let transaction = try prepare(id: previous.id, title: previous.title, previous: previous,
+            manifest: archive.data(named: "manifest.json"), identity: archive.data(named: "xnotes-identity.json"),
+            extra: file == nil ? [:] : [clip.index: metadata], files: file.map { [clip.audio: $0] } ?? [:],
+            removing: file == nil ? [clip.audio,clip.index] : [])
+        do {
+            try Task.checkCancellation()
+            try publish(transaction)
+        } catch { rollback(transaction); throw error }
+        let result = lease(transaction.next, session: sessionID)
+        try? prune(previous.id)
+        return result
+    }
+
     /// 此方法中没有 await，actor 不会在暂存/校验/发布中途接受另一次保存。
     public func save(sessionID: String, revision: Int64, manifest: Data, identity: Data) throws -> OpenedDocument {
         guard let (id, session) = sessions.first(where: { $0.value.id == sessionID }) else { throw DocumentStoreError.staleSession }
@@ -160,7 +206,8 @@ public actor DocumentRepository {
     }
 
     /// prepare/publish 也是恢复协议的边界；测试可在两步之间模拟进程退出。
-    func prepare(id: String, title: String, previous: DocumentRecord?, manifest: Data, identity: Data, importedArchive: URL? = nil) throws -> Transaction {
+    func prepare(id: String, title: String, previous: DocumentRecord?, manifest: Data, identity: Data, importedArchive: URL? = nil,
+                 extra: [String: Data] = [:], files: [String: URL] = [:], removing: Set<String> = []) throws -> Transaction {
         try Task.checkCancellation()
         guard try validateManifest(manifest, identity) == id else { throw DocumentStoreError.invalidIdentity }
         guard !fileManager.fileExists(atPath: journal(id).path) else { throw DocumentStoreError.recoveryConflict }
@@ -171,7 +218,8 @@ public actor DocumentRepository {
         if let previous {
             try verify(previous)
             try NoteArchive(source: bundle(id, previous.generation)).rewrite(to: candidate,
-                replacements: ["manifest.json": manifest, "xnotes-identity.json": identity])
+                replacements: ["manifest.json": manifest, "xnotes-identity.json": identity].merging(extra) { old,_ in old },
+                resourceFiles: files, removing: removing)
         } else if let importedArchive {
             try NoteArchive(source: importedArchive).rewrite(to: candidate,
                 replacements: ["manifest.json": manifest, "xnotes-identity.json": identity])

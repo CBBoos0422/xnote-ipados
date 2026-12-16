@@ -508,6 +508,10 @@ private struct DocumentSessionScreen: View {
                 let vertical = available < panelLength && area.size.height >= panelLength + Space.s16
                 PagedCanvas(editor: editor)
                     .id(editor.id)
+                    .overlay(alignment: .topTrailing) {
+                        LessonPanel(audio: editor.lessons)
+                            .padding(.top, (editor.reviewing ? 2 : 1) * minTouchTarget + Space.s16)
+                    }
                     .overlay(alignment: .top) {
                         if editor.reviewing {
                             HStack {
@@ -711,6 +715,7 @@ private struct DocumentSessionScreen: View {
             .popover(isPresented: $brushSettings) { BrushSettings(editor: editor, colorsOnly: colorsOnly) }
         Menu {
             Button("math.title") { perform { try editor.newFormula() } }.accessibilityIdentifier("math.open")
+            Button("audio.title") { editor.lessons.libraryVisible = true }.accessibilityIdentifier("audio.open")
             Button("selection.paste") { perform { try editor.pasteInk() } }.disabled(!editor.hasCopiedInk)
             Menu("draft.title") {
                 ForEach(DraftingMode.allCases, id: \.rawValue) { mode in

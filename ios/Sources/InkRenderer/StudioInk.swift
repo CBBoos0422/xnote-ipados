@@ -2,6 +2,17 @@ import Foundation
 import simd
 
 public enum StudioInk {
+    /// 命中使用实际轮廓，避免三角形或旋转胶带的外接矩形误吞附近手势。
+    public static func encloses(_ ribbon: [Float], point: CGPoint) -> Bool {
+        guard ribbon.count >= 12, ribbon.count <= 768, ribbon.count % 3 == 0 else { return false }
+        var inside = false
+        let x = Float(point.x), y = Float(point.y)
+        for i in stride(from: 3, to: ribbon.count, by: 3) {
+            let a = ribbon[i-3], b = ribbon[i-2], c = ribbon[i], d = ribbon[i+1]
+            if (b > y) != (d > y), x < a + (y-b)*(c-a)/(d-b) { inside.toggle() }
+        }
+        return inside
+    }
     /// 仅用于作图工具产生的闭合凸多边形，填充和轮廓共享一个 stencil。
     public static func filled(_ ribbon: [Float], color: SIMD4<Float>) throws -> InkMesh {
         let outline = try InkMesh(ribbon: ribbon, color: color)

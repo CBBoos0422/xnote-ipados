@@ -21,6 +21,35 @@ final class DocumentRepositoryTests: XCTestCase, @unchecked Sendable {
     }
     private func store(_ root: URL) throws -> DocumentRepository { try DocumentRepository(directory: root, validator: Self.validator) }
 
+    func testRecordingPublicationRecoveryAndRemovalPreserveInkRevision() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try store(root)
+        let opened = try await repo.create(title:"Lesson", manifest:manifest(0), identity:identity)
+        let clip = LessonClip(id:UUID(),created:Date(timeIntervalSince1970:1000),duration:42)
+        let bytes = Data(repeating:0x32,count:210_000)
+        let url = root.appendingPathComponent("input.m4a")
+        do { _ = try await repo.changeRecording(sessionID:opened.sessionID,clip:clip,adding:url); XCTFail("missing source") }
+        catch { }
+        try bytes.write(to:url)
+        let withAudio = try await repo.changeRecording(sessionID:opened.sessionID,clip:clip,adding:url)
+        let saved = try await repo.save(sessionID:opened.sessionID,revision:1,manifest:manifest(1),identity:identity)
+        let list = try await repo.recordings(sessionID:opened.sessionID)
+        XCTAssertEqual(list,[clip])
+        let exported = root.appendingPathComponent("exported.m4a")
+        try await repo.extractRecording(sessionID:opened.sessionID,clip:clip,to:exported)
+        XCTAssertEqual(try Data(contentsOf: exported), bytes)
+        let removed = try await repo.changeRecording(sessionID:opened.sessionID,clip:clip,adding:nil)
+        XCTAssertEqual(try NoteArchive(source:removed.archiveURL).data(named:"manifest.json"),manifest(1))
+        XCTAssertEqual(try NoteArchive(source:saved.archiveURL).data(named:clip.audio),bytes)
+        XCTAssertEqual(try NoteArchive(source:withAudio.archiveURL).data(named:"manifest.json"),manifest(0))
+        let remaining = try await repo.recordings(sessionID:opened.sessionID)
+        XCTAssertTrue(remaining.isEmpty)
+        let cue = LessonCue(id:clip.id,time:2)
+        let annotated = try cue.annotate(#"{"kind":"stroke","samples":[[0,1,0.2]]}"#)
+        XCTAssertTrue(annotated.hasPrefix(#"{"kind":"stroke","samples":[[0,1,0.2]],"#))
+        XCTAssertFalse(LessonClip.isResource("assets/xnotes-lessons/../file.m4a"))
+    }
+
     func testCardReadDoesNotTakeOwnershipOfEditorSession() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let repo = try store(root)

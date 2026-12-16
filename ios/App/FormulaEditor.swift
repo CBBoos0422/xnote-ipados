@@ -263,8 +263,8 @@ struct FormulaEditor: View {
                         try? InkRecognition.recognize(OfflineMath.decode(strokeJSON: ink), math: true)
                     }.value
                     guard !Task.isCancelled else { return }
-                    if draft.source.isEmpty, let fallback { draft.source = fallback }
-                    else { alternate = fallback }
+                    // Vision 可能在用户清空、改写候选之后才返回，只作为可选结果显示。
+                    alternate = fallback
                     readError = candidate.0 == nil && fallback == nil
                 }
             } catch { if !Task.isCancelled { readError = true } }

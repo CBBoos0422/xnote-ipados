@@ -35,6 +35,8 @@ final class StudioInkTests: XCTestCase {
         let tape = try XCTUnwrap(DraftingMode.tape.paths(from: .zero, to: last, spacing: 10, snap: false).first)
         let ribbon: [Float] = tape.flatMap { [Float($0.x),Float($0.y),1] }
         let solid = try StudioInk.filled(ribbon, color: .one)
+        XCTAssertTrue(StudioInk.encloses(ribbon, point: CGPoint(x: 40, y: 40)))
+        XCTAssertFalse(StudioInk.encloses([0,0,1,0,100,1,100,100,1,0,0,1],point: CGPoint(x:90,y:5)))
         XCTAssertEqual(solid.vertices.count, try InkMesh(ribbon: ribbon, color: .one).vertices.count + 6)
     }
     func testGraphiteAndDashes() throws {

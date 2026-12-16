@@ -286,6 +286,10 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         }
         updateSelection()
         if lens != editor.lens { lens = editor.lens; updateLens() }
+        if playingCue != editor.playingCue {
+            playingCue = editor.playingCue
+            metal.setNeedsDisplay()
+        }
         if reviewing != editor.reviewing || revealed != editor.revealed {
             reviewing = editor.reviewing
             revealed = editor.revealed
@@ -517,7 +521,16 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                     for stroke in frameData.strokes where stroke.layer == layer && !erased.contains(stroke.token) && stroke.bounds.intersects(world) {
                         if stroke.tape && (reviewing && revealed.contains(stroke.token)) { continue }
                         try encodeFormulas(before:stroke.index)
-                        if !stroke.tape { meshes.append(stroke.mesh) }
+                        if !stroke.tape {
+                            if let playingCue, stroke.cue == playingCue {
+                                let b = stroke.bounds.insetBy(dx: -4 / scale, dy: -4 / scale)
+                                var loop = InkInputController.corners(b)
+                                loop.append(loop[0])
+                                let path: [Float] = loop.flatMap { [Float($0.x), Float($0.y), Float(1 / scale)] }
+                                meshes.append(try InkMesh(ribbon:path,color:SIMD4(0,0,0,1)))
+                            }
+                            meshes.append(stroke.mesh)
+                        }
                     }
                     try encodeFormulas(before:.max)
                     // 湿墨只在当前层的位置合成，不能越过更高图层。
@@ -573,15 +586,23 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         }
     }
     private var reviewing = false
+    private var playingCue: LessonCue?
     private var revealed = Set<String>()
     @objc private func toggleTape(_ gesture: UITapGestureRecognizer) {
+        if !detail, !reviewing, let editor = input.editor, let viewport, let frameData, editor.lessons.activeClip != nil {
+            let point = viewport.pagePoint(gesture.location(in: self))
+            let reach = 12 / viewport.scale
+            if let stroke = frameData.strokes.last(where: {
+                $0.cue != nil && $0.cue?.id == editor.lessons.activeClip?.id && $0.bounds.insetBy(dx: -reach, dy: -reach).contains(point)
+            }), let cue = stroke.cue { editor.lessons.seek(cue.time); return }
+        }
         if !detail, lens != nil, let viewport, !input.isActive {
             input.editor?.lens?.place(viewport.pagePoint(gesture.location(in: self)))
             return
         }
         guard reviewing, let editor = input.editor, let viewport, let frameData, frameData.revision == editor.revision else { return }
         let point = viewport.pagePoint(gesture.location(in: self))
-        let masks = frameData.strokes.filter { $0.tape && $0.bounds.contains(point) }
+        let masks = frameData.strokes.filter { $0.tape && $0.bounds.contains(point) && StudioInk.encloses($0.ribbon,point:point) }
         guard let mask = masks.last(where: { !revealed.contains($0.token) }) ?? masks.last else { return }
         if !editor.revealed.insert(mask.token).inserted { editor.revealed.remove(mask.token) }
     }

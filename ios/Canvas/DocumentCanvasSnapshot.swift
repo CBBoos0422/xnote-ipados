@@ -2,6 +2,7 @@ import Foundation
 import simd
 import InkRenderer
 import XNotesCore
+import DocumentStore
 import CoreGraphics
 
 struct CanvasStroke: Sendable {
@@ -10,6 +11,7 @@ struct CanvasStroke: Sendable {
     let locked: Bool
     let isAxes: Bool
     let group: Int?
+    let cue: LessonCue?
     let tape: Bool
     let filled: Bool
     let ribbon: [Float]
@@ -140,8 +142,12 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     let radius = CGFloat(ribbon[point + 2])
                     bounds = bounds.union(CGRect(x: CGFloat(ribbon[point]) - radius, y: CGFloat(ribbon[point + 1]) - radius, width: radius * 2, height: radius * 2))
                 }
+                var cue: LessonCue?
+                if let raw = item.propertyJSON(name: "xnotes_cue"), raw.utf8.count < 256 {
+                    cue = try? JSONDecoder().decode(LessonCue.self, from: Data(raw.utf8))
+                }
                 strokes.append(CanvasStroke(index:i, token: tokens[Int(i)], locked: layer.locked || layer.id != page.activeLayerId || (object["locked"] as? Bool) == true,
-                    isAxes: object["xnotes_axes"] != nil, group: object["group"] as? Int, tape: tape, filled: filled,
+                    isAxes: object["xnotes_axes"] != nil, group: object["group"] as? Int, cue: cue, tape: tape, filled: filled,
                     ribbon: ribbon, mesh: mesh, layer: layer.id, bounds: bounds))
             }
         }

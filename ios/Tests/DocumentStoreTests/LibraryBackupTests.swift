@@ -39,6 +39,32 @@ final class LibraryBackupTests: XCTestCase, @unchecked Sendable {
         try await catalog.reading(ids[0], position: ReadingPosition(page: 0, x: 20, y: 15, zoom: 2))
         return (repo, catalog, pdf, ids, resource)
     }
+    func testRecordingAndIndexTravelInsideTheRestoredPDFNote() async throws {
+        let source = try root(), target = try root()
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: target) }
+        let (repo, catalog, pdf, ids, _) = try await fixture(source)
+        let clip = LessonClip(id:UUID(),created:Date(timeIntervalSince1970:3000),duration:5.25)
+        let audio = source.appendingPathComponent("fixture.m4a")
+        let bytes = Data(repeating:0x7a,count:160_000)
+        try bytes.write(to:audio)
+        let opened = try await repo.open(ids[1])
+        let saved = try await repo.changeRecording(sessionID:opened.sessionID,clip:clip,adding:audio)
+        await repo.release(opened.leaseID)
+        await repo.release(saved.leaseID)
+        await repo.close(sessionID:opened.sessionID)
+        let archive = source.appendingPathComponent("lesson.xnotebook")
+        let backup = LibraryBackup(validator:Self.validator)
+        try await backup.export(repository:repo,catalog:catalog,pdfStore:pdf,to:archive)
+        let candidate = try LibraryLocation(support:target).newCandidate()
+        _ = try await backup.prepareRestore(archive,into:candidate.directory)
+        let restored = try DocumentRepository(directory:candidate.directory.appendingPathComponent("XNotesDocuments"),validator:Self.validator)
+        let note = try await restored.open(ids[1])
+        let list = try await restored.recordings(sessionID:note.sessionID)
+        XCTAssertEqual(list,[clip])
+        let copy = target.appendingPathComponent("copy.m4a")
+        try await restored.extractRecording(sessionID:note.sessionID,clip:clip,to:copy)
+        XCTAssertEqual(try Data(contentsOf:copy),bytes)
+    }
     func testTwoDeviceRoundTripsPreserveNetworkTrashUnknownPayloadAndDeduplicatedPDF() async throws {
         let source = try root(), target = try root(); defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: target) }
         let (repo, catalog, pdf, ids, resource) = try await fixture(source)
