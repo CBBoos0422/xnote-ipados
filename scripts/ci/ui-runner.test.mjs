@@ -24,10 +24,10 @@ for (const suite of ['core', 'writing', 'studio']) for (const [testStatus, expor
       // bounded 子进程的退出状态由其独立测试覆盖；本夹具检查外层 shell 是否保留该状态。
       script('node', 'if [ "$1" = scripts/ci/run-bounded.mjs ]; then printf "%s\\n" "$2" > bounded-budget; shift 2; exec "$@"; fi\nexit 0\n');
       script('xcodebuild', 'printf "%s\\n" "$@" > xcode-arguments\nwhile [ "$#" -gt 0 ]; do if [ "$1" = -resultBundlePath ]; then shift; mkdir -p "$1"; break; fi; shift; done\nexit "$FIXTURE_TEST_STATUS"\n');
-      script('xcrun', 'if [ "$1" = xcresulttool ]; then echo fixture-export >> export-called; exit "$FIXTURE_EXPORT_STATUS"; fi\nexit 0\n');
+      script('xcrun', 'echo "$@" >> simulator-calls\nif [ "$1" = xcresulttool ]; then echo fixture-export >> export-called; exit "$FIXTURE_EXPORT_STATUS"; fi\nexit 0\n');
       const result = spawnSync(bash, ['-c', `export PATH="$PWD/bin:$PATH"; bash scripts/ipados/check-ui.sh fixture-device ${suite}`], {
         cwd: folder, encoding: 'utf8', timeout: 15000,
-        env: {...process.env, TEST_CASE_NAME: 'fixture', UI_TEST_TIMEOUT_SECONDS: '', FIXTURE_TEST_STATUS: String(testStatus), FIXTURE_EXPORT_STATUS: String(exportStatus)}
+        env: {...process.env, XNOTES_CI_DEVICE: 'fixture-device', TEST_CASE_NAME: 'fixture', UI_TEST_TIMEOUT_SECONDS: '', FIXTURE_TEST_STATUS: String(testStatus), FIXTURE_EXPORT_STATUS: String(exportStatus)}
       });
       assert.equal(result.error, undefined, result.error?.message);
       assert.equal(result.status, expected, result.stdout + result.stderr);
@@ -42,6 +42,18 @@ for (const suite of ['core', 'writing', 'studio']) for (const [testStatus, expor
           assert.equal(argumentsList[position + 1], value, option);
         }
       } else assert.doesNotMatch(argumentsText, /test-execution-time-allowance/);
+      const calls = () => readFileSync(path.join(folder, 'simulator-calls'), 'utf8');
+      assert.doesNotMatch(calls(), /shutdown|bootstatus/);
+      assert.match(calls(), /simctl spawn fixture-device log stream/);
+      if (suite === 'studio' && testStatus === 124) {
+        const next = spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; bash scripts/ipados/check-ui.sh fixture-device math'], {
+          cwd: folder, encoding: 'utf8', timeout: 15000,
+          env: {...process.env, XNOTES_CI_DEVICE: 'fixture-device', TEST_CASE_NAME: 'fixture', FIXTURE_TEST_STATUS: '7', FIXTURE_EXPORT_STATUS: '0'}
+        });
+        assert.equal(next.status, 7, next.stderr);
+        assert.match(calls(), /simctl shutdown fixture-device\r?\nsimctl bootstatus fixture-device -b\r?\nsimctl ui fixture-device/);
+        assert.equal(readFileSync(path.join(folder, 'tmp/ci/ui/recover-device'), 'utf8'), '');
+      }
     } finally { rmSync(folder, {recursive: true, force: true}); }
   });
 }

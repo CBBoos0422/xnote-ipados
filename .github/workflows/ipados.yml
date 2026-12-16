@@ -227,22 +227,6 @@ jobs:
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 8
         run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' build 2>&1 | tee tmp/ci/ui-build.log
-      - name: First use, library management and recording
-        id: ui_files
-        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
-        timeout-minutes: 12
-        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' files 2>&1 | tee tmp/ci/ui-files.log
-      - name: Keep first-use review evidence
-        if: ${{ always() && (steps.ui_files.outcome == 'failure' || steps.ui_files.outcome == 'success') }}
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
-        with:
-          name: first-use-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
-          retention-days: ${{ needs.plan.outputs.retention }}
-          if-no-files-found: error
-          path: |
-            tmp/ci/ui-files.log
-            tmp/ci/ui/*-files-attachments/
-            tmp/ci/ui/*-files.mp4
       - name: Studio brushes, writing window and audio entry
         id: ui_studio
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
@@ -257,8 +241,26 @@ jobs:
           if-no-files-found: error
           path: |
             tmp/ci/ui-studio.log
+            tmp/ci/ui/*-studio-*.log
             tmp/ci/ui/*-studio-attachments/
             tmp/ci/ui/*-studio.mp4
+      - name: First use, library management and recording
+        id: ui_files
+        if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
+        timeout-minutes: 12
+        run: bash scripts/ipados/check-ui.sh '${{ steps.simulator.outputs.udid }}' files 2>&1 | tee tmp/ci/ui-files.log
+      - name: Keep first-use review evidence
+        if: ${{ always() && (steps.ui_files.outcome == 'failure' || steps.ui_files.outcome == 'success') }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: first-use-${{ matrix.runtime }}-${{ matrix.name }}-attempt-${{ github.run_attempt }}
+          retention-days: ${{ needs.plan.outputs.retention }}
+          if-no-files-found: error
+          path: |
+            tmp/ci/ui-files.log
+            tmp/ci/ui/*-files-*.log
+            tmp/ci/ui/*-files-attachments/
+            tmp/ci/ui/*-files.mp4
       - name: Offline math selection, plotting and recording
         id: ui_math
         if: ${{ !cancelled() && steps.ui_build.outcome == 'success' }}
@@ -273,6 +275,7 @@ jobs:
           if-no-files-found: error
           path: |
             tmp/ci/ui-math.log
+            tmp/ci/ui/*-math-*.log
             tmp/ci/ui/*-math-attachments/
             tmp/ci/ui/*-math.mp4
       - name: Library backup UI and recording
@@ -313,6 +316,7 @@ jobs:
           retention-days: ${{ needs.plan.outputs.retention }}
           path: |
             tmp/ci/ui-interaction.log
+            tmp/ci/ui/*-interaction-*.log
             tmp/ci/ui/*-interaction-attachments/
             tmp/ci/ui/*-interaction.mp4
       - name: Writing UI navigation and recording
