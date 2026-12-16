@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const bash = process.env.XNOTES_TEST_BASH || 'bash';
 // 在隔离目录运行真实 check-ui.sh；这里只模拟 Xcode/证据工具的进程退出，不模拟通过的 UI。
-for (const suite of ['core', 'writing']) for (const [testStatus, exportStatus, expected] of [[124, 64, 124], [7, 64, 7], [7, 0, 7], [0, 64, 64]]) {
+for (const suite of ['core', 'writing', 'studio']) for (const [testStatus, exportStatus, expected] of [[124, 64, 124], [7, 64, 7], [7, 0, 7], [0, 64, 64]]) {
   test(`UI ${suite} runner preserves test ${testStatus} and export ${exportStatus} as ${expected}`, {
     skip: process.platform === 'win32' && !process.env.XNOTES_TEST_BASH
   }, () => {
@@ -32,9 +32,9 @@ for (const suite of ['core', 'writing']) for (const [testStatus, exportStatus, e
       assert.equal(result.error, undefined, result.error?.message);
       assert.equal(result.status, expected, result.stdout + result.stderr);
       assert.equal(readFileSync(path.join(folder, 'export-called'), 'utf8').trim(), 'fixture-export', 'failed tests must still attempt attachment export');
-      assert.equal(readFileSync(path.join(folder, 'bounded-budget'), 'utf8').trim(), suite === 'writing' ? '420' : '600');
+      assert.equal(readFileSync(path.join(folder, 'bounded-budget'), 'utf8').trim(), suite === 'core' ? '600' : '420');
       const argumentsText = readFileSync(path.join(folder, 'xcode-arguments'), 'utf8');
-      if (suite === 'writing') {
+      if (suite === 'writing' || suite === 'studio') {
         const argumentsList = argumentsText.trim().split(/\r?\n/);
         for (const [option, value] of [['test-timeouts-enabled','YES'], ['default-test-execution-time-allowance','240'], ['maximum-test-execution-time-allowance','240']]) {
           const position = argumentsList.indexOf('-' + option);
