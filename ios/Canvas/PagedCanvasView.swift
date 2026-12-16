@@ -46,7 +46,13 @@ private actor CanvasFrameBuilder {
 
 struct PagedCanvas: UIViewRepresentable {
     @ObservedObject var editor: EditingDocument
-    func makeUIView(context: Context) -> PagedCanvasView { PagedCanvasView() }
+    var detail = false
+    func makeUIView(context: Context) -> PagedCanvasView {
+        let canvas = PagedCanvasView()
+        canvas.detail = detail
+        if detail { canvas.accessibilityIdentifier = "lens.canvas" }
+        return canvas
+    }
     func updateUIView(_ view: PagedCanvasView, context: Context) {
         view.isUserInteractionEnabled = context.environment.isEnabled
         view.setWorkspaceAppearance(dark: context.environment.colorScheme == .dark)
@@ -61,6 +67,9 @@ struct PagedCanvas: UIViewRepresentable {
 @MainActor
 final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private let metal = MTKView()
+    var detail = false
+    private var lens: WritingLens?
+    private let lensGuide = CAShapeLayer()
     private let failure = UILabel()
     private let warning = UILabel()
     private var renderer: MetalInkRenderer?
@@ -199,6 +208,11 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         let reveal = UITapGestureRecognizer(target:self,action:#selector(toggleTape(_:)))
         reveal.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         addGestureRecognizer(reveal)
+        lensGuide.fillColor = UIColor.clear.cgColor
+        lensGuide.strokeColor = UIColor.black.cgColor
+        lensGuide.lineWidth = 2
+        lensGuide.lineDashPattern = [6,4]
+        layer.addSublayer(lensGuide)
         guard let device = metal.device, let rendererTask = resources.renderer else { showFailure(); return }
         commands = device.makeCommandQueue()
         metal.sampleCount = resources.sampleCount
@@ -248,9 +262,21 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 }
             }
         }
+        updateLens()
         updateSelection()
         failure.frame = bounds.insetBy(dx: Space.s16, dy: Space.s16)
         warning.frame = CGRect(x: Space.s16, y: max(0, bounds.height - minTouchTarget - Space.s16), width: max(0, bounds.width - 2 * Space.s16), height: minTouchTarget)
+        metal.setNeedsDisplay()
+    }
+    private func updateLens() {
+        guard let lens, !bounds.isEmpty, let current = viewport else { lensGuide.path = nil; return }
+        if detail {
+            try? viewport?.focus(lens.rect(view: bounds.size), in: bounds.size)
+        } else {
+            let a = current.viewPoint(lens.origin)
+            let b = current.viewPoint(CGPoint(x: lens.page.width, y: lens.origin.y + lens.height))
+            lensGuide.path = UIBezierPath(rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y)).cgPath
+        }
         metal.setNeedsDisplay()
     }
     func bind(_ editor: EditingDocument) {
@@ -259,12 +285,14 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
             input.editor = editor; inputEpoch = editor.inputEpoch
         }
         updateSelection()
+        if lens != editor.lens { lens = editor.lens; updateLens() }
         if reviewing != editor.reviewing || revealed != editor.revealed {
             reviewing = editor.reviewing
             revealed = editor.revealed
             metal.setNeedsDisplay()
         }
         #if XNOTES_UI_TESTING
+        if detail { return }
         if editor.testInkReplay != replaySerial {
             replaySerial = editor.testInkReplay
             replayInput()
@@ -300,7 +328,14 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         // 橡皮命中依赖帧中的对象/位置，仍需等待当前 revision 的几何。
         if case .began = event, (input.editor?.tool == .eraser || input.editor?.tool == .lasso),
            frameData.revision != input.editor?.revision { return }
-        if !reviewing { input.receive(event, viewport: viewport, frame: frameData) }
+        if !reviewing {
+            let previous = input.editor?.revision
+            input.receive(event, viewport: viewport, frame: frameData)
+            if detail, case let .ended(_, samples) = event, let sample = samples.last,
+               let editor = input.editor, editor.revision != previous, editor.tool == .pen {
+                editor.lens?.advance(after: viewport.pagePoint(sample.location), view: bounds.size)
+            }
+        }
     }
     private func setFingerGestures(enabled: Bool) {
         for gesture in gestureRecognizers ?? [] where gesture is UIPanGestureRecognizer || gesture is UIPinchGestureRecognizer {
@@ -456,7 +491,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
                 }
                 let topLeft = viewport.pagePoint(bounds.origin), bottomRight = viewport.pagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
                 let world = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
-                input.editor?.visibleWorld = world
+                if !detail { input.editor?.visibleWorld = world }
                 var meshes: [InkMesh] = []
                 if infinite {
                     if rulingCache?.0 != frameData.paper || rulingCache?.1 != world {
@@ -540,6 +575,10 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
     private var reviewing = false
     private var revealed = Set<String>()
     @objc private func toggleTape(_ gesture: UITapGestureRecognizer) {
+        if !detail, lens != nil, let viewport, !input.isActive {
+            input.editor?.lens?.place(viewport.pagePoint(gesture.location(in: self)))
+            return
+        }
         guard reviewing, let editor = input.editor, let viewport, let frameData, frameData.revision == editor.revision else { return }
         let point = viewport.pagePoint(gesture.location(in: self))
         let masks = frameData.strokes.filter { $0.tape && $0.bounds.contains(point) }
@@ -547,7 +586,7 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         if !editor.revealed.insert(mask.token).inserted { editor.revealed.remove(mask.token) }
     }
     @objc private func editFormula(_ gesture: UITapGestureRecognizer) {
-        guard !reviewing else { return }
+        guard !reviewing && lens == nil else { return }
         guard let editor = input.editor, let viewport, let frameData, frameData.revision == editor.revision,
               editor.pencil.allowsFingerGestures, !input.isActive else { return }
         let p = viewport.pagePoint(gesture.location(in:self))
@@ -564,12 +603,16 @@ final class PagedCanvasView: UIView, @preconcurrency MTKViewDelegate {
         editor.formulaDraft = draft
     }
     @objc private func panPage(_ gesture: UIPanGestureRecognizer) {
+        guard !detail else { return }
+        defer { updateLens() }
         if gesture.state == .ended { persistReading(); return }
         guard gesture.state == .changed, !input.isActive else { return }
         do { try viewport?.pan(by: gesture.translation(in: self)); gesture.setTranslation(.zero, in: self); metal.setNeedsDisplay(); updateSelection(); if let viewport { remember(viewport, size: bounds.size) } }
         catch { showFailure() }
     }
     @objc private func zoomPage(_ gesture: UIPinchGestureRecognizer) {
+        guard !detail else { return }
+        defer { updateLens() }
         if gesture.state == .ended { persistReading(); return }
         guard gesture.state == .changed, !input.isActive else { return }
         do { try viewport?.zoom(by: gesture.scale, at: gesture.location(in: self)); gesture.scale = 1; metal.setNeedsDisplay(); updateSelection(); if let viewport { remember(viewport, size: bounds.size) } }

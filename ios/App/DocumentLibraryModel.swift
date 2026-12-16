@@ -60,7 +60,9 @@ final class EditingDocument: ObservableObject {
     @Published private(set) var saveKey = "document.saved"
     @Published private(set) var itemCount: Int32 = 0
     @Published private(set) var pageCount: Int32 = 0
-    @Published private(set) var pageIndex: Int32 = 0
+    @Published private(set) var pageIndex: Int32 = 0 {
+        didSet { if pageIndex != oldValue { lens = nil; revealed.removeAll() } }
+    }
     @Published private(set) var revision: Int64 = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -100,8 +102,20 @@ final class EditingDocument: ObservableObject {
     @Published var rectangularSelection = false
     @Published var drafting = DraftingMode.free
     @Published var fillShapes = false
+    @Published var lens: WritingLens?
+    func startLens() throws {
+        let page = try currentPage()
+        let visible = CGRect(x: 0, y: 0, width: page.width, height: page.height).intersection(visibleWorld)
+        let line = min(18, max(5, tickSpacing)) * dpi / 25.4
+        let anchor = visible.isNull ? CGPoint(x: line, y: line) :
+            CGPoint(x: visible.minX + visible.width * 0.08, y: visible.minY + visible.height * 0.24)
+        reviewing = false
+        tool = .pen
+        drafting = .free
+        lens = WritingLens(page: CGSize(width: page.width, height: page.height), line: line, anchor: anchor)
+    }
     @Published var reviewing = false {
-        didSet { revealed.removeAll(); suspendInput() }
+        didSet { if reviewing { lens = nil }; revealed.removeAll(); suspendInput() }
     }
     @Published var revealed = Set<String>()
     @Published var formulaDraft: FormulaDraft?
@@ -119,7 +133,7 @@ final class EditingDocument: ObservableObject {
         try changed()
     }
     var visibleWorld = CGRect.null
-    func newFormula(fromSelection: Bool = false) throws {
+    func newFormula(fromSelection: Bool = false, asText: Bool = false) throws {
         guard let layer = try writableLayer() else { throw DocumentStoreError.recoveryConflict }
         let page = try session.snapshot.document.page(index: pageIndex)
         let area = isCanvas && !visibleWorld.isNull ? visibleWorld : CGRect(x: 0, y: 0, width: page.width, height: page.height)
@@ -129,7 +143,7 @@ final class EditingDocument: ObservableObject {
         var ink: [String]?
         if fromSelection {
             guard let bounds = selectionBounds, !selectedTokens.isEmpty else { return }
-            ink = selectedTokens.count <= 96 ? try session.selectionCopy(page:pageIndex,tokens:Array(selectedTokens)) : []
+            ink = selectedTokens.count <= 512 ? try session.selectionCopy(page:pageIndex,tokens:Array(selectedTokens)) : []
             let gap = dpi/25.4*3
             let below = bounds.maxY + gap
             position.x = min(max(bounds.minX,zone.minX),zone.midX)
@@ -137,7 +151,7 @@ final class EditingDocument: ObservableObject {
         }
         suspendInput()
         formulaDraft = FormulaDraft(position:position,argb:penColor.argb, page:pageIndex, layer:layer,
-            revision:revision, area:area, dpi:dpi, selectedInk:ink)
+            revision:revision, area:area, dpi:dpi, selectedInk:ink, asText:asText)
     }
     func saveFormula(_ draft: FormulaDraft, image: CGImage?) throws {
         guard revision == draft.revision, pageIndex == draft.page, try writableLayer() == draft.layer else {

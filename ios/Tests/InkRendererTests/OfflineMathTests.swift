@@ -62,7 +62,9 @@ final class OfflineMathTests: XCTestCase {
         XCTAssertTrue(data[1][2].isNaN)
         let graph = try MathExpression.render(#"\plot{x^2;sin(x);1/x}"#)
         XCTAssertGreaterThan(graph.height,700)
-        for bad in [#"\plot{}"#,#"\plot{1/0}"#,#"\plot{1;2;3;4}"#,#"\plot{\plot{x}}"#] {
+        XCTAssertGreaterThan(try MathExpression.render(#"\plot{@20:x;x^2;x^3;1;2;3}"#).height, 700)
+        XCTAssertGreaterThan(try MathExpression.render("\\text{课堂 #1\nUnit_2}").height, 100)
+        for bad in [#"\plot{}"#,#"\plot{1/0}"#,#"\plot{1;2;3;4;5;6;7}"#,#"\plot{@0:x}"#,#"\plot{\plot{x}}"#] {
             XCTAssertThrowsError(try MathExpression.render(bad))
         }
     }

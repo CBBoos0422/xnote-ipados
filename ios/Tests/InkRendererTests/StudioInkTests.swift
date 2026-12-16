@@ -2,6 +2,31 @@ import XCTest
 import InkRenderer
 
 final class StudioInkTests: XCTestCase {
+    func testRecognitionRasterIsBoundedAndKeepsMathSigns() throws {
+        let image = try InkRecognition.raster([[.zero, CGPoint(x:1_000_000,y:300)],[CGPoint(x:1,y:2)]])
+        XCTAssertLessThanOrEqual(image.width, 2000)
+        XCTAssertLessThanOrEqual(image.height, 1280)
+        XCTAssertThrowsError(try InkRecognition.raster([]))
+        XCTAssertEqual(InkRecognition.normalizeMath("（x²−2）÷3＝4"), "(x^2-2)/3=4")
+    }
+    func testLensMapsPageCoordinatesAndStopsAtPageBottom() throws {
+        let page = CGSize(width: 1000, height: 1200)
+        let view = CGSize(width: 600, height: 200)
+        var lens = WritingLens(page: page, line: 50, anchor: CGPoint(x: 50, y: 100))
+        var viewport = try CanvasViewport(page: page, view: view)
+        try viewport.focus(lens.rect(view: view), in: view)
+        XCTAssertEqual(viewport.pagePoint(.zero), CGPoint(x: 50, y: 50))
+        lens.advance(after: CGPoint(x: 349, y: 80), view: view)
+        XCTAssertGreaterThan(lens.origin.x, 50)
+        for _ in 0..<5 where lens.origin.y == 50 {
+            lens.advance(after: CGPoint(x: lens.rect(view: view).maxX, y: 80), view: view)
+        }
+        XCTAssertEqual(lens.origin, CGPoint(x: 50, y: 100))
+        lens.place(CGPoint(x: 50, y: 1199))
+        lens.newline()
+        XCTAssertTrue(lens.atBottom)
+        XCTAssertEqual(lens.rect(view: view).maxY, page.height)
+    }
     func testConnectorAndFill() throws {
         let last = CGPoint(x: 120, y: 90)
         let path = try XCTUnwrap(DraftingMode.connector.paths(from: .zero, to: last, spacing: 10, snap: false).first)

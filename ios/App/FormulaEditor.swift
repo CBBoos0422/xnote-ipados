@@ -81,6 +81,7 @@ struct FormulaDraft: Identifiable, Sendable {
     var area: CGRect
     var dpi: Double
     var selectedInk: [String]? = nil
+    var asText = false
     func bounds(_ image: CGImage) -> CGRect {
         let scale = size * dpi / (72 * 60)
         return CGRect(origin: position, size: CGSize(width: Double(image.width)*scale, height: Double(image.height)*scale))
@@ -145,7 +146,15 @@ struct FormulaEditor: View {
     @State private var readError = false
     @State private var calculation: FormulaCalculation?
     @State private var argument = "1"
-    private var waiting: Bool { draft.selectedInk != nil && reading == nil && !readError }
+    @State private var recognized = false
+    @State private var alternate: String?
+    private var waiting: Bool { draft.selectedInk != nil && !recognized && !readError }
+    private var editable: Binding<String> {
+        Binding(get: {
+            guard draft.asText, draft.source.hasPrefix(#"\text{"#), draft.source.hasSuffix("}") else { return draft.source }
+            return String(draft.source.dropFirst(6).dropLast())
+        }, set: { draft.source = draft.asText ? #"\text{"# + $0 + "}" : $0 })
+    }
     private var ready: Bool {
         preview != nil && renderedSource == draft.source && renderedColor == draft.argb && !waiting &&
             (reading == nil || !draft.source.contains("?"))
@@ -162,7 +171,16 @@ struct FormulaEditor: View {
             Form {
                 Section {
                     if waiting { ProgressView("math.reading") }
-                    if readError { Text("math.readError").foregroundColor(.secondary) }
+                    if readError { Text(LocalizedStringKey(draft.asText ? "recognition.error" : "math.readError")).foregroundColor(.secondary) }
+                    if draft.asText { Text("recognition.review").font(.footnote).foregroundColor(.secondary) }
+                    if let alternate, !alternate.isEmpty, alternate != draft.source {
+                        Button { let old = draft.source; draft.source = alternate; self.alternate = old } label: {
+                            VStack(alignment: .leading) {
+                                Text("recognition.alternative")
+                                Text(verbatim: alternate).lineLimit(2)
+                            }
+                        }.buttonStyle(.borderless)
+                    }
                     if let reading {
                         OriginalInkPreview(reading:reading)
                         Text("math.review").font(.footnote).foregroundColor(.secondary)
@@ -176,7 +194,9 @@ struct FormulaEditor: View {
                     }.frame(maxWidth: .infinity, minHeight: WorkspaceMetrics.header,
                             maxHeight: draft.source.hasPrefix(#"\plot{"#) ? WorkspaceMetrics.sidebar : WorkspaceMetrics.pagePreviewHeight)
                         .padding(Space.s8).background(Color.white)
-                    FormulaSource(source: $draft.source, input: input).frame(height: WorkspaceMetrics.header).disabled(waiting)
+                    FormulaSource(source: editable, input: input)
+                        .frame(height: draft.asText ? WorkspaceMetrics.header * 2 : WorkspaceMetrics.header).disabled(waiting)
+                    if !draft.asText {
                     MathControls(source: $draft.source, argument: $argument, calculation: calculation)
                         .disabled(waiting)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: minTouchTarget))],spacing: Space.s4) {
@@ -186,8 +206,9 @@ struct FormulaEditor: View {
                         }
                     }
                     .disabled(waiting)
-                    Button("math.copy") { UIPasteboard.general.string = draft.source }.disabled(draft.source.isEmpty)
-                    if !draft.source.hasPrefix(#"\plot{"#) {
+                    }
+                    Button("math.copy") { UIPasteboard.general.string = editable.wrappedValue }.disabled(editable.wrappedValue.isEmpty)
+                    if !draft.asText && !draft.source.hasPrefix(#"\plot{"#) {
                         CalculusControls(source: $draft.source).disabled(waiting)
                     }
                 }
@@ -211,7 +232,7 @@ struct FormulaEditor: View {
                     if failure { Text("document.preserved") }
                 }
             }
-            .navigationTitle("math.title")
+            .navigationTitle(LocalizedStringKey(draft.asText ? "recognition.text" : "math.title"))
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("common.cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
@@ -225,12 +246,27 @@ struct FormulaEditor: View {
         .navigationViewStyle(.stack).tint(.primary)
         .task {
             guard let ink = draft.selectedInk, waiting else { return }
-            let task = Task.detached(priority:.userInitiated) { try OfflineMath.read(strokeJSON:ink) }
+            let textMode = draft.asText
+            let task = Task.detached(priority:.userInitiated) { () throws -> (InkReading?,String?) in
+                let points = try OfflineMath.decode(strokeJSON: ink)
+                if textMode { return (nil, try InkRecognition.recognize(points, math: false)) }
+                return (try? OfflineMath.read(strokes: points),nil)
+            }
             do {
                 let candidate = try await withTaskCancellationHandler(operation:{ try await task.value },onCancel:{ task.cancel() })
                 try Task.checkCancellation()
-                reading = candidate
-                if draft.source.isEmpty { draft.source = candidate.source }
+                reading = candidate.0
+                if let source = candidate.0?.source ?? candidate.1, draft.source.isEmpty { editable.wrappedValue = source }
+                recognized = true
+                if !textMode {
+                    let fallback = await Task.detached(priority:.utility) {
+                        try? InkRecognition.recognize(OfflineMath.decode(strokeJSON: ink), math: true)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    if draft.source.isEmpty, let fallback { draft.source = fallback }
+                    else { alternate = fallback }
+                    readError = candidate.0 == nil && fallback == nil
+                }
             } catch { if !Task.isCancelled { readError = true } }
         }
         .task(id: [argument,draft.source]) {

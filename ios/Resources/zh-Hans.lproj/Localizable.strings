@@ -283,7 +283,7 @@
 "math.append" = "插入结果";
 "math.plot" = "绘图";
 "math.unplot" = "返回表达式";
-"math.plotHint" = "自变量为 x，角度使用弧度。用半角分号分隔最多三条函数，两轴范围均为 −5 至 5。";
+"math.plotHint" = "自变量为 x，角度使用弧度。用半角分号分隔最多六条函数，轻点 ± 调整两轴范围。";
 "math.badX" = "请为 x 输入有效的数值。";
 "math.limit" = "表达式过长或嵌套过深。";
 "math.domain" = "结果未定义或超出范围，请检查分母和函数定义域。";
@@ -308,6 +308,16 @@
 "paper.height" = "高度（毫米）";
 "guide.open" = "使用教程";
 "guide.skip" = "跳过";
+"recognition.text" = "识别中英文手写";
+"recognition.error" = "未识别到文字，可缩小选区重试或直接输入。";
+"recognition.review" = "插入前请校对，原手写会保留。";
+"recognition.alternative" = "换用另一种识别结果";
+"lens.start" = "放大书写窗";
+"lens.hint" = "轻点上方页面定位，在此放大书写。";
+"lens.auto" = "自动前移与换行";
+"lens.newline" = "换行";
+"lens.bottom" = "已到页底，请重新定位。";
+"lens.close" = "关闭书写窗";
 "draft.fill" = "填充封闭图形";
 "draft.connector" = "折线连接箭头";
 "draft.tape" = "遮挡胶带";

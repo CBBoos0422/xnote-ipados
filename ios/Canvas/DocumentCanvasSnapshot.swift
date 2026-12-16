@@ -94,7 +94,8 @@ final class DocumentCanvasSnapshot: @unchecked Sendable {
                     guard let image = cached ?? (try? MathExpression.render(source, argb:rgb)) else { unsupported += 1; continue }
                     let draft = FormulaDraft(token: tokens[Int(i)], source:source, position:CGPoint(x:point[0],y:point[1]),
                         size:size, argb:Int32(bitPattern:rgb), page:index, layer:layer.id, revision:revision,
-                        area:CGRect(x:0,y:0,width:page.width,height:page.height), dpi:dpi)
+                        area:CGRect(x:0,y:0,width:page.width,height:page.height), dpi:dpi,
+                        asText:source.hasPrefix(#"\text{"#) && source.hasSuffix("}"))
                     formulas.append(CanvasFormula(index:i,draft:draft,image:image,
                         editable: !layer.locked && layer.id == page.activeLayerId && fields["locked"] as? Bool != true))
                     continue

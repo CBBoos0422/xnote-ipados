@@ -597,6 +597,15 @@ private struct DocumentSessionScreen: View {
                             .padding(Space.s8).accessibilityIdentifier("workspace.focusSaveFailure")
                         }
                     }
+                    .overlay(alignment: .bottom) {
+                        if editor.lens != nil {
+                            LensPanel(editor: editor)
+                                .frame(height: max(minTouchTarget * 2, min(area.size.height * 0.38, minTouchTarget * 5)))
+                                .padding(Space.s8)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: editor.lens != nil)
                     .overlay(alignment: .bottomTrailing) { testControls }
             }
         }
@@ -715,6 +724,9 @@ private struct DocumentSessionScreen: View {
             Toggle("draft.snap", isOn: $editor.angleSnap)
             Toggle("draft.fill", isOn: $editor.fillShapes).accessibilityIdentifier("draft.fill")
             Button("review.start") { editor.reviewing = true }.accessibilityIdentifier("review.start")
+            if !editor.isCanvas {
+                Button("lens.start") { perform { try editor.startLens() } }.accessibilityIdentifier("lens.start")
+            }
             Menu("draft.pitch") {
                 ForEach([2,5,10,15,20], id: \.self) { pitch in
                     Button("\(pitch) mm") { editor.tickSpacing = Double(pitch) }
@@ -741,6 +753,8 @@ private struct DocumentSessionScreen: View {
             Menu {
                 Button("math.recognize", action: recognizeSelection)
                     .accessibilityIdentifier("math.recognize")
+                Button("recognition.text") { perform { try editor.newFormula(fromSelection: true, asText: true) } }
+                    .accessibilityIdentifier("recognition.text")
                 Button("selection.delete") { perform { try editor.deleteSelection() } }
                     .accessibilityIdentifier("selection.delete")
                 Button("selection.enlarge") { perform { try editor.transformSelection(scale: 1.25, radians: 0) } }.accessibilityIdentifier("selection.enlarge")

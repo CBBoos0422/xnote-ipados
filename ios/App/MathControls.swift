@@ -57,13 +57,27 @@ struct MathControls: View {
                 }
                 Spacer(minLength:Space.s4)
                 Button {
-                    if isGraph { source = String(source.dropFirst(6).dropLast()) }
+                    if isGraph {
+                        let body = String(source.dropFirst(6).dropLast())
+                        source = (try? PlotRange(body).expression) ?? body
+                    }
                     else { source = #"\plot{"# + (source.isEmpty ? "x^2;sin(x)" : source) + "}" }
                 } label: {
                     Label(LocalizedStringKey(isGraph ? "math.unplot" : "math.plot"),systemImage:"waveform.path.ecg")
                 }.buttonStyle(.borderless).accessibilityIdentifier("math.plot")
             }.frame(minHeight:minTouchTarget)
             if isGraph {
+                if let spec = try? PlotRange(String(source.dropFirst(6).dropLast())) {
+                    Menu {
+                        ForEach([1, 2, 5, 10, 20, 50, 100], id: \.self) { extent in
+                            Button("±\(extent)") {
+                                source = #"\plot{"# + (extent == 5 ? "" : "@\(extent):") + spec.expression + "}"
+                            }
+                        }
+                    } label: {
+                        Label("±" + OfflineMath.format(spec.extent), systemImage: "arrow.up.left.and.arrow.down.right")
+                    }.buttonStyle(.borderless).accessibilityIdentifier("math.range")
+                }
                 Text("math.plotHint").font(.footnote).foregroundColor(.secondary)
             } else if let message = result?.message {
                 Text(LocalizedStringKey(message)).font(.footnote).foregroundColor(.secondary)
